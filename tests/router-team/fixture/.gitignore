@@ -1,6 +1,0 @@
-job/
-.claude/worktrees/
-.workov-backup/
-__pycache__/
-dist/
-node_modules/
