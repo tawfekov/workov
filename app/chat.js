@@ -27,16 +27,39 @@ function empty() {
 }
 box.addEventListener('input', () => { if (busy) $('goIcon').firstChild.setAttribute('href', box.value.trim() ? '#i-send' : '#i-stop'); });
 function setBusy(b) {
-  busy = b; $('work').classList.toggle('show', b); typing.classList.toggle('show', b); clearInterval(typingTimer);
+  busy = b; if (typeof paintBg === 'function') paintBg(); $('work').classList.toggle('show', b); typing.classList.toggle('show', b); clearInterval(typingTimer);
   if (b) { typingSince = Date.now(); working('Working'); typingTime.textContent = ''; placeTyping(); typingTimer = setInterval(() => { const s = Math.round((Date.now() - typingSince) / 1000); typingTime.textContent = s >= 5 ? s + 's' : ''; }, 1000); bottom(); } else typing.remove(); $('goIcon').firstChild.setAttribute('href', b ? '#i-stop' : '#i-send'); $('go').setAttribute('aria-label', b ? 'Stop' : 'Send');
 }
 
 // ---------- the timeline ----------
+// A resumed session replays the raw user turns, which carry the wrappers Claude Code adds around them: system reminders, slash-command
+// markers, IDE context, pasted-text tags. Show only what the person wrote.
+function cleanUserText(raw) {
+  let t = String(raw == null ? '' : raw);
+  t = t.replace(/<(system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|ide_opened_file|ide_selection|user-prompt-submit-hook|task-notification)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  t = t.replace(/<command-message>[\s\S]*?<\/command-message>/gi, '');
+  t = t.replace(/<command-name>\s*([\s\S]*?)\s*<\/command-name>\s*(?:<command-args>\s*([\s\S]*?)\s*<\/command-args>)?/gi, (m, n, a) => (n + (a ? ' ' + a : '')).trim() + '\n');
+  t = t.replace(/<\/?(pasted_content|command-args|command-contents|context)\b[^>]*>/gi, '');
+  return t.replace(/\n{3,}/g, '\n\n').trim();
+}
+// a message waiting for the running turn to end: can be discarded or sent into the turn now
+function queuedBlock(d) {
+  clearEmpty(); const u = h('div', 'user queued', null, log); u.dataset.q = d.uuid; const who = h('div', 'who', null, u); h('span', 'avatar', 'T', who); who.append('You'); h('span', 'qtag', 'Queued · waiting for the AI to finish', who);
+  const acts = h('div', 'acts2', null, who);
+  const now = h('button', 'mini', 'Send now', acts); now.type = 'button'; now.title = 'Send it into the running turn instead of waiting'; now.onclick = () => { now.disabled = true; fleetChat.sendNow(d.uuid); };
+  const del = h('button', 'mini danger', 'Cancel', acts); del.type = 'button'; del.title = 'Cancel this queued message; it will not be sent'; del.onclick = () => { del.disabled = true; fleetChat.discard(d.uuid); };
+  if (d.text) { const t = h('div', null, d.text, u); t.style.whiteSpace = 'pre-wrap'; t.dir = 'auto'; }
+  if (d.files && d.files.length) { const f = h('div', 'files', null, u); for (const p of d.files) { const c = h('span', 'file', null, f); c.append(svg('file'), base(p)); } }
+  bottom();
+}
+function dropQueued(uuid) { const e = log.querySelector('.user.queued[data-q="' + uuid + '"]'); if (e) { e.remove(); return true; } return false; }
 function userBlock(text, attached, uuid) {
+  const wasQueued = uuid ? dropQueued(uuid) : false;
   clearEmpty(); const u = h('div', 'user', null, log); const who = h('div', 'who', null, u); h('span', 'avatar', 'T', who); who.append('You');
+  if (wasQueued) { const q = h('span', 'qtag ok', 'Picked up by the AI', who); setTimeout(() => q.remove(), 4000); }
   const acts = h('div', 'acts2', null, who); const cp = h('button', 'mini', 'Copy', acts); cp.type = 'button'; cp.onclick = () => navigator.clipboard.writeText(text || '');
   if (uuid) { const rw = h('button', 'mini', 'Rewind files', acts); rw.type = 'button'; rw.title = 'Restore the files to how they were before this message'; rw.onclick = () => rewind(uuid, rw); }
-  if (text) h('div', null, text, u).style.whiteSpace = 'pre-wrap';
+  if (text) { const t = h('div', null, text, u); t.style.whiteSpace = 'pre-wrap'; t.dir = 'auto'; }
   if (attached && attached.length) { const f = h('div', 'files', null, u); for (const p of attached) { const c = h('span', 'file', null, f); c.append(svg('file'), base(p)); } }
   turn = null; bottom();
 }
@@ -49,7 +72,7 @@ function copyable(d, getText) { const w = d.parentNode; if (d.parentNode.classLi
 function textBlock(text) { const d = h('div', 'md', null, turnBody()); window.renderMarkdown(text, d); copyable(d, () => text); return d; }
 function thinkBlock(text) {
   const t = turnBody(), b = h('button', 'think', null, t); b.type = 'button'; b.setAttribute('aria-expanded', 'false'); b.append(svg('chev'), 'Thinking');
-  const body = h('div', 'think-body', text || '', t); b.onclick = () => b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') !== 'true');
+  const body = h('div', 'think-body', text || '', t); body.dir = 'auto'; b.onclick = () => b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') !== 'true');
   return { btn: b, body, started: Date.now() };
 }
 
@@ -68,9 +91,12 @@ function summary(name, i) {
 }
 function diffLines(from, to, host) {
   const add = (cls, sign, text) => { const l = h('div', 'l ' + cls, null, host); h('i', null, '', l); h('b', null, sign, l); l.append(text); };
-  for (const x of String(from || '').split('\n')) add('d', '−', x);
-  for (const x of String(to || '').split('\n')) add('a', '+', x);
+  if (from) for (const x of String(from).split('\n')) add('d', '−', x);
+  if (to) for (const x of String(to).split('\n')) add('a', '+', x);
 }
+// wv-difflines: lines of a changed text; an empty text is 0 lines, and a MultiEdit adds up all its edits
+const nlines = (v) => { v = String(v == null ? '' : v); return v ? v.split('\n').length : 0; };
+const editLines = (i, key) => (i && Array.isArray(i.edits) ? i.edits.reduce((n, e) => n + nlines(e && e[key]), 0) : nlines(i && i[key]));
 function fillDetail(row, name, i, result, isErr) {
   const d = row.querySelector('.detail'); d.replaceChildren(); i = i || {};
   if (name === 'Edit' || name === 'MultiEdit') {
@@ -81,16 +107,19 @@ function fillDetail(row, name, i, result, isErr) {
   else if (name !== 'Read') { h('pre', null, json(i), d); }
   if (result != null && name !== 'Edit' && name !== 'MultiEdit' && name !== 'Write') { h('div', 'lbl', isErr ? 'Error' : 'Result', d); h('pre', null, String(result).slice(0, 6000), d); }
 }
-function toolRow(id, name, input) {
+function toolRow(id, name, input, into) {
   if (name === 'TodoWrite') return todoUpdate(id, input);
-  const host = turnBody(), row = h('details', 'tool', null, host), sm = h('summary', null, null, row);
+  const host = into || turnBody(), row = h('details', 'tool', null, host), sm = h('summary', null, null, row);
   const ic = h('span', 'ico', null, sm); ic.append(svg(ICON[name] || 'spark'));
   const [verb, target] = summary(name, input).split('|');
   h('span', 'verb', verb, sm); const tg = h('span', 'target', target, sm);
   if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) { tg.classList.add('link'); tg.title = 'Show in folder'; tg.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fleetChat.openPath(tg.textContent); }; }
   const st = h('span', 'state', null, sm); h('span', 'spin', null, st); sm.append(svg('chev', 'chev'));
   h('div', 'detail', null, row); fillDetail(row, name, input);
-  tools[id] = { row, name, input, st, sm }; bottom(); return tools[id];
+  const isAgent = name === 'Task' || name === 'Agent';
+  const subs = isAgent ? h('div', 'subs', null, row) : null;
+  if (isAgent) { const vb = h('button', 'btn sm', 'View', sm); vb.type = 'button'; vb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); agentDialog(id); }; }
+  tools[id] = { row, name, input, st, sm, subs }; bottom(); return tools[id];
 }
 function toolInput(id, input) {
   const t = tools[id]; if (!t || !input) return; t.input = input;
@@ -103,9 +132,40 @@ function toolResult(id, content, isErr) {
   t.st.replaceChildren();
   if (isErr) { t.row.classList.add('err'); t.st.append('failed'); } else {
     t.st.append(svg('check')); const n = text ? text.split('\n').length : 0;
-    if (t.name === 'Read' && n) t.st.append(n + ' lines'); else if (t.name === 'Edit' || t.name === 'MultiEdit') { const i = t.input || {}, a = String(i.new_string || '').split('\n').length, d = String(i.old_string || '').split('\n').length; t.st.replaceChildren(h('span', 'plus', '+' + a), h('span', 'minus', '−' + d)); }
+    if (t.name === 'Read' && n) t.st.append(n + ' lines'); else if (t.name === 'Edit' || t.name === 'MultiEdit') { const i = t.input || {}, a = editLines(i, 'new_string'), d = editLines(i, 'old_string'); t.st.replaceChildren(h('span', 'plus', '+' + a), h('span', 'minus', '−' + d)); }
   }
   fillDetail(t.row, t.name, t.input, text, isErr);
+}
+// The subagent's window: it stays live while the agent works (steps and answer appear as they arrive), shows its state, and closes on Esc or a click outside.
+function agentDialog(id) {
+  const t = tools[id]; if (!t) return;
+  const dlg = document.createElement('dialog'); dlg.className = 'agent-dlg'; document.body.append(dlg);
+  const head = h('div', 'ad-head', null, dlg), ttl = h('div', 'ad-title', null, head), badge = h('span', 'ad-badge', null, head);
+  const xb = h('button', 'ad-x', null, head); xb.type = 'button'; xb.setAttribute('aria-label', 'Close'); xb.append(svg('x')); xb.onclick = () => dlg.close();
+  const main = h('div', 'ad-main', null, dlg);
+  const sec = (label, extra) => { const w = h('section', 'ad-sec', null, main); const l = h('div', 'ad-lbl', label, w); if (extra) l.append(extra); return w; };
+  const promptW = sec('Task given to it'), stepsCount = h('span', 'ad-count'), stepsW = sec('What it did', stepsCount), ansW = sec('Its answer');
+  const promptBox = h('div', 'ad-prompt', null, promptW), body = h('div', 'agent-body', null, stepsW), ansBox = h('div', 'ad-answer md', null, ansW);
+  const cp = h('button', 'mini', 'Copy', promptW.firstChild); cp.type = 'button'; cp.onclick = () => { navigator.clipboard.writeText(String((t.input || {}).prompt || '')); cp.textContent = 'Copied'; setTimeout(() => (cp.textContent = 'Copy'), 1200); };
+  const answerText = () => { const r = t.row.querySelector('.detail pre:last-of-type'); return r && t.row.querySelector('.detail .lbl') && !t.st.querySelector('.spin') ? r.textContent.trim() : ''; };
+  let shown = '', last = 0;
+  const paint = () => {
+    const i = t.input || {}, running = !!t.st.querySelector('.spin'), failed = t.row.classList.contains('err');
+    ttl.replaceChildren(svg('spark'), h('b', null, i.subagent_type || 'Agent'), h('span', null, i.description || ''));
+    badge.className = 'ad-badge ' + (running ? 'run' : failed ? 'bad' : 'ok'); badge.replaceChildren(...(running ? [h('span', 'spin')] : []), running ? 'Working' : failed ? 'Failed' : 'Done');
+    const p = String(i.prompt || ''); if (p !== shown) { shown = p; promptBox.replaceChildren(); if (p) window.renderMarkdown(p, promptBox); else h('div', 'kv', 'Still being written…', promptBox); }
+    const n = t.subs ? t.subs.children.length : 0;
+    if (n !== last) { last = n; const near = body.scrollHeight - body.scrollTop - body.clientHeight < 40; body.replaceChildren(); for (const c of t.subs.children) body.append(c.cloneNode(true)); if (near) body.scrollTop = body.scrollHeight; }
+    if (!n) { body.replaceChildren(); h('div', 'kv', running ? 'Waiting for its first step…' : 'It made no tool calls.', body); }
+    stepsCount.textContent = n ? n + (n === 1 ? ' step' : ' steps') : '';
+    const ans = answerText(); ansW.style.display = ans ? '' : 'none'; if (ans && ans !== ansBox.dataset.t) { ansBox.dataset.t = ans; ansBox.replaceChildren(); window.renderMarkdown(ans, ansBox); }
+  };
+  paint();
+  const mo = new MutationObserver(() => { if (!dlg.__raf) dlg.__raf = requestAnimationFrame(() => { dlg.__raf = 0; paint(); }); });
+  mo.observe(t.row, { childList: true, subtree: true, attributes: true, characterData: true });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => { mo.disconnect(); dlg.remove(); });
+  dlg.showModal();
 }
 function todoUpdate(id, input) {
   const items = (input && input.todos) || [];
@@ -122,17 +182,81 @@ function todoUpdate(id, input) {
 
 // ---------- messages from the engine ----------
 function onBlock(b, m, fromHistory) {
+  const par = m.parent_tool_use_id && tools[m.parent_tool_use_id] && tools[m.parent_tool_use_id].subs;
+  if (par) {
+    if (b.type === 'tool_use') { if (tools[b.id]) toolInput(b.id, b.input); else toolRow(b.id, b.name, b.input, par); }
+    else if (b.type === 'tool_result') toolResult(b.tool_use_id, b.content, b.is_error);
+    else if (b.type === 'text' && m.type === 'assistant' && b.text) { const e = h('div', 'md sub-text', null, par); window.renderMarkdown(b.text, e); }
+    return;
+  }
   if (b.type === 'text' && m.type === 'assistant') { if (!streamed.has(m.message.id)) textBlock(b.text); }
   else if (b.type === 'thinking') { if (!streamed.has(m.message.id)) { const t = thinkBlock(b.thinking); t.btn.lastChild.textContent = 'Thought'; } }
   else if (b.type === 'tool_use') { if (tools[b.id]) toolInput(b.id, b.input); else toolRow(b.id, b.name, b.input); }
   else if (b.type === 'tool_result') toolResult(b.tool_use_id, b.content, b.is_error);
-  else if (b.type === 'text' && m.type === 'user' && fromHistory) userBlock(b.text, []);
+  else if (b.type === 'text' && m.type === 'user' && fromHistory) { const t = cleanUserText(b.text); if (t) userBlock(t, []); }
 }
+// background shells, monitors and subagents: the CLI reports the full live set on every change
+let bgTasks = [];
+const BG_KIND = { local_bash: 'Shell', monitor: 'Monitor', local_agent: 'Subagent', remote_agent: 'Subagent', local_workflow: 'Workflow' };
+function paintBg() {
+  const live = bgTasks.filter((t) => !t.ambient), c = $('bgChip');
+  c.style.display = live.length || busy ? '' : 'none'; $('bgText').textContent = live.length ? 'Background · ' + live.length : 'Background';
+  if ($('pop').dataset.for === 'bgChip') { const on = $('pop').classList.contains('show'); if (on) { closePop(); openBg(); } }
+}
+// the tool row (in the chat) that started a background task, matched by its description
+function toolForTask(t) {
+  const want = String(t.description || '').trim(), agent = t.task_type === 'local_agent' || t.task_type === 'remote_agent'; let hit = null;
+  for (const id in tools) {
+    const x = tools[id], i = x.input || {}, isA = x.name === 'Agent' || x.name === 'Task';
+    if (agent !== isA || (!agent && x.name !== 'Bash' && x.name !== 'Monitor')) continue;
+    if (String(i.description || '').trim() === want || String(i.command || '').trim() === want || (want && String(i.command || '').startsWith(want.replace(/…$/, '')))) hit = id;
+  }
+  return hit;
+}
+// a background shell or monitor: its command and a live tail of what it prints
+function shellDialog(t) {
+  const dlg = document.createElement('dialog'); dlg.className = 'agent-dlg'; document.body.append(dlg);
+  const head = h('div', 'ad-head', null, dlg), ttl = h('div', 'ad-title', null, head), badge = h('span', 'ad-badge run', null, head);
+  const xb = h('button', 'ad-x', null, head); xb.type = 'button'; xb.setAttribute('aria-label', 'Close'); xb.append(svg('x')); xb.onclick = () => dlg.close();
+  ttl.append(svg('spark'), h('b', null, BG_KIND[t.task_type] || 'Task'), h('span', null, t.description || t.task_id));
+  const main = h('div', 'ad-main', null, dlg), w = h('section', 'ad-sec', null, main); h('div', 'ad-lbl', 'Output (last part)', w);
+  const out = h('pre', 'ad-out', null, w); const ti = tools[toolForTask(t)]; if (ti && ti.input && ti.input.command) h('div', 'ad-cmd', '$ ' + ti.input.command, main);
+  main.insertBefore(w, null);
+  let alive = true;
+  const poll = async () => {
+    if (!alive) return;
+    const r = await fleetChat.taskOutput(t.task_id), running = bgTasks.some((x) => x.task_id === t.task_id);
+    const near = out.scrollHeight - out.scrollTop - out.clientHeight < 40; out.textContent = (r && r.output) || (running ? 'No output yet…' : (r && r.error) || 'No output.'); if (near) out.scrollTop = out.scrollHeight;
+    badge.className = 'ad-badge ' + (running ? 'run' : 'ok'); badge.replaceChildren(...(running ? [h('span', 'spin')] : []), running ? 'Running' : 'Finished');
+    if (alive) setTimeout(poll, running ? 1500 : 8000);
+  };
+  poll();
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => { alive = false; dlg.remove(); });
+  dlg.showModal();
+}
+function openTask(t) { const id = toolForTask(t); if (id && (t.task_type === 'local_agent' || t.task_type === 'remote_agent')) agentDialog(id); else shellDialog(t); }
+function runInBackground() { if (busy) { fleetChat.background(); const c = $('bgChip'); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 900); } }
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); runInBackground(); } });
+function openBg() {
+  pop($('bgChip'), (p) => {
+    const live = bgTasks.filter((t) => !t.ambient);
+    if (busy) { const it = h('div', 'it', null, p); it.tabIndex = 0; h('b', null, 'Run in background', it).append(h('kbd', null, 'Ctrl+B')); h('span', null, 'Move the running command or subagent to the background and keep chatting', it); it.onclick = () => { closePop(); runInBackground(); }; }
+    if (!live.length) { h('div', 'kv', 'Nothing running in the background', p).style.color = 'var(--faint)'; return; }
+    for (const t of live) {
+      const it = h('div', 'it', null, p); it.title = 'Click to see what it is doing'; h('b', null, (BG_KIND[t.task_type] || t.task_type || 'Task') + (t.subagent_type ? ' · ' + t.subagent_type : ''), it); h('span', null, t.description || t.task_id, it);
+      it.onclick = () => { closePop(); openTask(t); };
+      const x = h('button', 'mini', 'Stop', it); x.type = 'button'; x.onclick = (e) => { e.stopPropagation(); fleetChat.stopTask(t.task_id); x.disabled = true; x.textContent = 'Stopping'; };
+    }
+  });
+}
+$('bgChip').onclick = openBg;
 function onMessage(m, fromHistory) {
-  if (m.type === 'stream_event') return onStream(m.event);
+  if (m.type === 'system' && m.subtype === 'background_tasks_changed') { if (!fromHistory) { bgTasks = m.tasks || []; paintBg(); } return; }
+  if (m.type === 'stream_event') { if (m.parent_tool_use_id) return null; return onStream(m.event); } // a subagent's pieces arrive whole, so its stream never mixes with the main one
   if (m.type === 'assistant' || m.type === 'user') {
     const c = m.message && m.message.content;
-    if (typeof c === 'string') { if (m.type === 'user' && fromHistory) userBlock(c, []); return; }
+    if (typeof c === 'string') { if (m.type === 'user' && fromHistory) { const t = cleanUserText(c); if (t) userBlock(t, []); } return; }
     for (const b of c || []) onBlock(b, m, fromHistory);
     if (m.type === 'user' && !(c || []).some((b) => b.type === 'tool_result')) turn = null;
   } else if (m.type === 'result') {
@@ -174,7 +298,7 @@ async function rewind(uuid, btn) {
 // ---------- permissions ----------
 function permission(d) {
   clearEmpty(); const c = h('div', 'perm', null, log); c.setAttribute('role', 'alertdialog'); c.dataset.id = d.id;
-  const hd = h('div', 'ph', null, c); hd.append(svg('shield'), d.title || (d.displayName + ' needs your permission'));
+  const hd = h('div', 'ph', null, c); hd.append(svg('shield'), d.subagent ? 'A subagent needs your answer' : (d.title || (d.displayName + ' needs your permission')));
   if (d.reason) h('div', 'why', d.reason, c);
   const done = (label) => { c.classList.add('done'); h('div', 'res', label, c); };
   const respond = (allow, always, input) => { fleetChat.answer({ id: d.id, allow, always, input }); done(allow ? (always ? 'Allowed, and remembered' : 'Allowed') : 'Denied'); turn = null; };
@@ -192,14 +316,34 @@ function permission(d) {
   allow.focus(); bottom();
 }
 function questions(c, d, respond) {
-  const qs = (d.input && d.input.questions) || [], answers = {};
-  qs.forEach((q) => {
-    const wrap = h('div', null, null, c); wrap.style.padding = '6px 14px 10px'; h('div', null, q.question, wrap).style.fontWeight = '600';
-    const row = h('div', null, null, wrap); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px';
-    for (const o of q.options || []) { const b = h('button', 'btn', o.label, row); b.type = 'button'; b.title = o.description || ''; b.onclick = () => { answers[q.question] = o.label; row.querySelectorAll('.btn').forEach((x) => x.classList.remove('primary')); b.classList.add('primary'); }; }
+  const qs = (d.input && d.input.questions) || [], getters = [];
+  qs.forEach((q, qi) => {
+    const multi = !!q.multiSelect, group = 'q' + d.id + '_' + qi;
+    const wrap = h('div', 'qwrap', null, c); h('div', 'qtitle', q.question, wrap); h('small', 'qhint', multi ? 'Pick one or more, or add your own' : 'Pick one, or write your own', wrap);
+    const list = h('div', 'qlist', null, wrap), boxes = [];
+    const opt = (label, desc) => {
+      const l = h('label', 'qopt', null, list), i = document.createElement('input'); i.type = multi ? 'checkbox' : 'radio'; i.name = group; l.append(i);
+      const t = h('span', null, null, l); h('b', null, label, t); if (desc) h('small', null, desc, t);
+      return i;
+    };
+    for (const o of q.options || []) { const i = opt(o.label, o.description); boxes.push([i, o.label]); }
+    const oi = opt('Other', ''), ot = document.createElement('input'); ot.type = 'text'; ot.className = 'qother'; ot.placeholder = multi ? 'Add your own answer...' : 'Type your own answer...'; oi.parentElement.append(ot);
+    ot.addEventListener('input', () => { if (ot.value && !oi.checked) oi.checked = true; });
+    ot.addEventListener('focus', () => { if (!multi) oi.checked = true; });
+    getters.push(() => {
+      const v = boxes.filter(([i]) => i.checked).map(([, l]) => l); const x = ot.value.trim(); if (oi.checked && x) v.push(x);
+      wrap.classList.toggle('missing', !v.length); return [q.question, v.join(', ')];
+    });
   });
   const acts = h('div', 'acts', null, c), go = h('button', 'btn primary', 'Send answers', acts); go.type = 'button';
-  go.onclick = () => respond(true, false, { questions: qs, answers });
+  const skip = h('button', 'btn danger', 'Skip', acts); skip.type = 'button'; skip.onclick = () => respond(false, false); // otherwise a question could only be left by interrupting the turn
+  c.addEventListener('keydown', (e) => { if (e.key === 'Escape') respond(false, false); });
+  go.onclick = () => {
+    const answers = {}; let ok = true;
+    for (const g of getters) { const [k, v] = g(); if (!v) ok = false; answers[k] = v; }
+    if (!ok) return;
+    respond(true, false, { questions: qs, answers });
+  };
 }
 
 // ---------- composer ----------
@@ -214,6 +358,7 @@ async function send() {
   if (!text && !files.length) return;
   if (text && hist[0] !== text) hist.unshift(text); histAt = -1;
   closeMenu(); box.value = ''; grow(); const f = files; files = []; chips();
+  if (text === '/login') { claudeSignIn(); return; }
   if (text === '/clear') { await newChat(); return; }
   if (text === '/model') { openModels(); return; }
   if (text === '/mode') { openModes(); return; }
@@ -221,14 +366,14 @@ async function send() {
   const wasBusy = busy; stick = true; setBusy(true);
   try { await fleetChat.say({ text, files: f }); } catch (e) { setBusy(wasBusy); h('div', 'msg-err', String((e && e.message) || e), log); bottom(); }
 }
-function resetView() { streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
+function resetView() { bgTasks = []; streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
 async function newChat() { await fleetChat.newChat(); resetView(); loadSessions(); }
 function grow() { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 200) + 'px'; }
 function closeMenu() { $('menu').classList.remove('show'); }
 function menuItems() { return [...$('menu').querySelectorAll('.it')]; }
 function pick(it) { if (it.dataset.file) return pickFile(it); box.value = '/' + it.dataset.name + ' '; closeMenu(); box.focus(); grow(); }
 function openMenu(q) {
-  const all = [{ name: 'clear', description: 'Start a fresh chat', kind: 'Commands' }, { name: 'model', description: 'Pick the model', kind: 'Commands' }, { name: 'mode', description: 'Manual, Auto-edit, Auto, Plan or Allow all', kind: 'Commands' }, { name: 'usage', description: 'Context, cost and plan limits', kind: 'Commands' }, ...cmds.map((c) => ({ ...c, kind: c.name.includes(':') || c.description.length ? 'Skills' : 'Commands' }))];
+  const all = [{ name: 'clear', description: 'Start a fresh chat', kind: 'Commands' }, { name: 'login', description: 'Sign in to Claude, with a code if needed', kind: 'Commands' }, { name: 'model', description: 'Pick the model', kind: 'Commands' }, { name: 'mode', description: 'Manual, Auto-edit, Auto, Plan or Allow all', kind: 'Commands' }, { name: 'usage', description: 'Context, cost and plan limits', kind: 'Commands' }, ...cmds.map((c) => ({ ...c, kind: c.name.includes(':') || c.description.length ? 'Skills' : 'Commands' }))];
   const list = all.filter((c) => c.name.toLowerCase().includes(q.toLowerCase())).slice(0, 40), m = $('menu'); m.replaceChildren();
   if (!list.length) { closeMenu(); return; }
   let last = ''; menuIdx = 0;
@@ -262,10 +407,10 @@ box.addEventListener('keydown', (e) => {
 });
 $('go').onclick = send;
 function readFile(f) { return new Promise((res) => { const r = new FileReader(); r.onload = () => res({ name: f.name, type: f.type, data: String(r.result).split(',')[1] || '' }); r.readAsDataURL(f); }); }
-async function addFiles(list) { for (const f of list) { if (fleetChat.web) { if (f.size <= 8 * 1024 * 1024) files.push(await readFile(f)); } else { const p = fleetChat.pathOf(f); if (p) files.push(p); } } chips(); }
+async function addFiles(list) { for (const f of list) { if (fleetChat.web) { if (f.size <= 8 * 1024 * 1024) files.push(await readFile(f)); } else { let p = ''; try { p = fleetChat.pathOf(f); } catch { /* not a file on disk */ } if (!p && f.size <= 25 * 1024 * 1024) { const r = await readFile(f); p = await fleetChat.saveClip(r); } if (p) files.push(p); } } chips(); }
 $('attach').onclick = async () => { if (fleetChat.web) { $('fileIn').click(); return; } files.push(...((await fleetChat.pickFiles()) || [])); chips(); };
 $('fileIn').onchange = () => { addFiles($('fileIn').files); $('fileIn').value = ''; };
-box.addEventListener('paste', (e) => { const fl = [...e.clipboardData.items].filter((it) => it.kind === 'file').map((it) => it.getAsFile()); if (fl.length) addFiles(fl); });
+box.addEventListener('paste', (e) => { const fl = [...e.clipboardData.items].filter((it) => it.kind === 'file').map((it) => it.getAsFile()); if (fl.length) { e.preventDefault(); addFiles(fl); } });
 for (const ev of ['dragover', 'dragenter']) addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('drop'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').classList.remove('drop'); });
 addEventListener('drop', (e) => { e.preventDefault(); $('drop').classList.remove('drop'); addFiles(e.dataTransfer.files); });
@@ -343,10 +488,52 @@ async function claudeChip() {
   const s = (await fleetChat.claude()) || {}; claudeOk = !!s.loggedIn;
   $('claudeChip').classList.toggle('warn', !claudeOk); $('claudeDot').className = 'dot' + (claudeOk ? '' : ' off');
   $('claudeText').textContent = claudeOk ? (s.email || 'Claude') + (s.plan ? ' · ' + s.plan : '') : s.installed === false ? 'Install Claude Code' : 'Sign in to Claude';
-  $('claudeChip').title = claudeOk ? 'Signed in to Claude' + (s.org ? ' (' + s.org + ')' : '') + '. Click to switch account.' : 'Chat is locked until you sign in to Claude.';
+  $('claudeChip').title = claudeOk ? 'Signed in to Claude' + (s.org ? ' (' + s.org + ')' : '') + '. Click to switch or add an account.' : 'Chat is locked until you sign in to Claude.';
   box.disabled = !claudeOk; $('go').disabled = !claudeOk && !busy; box.placeholder = claudeOk ? placeholder : 'Sign in to Claude to chat';
 }
-$('claudeChip').onclick = async () => { if (fleetChat.web) return; $('claudeText').textContent = 'Finish in your browser…'; await fleetChat.claudeLogin(); claudeChip(); };
+// sign-in: the browser does it on its own; if it cannot hand back, the code it shows is pasted into this card
+let loginCard = null;
+async function claudeSignIn() {
+  if (fleetChat.web) return;
+  if (loginCard && !loginCard.isConnected) loginCard = null;
+  if (loginCard) { loginCard.querySelector('input').focus(); return; }
+  $('claudeText').textContent = 'Finish in your browser…';
+  const card = loginCard = h('div', 'login-card', null, log);
+  h('b', null, 'Sign in to Claude', card);
+  h('p', null, 'Finish in the browser window that opened. If it does not return here by itself, paste the authorization code it shows.', card);
+  const row = h('form', 'login-row', null, card), inp = h('input', null, null, row), go = h('button', null, 'Submit', row);
+  inp.placeholder = 'Authorization code'; inp.autocomplete = 'off'; inp.spellcheck = false; go.type = 'submit';
+  const note = h('div', 'login-note', null, card);
+  row.onsubmit = async (e) => { e.preventDefault(); const v = inp.value.trim(); if (!v) return; const sent = await fleetChat.claudeLoginCode(v); note.textContent = sent ? 'Code sent. Checking…' : 'The sign-in is no longer waiting. Click the account badge to start again.'; if (sent) inp.value = ''; };
+  stick = true; bottom(); inp.focus();
+  await fleetChat.claudeLogin(); card.remove(); loginCard = null; claudeChip();
+}
+// saved accounts: one click to switch, no browser. The chip opens the list; signing in with another account saves it too.
+$('claudeChip').onclick = async (e) => {
+  if (fleetChat.web) return;
+  e.stopPropagation(); const m = $('acctMenu'); if (m.classList.contains('show')) { m.classList.remove('show'); return; }
+  const r = $('claudeChip').getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.left = Math.max(8, r.left) + 'px';
+  const draw = async () => {
+    const list = await fleetChat.accounts(); m.replaceChildren();
+    const saved = Array.isArray(list) ? list : [];
+    h('div', 'sec', 'Saved accounts', m);
+    if (list && list.error) h('div', 'row', list.error, m);
+    else if (!saved.length) h('div', 'row', 'None yet. Save the account you are signed in to, or sign in with another one.', m);
+    for (const a of saved) {
+      const it = h('div', 'it' + (a.current ? ' cur' : ''), null, m); it.tabIndex = 0; it.setAttribute('role', 'menuitem');
+      h('b', null, a.email, it); h('span', null, (a.plan || 'Claude') + (a.org ? ' \u00B7 ' + a.org : '') + (a.current ? ' \u00B7 in use' : ''), it);
+      const go = async () => { if (a.current) { m.classList.remove('show'); return; } m.classList.remove('show'); $('claudeText').textContent = 'Switching…'; const ok = await fleetChat.accountSwitch(a.id); await claudeChip(); if (ok === true) newChat(); };
+      it.onclick = go; it.onkeydown = (ev) => { if (ev.key === 'Enter') go(); };
+      const x = h('button', 'x', '\u00D7', it); x.type = 'button'; x.title = 'Forget this saved account'; x.setAttribute('aria-label', 'Forget ' + a.email);
+      x.onclick = async (ev) => { ev.stopPropagation(); if (!confirm('Forget the saved account ' + a.email + '? You can sign in to it again later.')) return; await fleetChat.accountRemove(a.id); draw(); };
+    }
+    if (claudeOk && !saved.some((a) => a.current)) { const sv = h('div', 'it', null, m); h('b', null, 'Save the current account', sv); h('span', null, 'Keep it here to switch back with one click', sv); sv.onclick = async () => { await fleetChat.accountSave(); draw(); }; }
+    const add = h('div', 'it', null, m); h('b', null, 'Sign in with another account\u2026', add); h('span', null, 'Opens the browser; the account is saved here afterwards', add);
+    add.onclick = () => { m.classList.remove('show'); claudeSignIn(); };
+  };
+  await draw(); m.classList.add('show');
+};
+document.addEventListener('click', (e) => { const m = $('acctMenu'); if (!m.contains(e.target)) m.classList.remove('show'); });
 claudeChip(); setInterval(claudeChip, 300000); addEventListener('focus', claudeChip);
 function theme(t, mode) {
   const r = document.documentElement; if (t) { r.dataset.theme = t; $('theme').value = t; } if (mode) r.dataset.mode = mode;
@@ -359,8 +546,16 @@ async function loadSessions() {
   const list = (await fleetChat.sessions()) || [], host = $('sessions'); host.replaceChildren();
   if (!list.length) { h('div', 'kv', 'none yet', host).style.color = 'var(--faint)'; return; }
   for (const s of list.slice(0, 15)) {
-    const b = h('button', 'sess', String(s.title).slice(0, 60), host); b.type = 'button'; h('small', null, new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), b);
+    const row = h('div', 'sess-row', null, host), b = h('button', 'sess', String(s.title).slice(0, 60), row); b.type = 'button'; if (s.live) { b.title = 'Still working in the background'; b.prepend('\u25CF '); } h('small', null, new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), b);
     b.onclick = async () => { await fleetChat.resume(s.id); h('div', 'note', 'Resumed. Your next message continues this chat.', log); stick = true; bottom(); };
+    const ed = h('button', 'sess-act', '\u270E', row); ed.type = 'button'; ed.title = 'Rename'; ed.setAttribute('aria-label', 'Rename chat');
+    ed.onclick = () => {
+      const inp = document.createElement('input'); inp.className = 'sess-edit'; inp.value = String(s.title).slice(0, 120); row.replaceChildren(inp); inp.focus(); inp.select();
+      let done = false; const fin = async (save) => { if (done) return; done = true; if (save && inp.value.trim() && inp.value.trim() !== s.title) await fleetChat.renameSession({ id: s.id, title: inp.value.trim() }); loadSessions(); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') fin(true); else if (e.key === 'Escape') fin(false); }; inp.onblur = () => fin(true);
+    };
+    const del = h('button', 'sess-act danger', '\u2715', row); del.type = 'button'; del.title = 'Delete'; del.setAttribute('aria-label', 'Delete chat');
+    del.onclick = async () => { if (!confirm('Delete this chat? It cannot be brought back.')) return; await fleetChat.deleteSession({ id: s.id }); loadSessions(); };
   }
 }
 function meta(d) {
@@ -379,6 +574,8 @@ function followDashboard(d) {
 fleetChat.on((kind, d) => {
   if (kind === 'theme') followDashboard(d);
   else if (kind === 'user') { userBlock(d.text, d.files, d.uuid); setBusy(true); }
+  else if (kind === 'queued') queuedBlock(d);
+  else if (kind === 'queuedGone') dropQueued(d.uuid);
   else if (kind === 'reset') resetView();
   else if (kind === 'hist') onMessage(d, true);
   else if (kind === 'permissionDone') { const c = log.querySelector('.perm[data-id="' + d.id + '"]:not(.done)'); if (c) { c.classList.add('done'); h('div', 'res', 'Answered', c); } }
@@ -386,4 +583,5 @@ fleetChat.on((kind, d) => {
   else if (kind === 'state') paintState(d); else if (kind === 'idle') setBusy(false);
   else if (kind === 'error') { setBusy(false); h('div', 'msg-err', String(d), log); bottom(); }
 });
-fleetChat.state().then((s) => { paintState(s); empty(); chips(); loadSessions(); box.focus(); });
+// a reload (Ctrl+R, the dashboard refreshing) starts a blank page: ask the engine for the shown chat again so a running one keeps showing
+fleetChat.state().then((s) => { paintState(s); empty(); chips(); loadSessions(); box.focus(); if (s && (s.running || s.hasLog)) fleetChat.replay(); });

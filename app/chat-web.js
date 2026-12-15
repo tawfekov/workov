@@ -12,8 +12,8 @@
     return j.result;
   }
   const api = { web: true };
-  for (const c of ['say', 'answer', 'interrupt', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'claude', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']) api[c] = (a) => call(c, a);
-  for (const c of ['pickFolder', 'pickFiles', 'openPath', 'openDashboard', 'claudeLogin']) api[c] = async () => null; // these need the computer itself
+  for (const c of ['say', 'answer', 'interrupt', 'discard', 'sendNow', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'renameSession', 'deleteSession', 'claude', 'stopTask', 'taskOutput', 'background', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']) api[c] = (a) => call(c, a);
+  for (const c of ['pickFolder', 'pickFiles', 'openPath', 'openDashboard', 'claudeLogin', 'accounts', 'accountSave', 'accountSwitch', 'accountRemove']) api[c] = async () => null; // these need the computer itself
   api.pathOf = () => '';
   api.on = (cb) => {
     const es = new EventSource('/api/chat/events');

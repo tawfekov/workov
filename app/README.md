@@ -1,23 +1,27 @@
-# Workerov (Windows app)
+# Workov (Windows app)
 
 A tray app that starts with Windows, keeps the dashboard and the routers running, and shows the one dashboard in its own
 window. It also hosts the chat, first-run setup, notifications, the Background processes window and **Add project…**.
 
 ## Run it
 - Develop: `npm install`, then `npm start` (clear `ELECTRON_RUN_AS_NODE` first if you run it from VS Code's terminal: VS Code sets it).
-- Build the installer: `npm run dist` writes `dist-installer/Workerov Setup <version>.exe` (NSIS, per user, no admin). It appears in
+- Build the installer: `npm run dist` writes `dist-installer/Workov Setup <version>.exe` (NSIS, per user, no admin). It appears in
   Settings > Apps and in Start, and upgrades in place (stable `appId`). Start with Windows is the tray toggle.
 - The installer bundles the fleet kit (`install.sh`, patches, overlay, `wv-bin`, the vendored worker-fleet) as
   `resources/kit`, which **Add project…** runs. In development the kit is this repository.
-- Test without a window: `Workerov.exe --selftest` prints the checks as JSON. `WV_TEST_DIR=<folder>` gives a test run its own
+- Test without a window: `Workov.exe --selftest` prints the checks as JSON. `WV_TEST_DIR=<folder>` gives a test run its own
   settings and instance lock; `WV_NO_AUTOSTART=1` skips the Windows startup entry.
 
 ## Projects and the window
 
-- **Add project…** (tray menu, the first-run page, and the dashboard's **All projects** tab): pick a repository. The app runs the
-  bundled `install.sh`, which creates the project's fleet home under `~/Workerov/fleets/<name>` and registers it in
-  `~/.workerov/fleets.json`. The repository itself is not touched. The first project becomes the dashboard's home; later
-  ones appear on the same board.
+- **Add project…** (tray menu, the first-run page, and the dashboard's **All projects** tab): pick a repository. On the first run
+  the app creates the **neutral hub** `~/Workov/hub` (`install.sh --hub`: the dashboard, the router loop, the shared config and the
+  token; no tickets, listed only in `~/.workov/hub.json`) and sets `fleet` in its config to it. Every project, the first one too,
+  is then cloned by the bundled `install.sh` into `~/Workov/fleets/<name>` and registered in `~/.workov/fleets.json`; its tickets
+  are `<PREFIX>-NNN` on the one board. The repository itself is not touched and a project never becomes the hub.
+- An older config whose `fleet` is a project folder with its own tooling keeps running as it is; `wv-bin/wv-migrate-hub.py`
+  (see `MIGRATION-HUB.md`) moves it to a neutral hub. `npx electron . --selftest` reports the hub, the projects and
+  `hubIsProject` (must be false).
 - **Window:** opens maximized the first time, then where and how big you left it (position, size, maximized), also after a
   quit. A saved position on a screen that is gone falls back to a default.
 - Settings: `%APPDATA%\Workeve\config.json` (the folder name is kept so settings survive renames: `fleet`, `autostart`,
@@ -46,5 +50,5 @@ window. It also hosts the chat, first-run setup, notifications, the Background p
 
 Tray menu → **Background processes…**, or the button in the dashboard's System panel. It lists what the fleet runs, grouped as
 Dashboard, Router, Agents, Tests and builds, Chat and Network, each with its memory (a test run includes its browser and bundler).
-**Stop…** asks first and explains what could break, then ends that process and the ones it started. Workerov itself is never
+**Stop…** asks first and explains what could break, then ends that process and the ones it started. Workov itself is never
 listed, and a stop re-reads the live list so a reused process id is never hit by mistake. Windows only.

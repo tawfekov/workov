@@ -35,7 +35,7 @@ const RULES = [
   { id: 'tunnel', test: (p) => /^cloudflared(\.exe)?$/i.test(p.Name),
     group: 'Network', label: (p) => { const m = /127\.0\.0\.1:(\d+)/.exec(p.CommandLine || ''); return 'Cloudflare tunnel' + dot(m && ':' + m[1]); },
     risk: 'Remote and phone access through the tunnel goes offline. Nothing else is affected.' },
-  { id: 'chat-engine', test: (p) => /^claude(\.exe)?$/i.test(p.Name) && /Programs[\\/]Workerov|ejad-fleet[\\/]app/i.test(p.ExecutablePath || p.CommandLine || ''),
+  { id: 'chat-engine', test: (p) => /^claude(\.exe)?$/i.test(p.Name) && /Programs[\\/]Workov|workov[\\/]app/i.test(p.ExecutablePath || p.CommandLine || ''),
     group: 'Chat', label: () => 'Claude chat engine',
     risk: 'The chat reply being written stops. The conversation itself is kept.' },
 ];

@@ -3,7 +3,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const force = /[?&]force=1/.test(location.search);
-let busy = false, launching = false, timer = 0;
+let busy = false, launching = false, timer = 0, offering = false;
 function h(tag, cls, text, parent) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (parent) parent.append(n); return n; }
 const PENDING = ['Claude account', 'Git Bash', 'Python 3', 'Node.js', 'OpenCode', 'Fleet folder'];
 
@@ -14,20 +14,26 @@ function pending() {
 function rows(r) {
   const list = $('list'); list.replaceChildren();
   for (const it of r.items) {
-    if (r.ready && !force && it.ok) continue;
+    if (r.ready && !force && (it.ok || it.id !== 'google')) continue; // ready: only the optional Google step may still be shown, once
     const row = h('div', 'step ' + (it.ok ? 'ok' : 'bad') + (it.id === 'claude' ? ' primary' : ''), null, list); row.setAttribute('role', 'listitem');
     h('span', 'mark', it.ok ? '✓' : it.required ? '!' : '–', row);
     const info = h('div', 'info', null, row), t = h('b', null, it.name, info); if (!it.required) h('span', 'opt', 'optional', t);
     h('span', null, it.ok ? it.detail : it.hint + (it.detail ? ' · ' + it.detail : ''), info);
     if (!it.ok) {
-      const label = { 'claude-login': 'Sign in to Claude', link: 'Get it', 'pick-fleet': 'Choose folder', 'add-project': 'Add a project' }[it.action];
+      const label = { 'claude-login': 'Sign in to Claude', link: 'Get it', 'google-login': 'Connect to Google', 'pick-fleet': 'Choose folder', 'add-project': 'Add a project' }[it.action];
       const b = h('button', 'btn' + (it.id === 'claude' ? ' primary' : ''), label, row); b.type = 'button';
       b.onclick = async () => {
         if (busy) return; busy = true; b.disabled = true;
-        if (it.action === 'claude-login') { $('msg').textContent = 'Finish signing in in your browser…'; await fleetSetup.claudeLogin(); $('msg').textContent = ''; }
+        if (it.action === 'google-login') { /* handled below */ }
+        else if (it.action === 'claude-login') { $('msg').textContent = 'Finish signing in in your browser…'; await fleetSetup.claudeLogin(); $('msg').textContent = ''; }
         else if (it.action === 'pick-fleet') await fleetSetup.pickFleet(); else if (it.action === 'add-project') await fleetSetup.addProject(); else await fleetSetup.open(it.link);
+        if (it.action === 'google-login') { $('msg').textContent = 'Choose “Login with Google” in the window that opened…'; await fleetSetup.googleLogin(); }
         busy = false; check();
       };
+      if (it.id === 'google' && !it.skipped) {
+        const sk = h('button', 'btn', 'Skip', row); sk.type = 'button';
+        sk.onclick = async () => { if (busy) return; busy = true; sk.disabled = true; await fleetSetup.googleSkip(); busy = false; check(); };
+      }
     }
   }
 }
@@ -41,14 +47,29 @@ async function launch() {
 async function check() {
   if (busy || launching) return;
   const r = await fleetSetup.checks(); if (!r) return;
-  if (r.ready && !force) { rows(r); return launch(); }
+  offering = false;
+  if (r.ready && !force && !r.offerGoogle) { rows(r); return launch(); }
+  if (r.ready && !force) { // everything required is in place: offer the optional Google step once, then continue
+    $('bar').hidden = true; $('foot').hidden = false; rows(r);
+    $('title').textContent = 'One optional step'; $('lead').textContent = 'Connect your Google account to run implementing workers with Gemini, or skip. You will not be asked again.';
+    offering = true; $('go').hidden = false; $('go').textContent = 'Continue without it'; if (!timer) timer = setInterval(check, 4000); return;
+  }
   $('bar').hidden = true; $('foot').hidden = false; rows(r);
   $('title').textContent = r.ready ? 'Setup and checks' : 'Let’s finish setting up';
   $('lead').textContent = r.ready ? 'Everything required is in place.' : r.claude.loggedIn ? 'A required tool is missing. Fix it below and this screen continues by itself.' : 'Claude comes first: the chat, planner and designer run on your Claude account. This screen continues by itself when each step is done.';
-  $('go').hidden = !r.ready; if (!timer) timer = setInterval(check, 4000);
+  $('go').textContent = 'Open the dashboard'; $('go').hidden = !r.ready; if (!timer) timer = setInterval(check, 4000);
 }
+// theme and light/dark: the same saved choice the chat uses (chat-boot.js reads it before the first paint)
+(function () {
+  const root = document.documentElement, btn = $('theme'), themes = ['tmzm', 'andon', 'cyberpunk'], names = { tmzm: 'Tmzm', andon: 'Andon', cyberpunk: 'Cyberpunk' };
+  const label = () => { btn.textContent = 'Theme: ' + (names[root.dataset.theme] || 'Tmzm'); $('mode').textContent = root.dataset.mode === 'light' ? 'Dark mode' : 'Light mode'; };
+  const save = () => { try { localStorage.setItem('chat.theme', root.dataset.theme); localStorage.setItem('chat.mode', root.dataset.mode); } catch { /* not saved */ } };
+  btn.onclick = () => { root.dataset.theme = themes[(themes.indexOf(root.dataset.theme) + 1) % themes.length]; save(); label(); };
+  $('mode').onclick = () => { root.dataset.mode = root.dataset.mode === 'light' ? 'dark' : 'light'; save(); label(); };
+  label();
+})();
 $('recheck').onclick = check;
 $('notify').onclick = () => fleetSetup.testNotification();
-$('go').onclick = () => { force ? fleetSetup.launch() : launch(); };
+$('go').onclick = async () => { if (offering) await fleetSetup.googleSkip(); force ? fleetSetup.launch() : launch(); };
 window.addEventListener('focus', check); // coming back from the browser or an installer re-checks by itself
 pending(); check();

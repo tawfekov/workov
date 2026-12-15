@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-<title>Workerov</title>
+<title>Workov</title>
 <script src="chat-boot.js"></script>
 <link rel="stylesheet" href="chat.css">
 <style>
@@ -19,6 +19,8 @@ h1{margin:0 0 4px;font-size:1.7em;letter-spacing:-.01em}
 .ok .mark{background:var(--ok);color:#06210f}.bad .mark{background:var(--bad);color:#2a0a07}
 .info{flex:1;min-width:0}.info b{display:block}.info span{color:var(--dim);font-size:13px;word-break:break-word}
 .opt{font-size:11px;color:var(--faint);margin-left:6px;font-weight:400}
+.themebar{position:absolute;top:16px;right:20px;display:flex;gap:8px;align-items:center}
+.themebar select{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px}
 .foot{display:flex;gap:10px;align-items:center;margin-top:20px;flex-wrap:wrap}
 .foot .grow{flex:1}.hint{color:var(--faint);font-size:12.5px}
 .bar{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin:0 0 22px}
@@ -28,9 +30,13 @@ h1{margin:0 0 4px;font-size:1.7em;letter-spacing:-.01em}
 </style>
 </head>
 <body>
+<div class="themebar">
+  <button class="btn" id="theme" type="button" aria-label="Switch theme"></button>
+  <button class="btn" id="mode" type="button" aria-label="Switch between light and dark">Light / Dark</button>
+</div>
 <div class="wrap">
-  <span class="logo" role="img" aria-label="Workerov"></span>
-  <h1 id="title">Workerov</h1>
+  <span class="logo" role="img" aria-label="Workov"></span>
+  <h1 id="title">Workov</h1>
   <script>document.getElementById('title').textContent = window.APP_NAME; document.querySelector('.logo').setAttribute('aria-label', window.APP_NAME); document.title = window.APP_NAME;</script>
   <p class="lead" id="lead">Checking your setup…</p>
   <div class="bar" id="bar"><i></i></div>

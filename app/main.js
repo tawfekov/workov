@@ -17,16 +17,18 @@ const { spawn, spawnSync } = require('node:child_process');
 // The one place the app's own display name comes from: package.json's "productName" (also what electron-builder
 // names the installer, the Start Menu shortcut and the Apps list entry — change it there, nowhere else, then rebuild).
 const PKG = require('./package.json');
-const APP_NAME = PKG.productName || 'Workerov';
+const APP_NAME = PKG.productName || 'Workov';
 const SELFTEST = process.argv.includes('--selftest');
 const START_HIDDEN = process.argv.includes('--hidden');
 // WV_TEST_DIR gives tests their own data, config and instance lock, so they never touch an installed copy
 if (process.env.WV_TEST_DIR) app.setPath('userData', path.join(process.env.WV_TEST_DIR, 'userData'));
 // This folder name stays fixed across rebrands on purpose, so settings and logins are never lost on a rename.
 const CFG_FILE = path.join(process.env.WV_TEST_DIR || app.getPath('appData'), 'Workeve', 'config.json');
-const DEFAULTS = { fleet: path.join(require('os').homedir(), 'Workerov-fleet'), autostart: true };
+// the neutral hub: dashboard, router loop, shared config and token. It belongs to no project (projects are clones in ~/Workov/fleets).
+const HUB_DIR = path.join(require('os').homedir(), 'Workov', 'hub');
+const DEFAULTS = { fleet: HUB_DIR, autostart: true };
 
-// the app used to be called Workerov Fleet: keep its settings
+// the app used to be called Workov Fleet: keep its settings
 const OLD_CFG = path.join(path.dirname(path.dirname(CFG_FILE)), 'EjadFleet', 'config.json');
 if (!fs.existsSync(CFG_FILE) && fs.existsSync(OLD_CFG)) { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.copyFileSync(OLD_CFG, CFG_FILE); } catch { /* starts fresh */ } }
 let cfg = { ...DEFAULTS };
@@ -184,13 +186,24 @@ async function addProject(parent) {
   if (!ap.isGitRepo(repo)) { dialog.showMessageBox(parent || undefined, { type: 'warning', message: 'That folder is not a git repository.', detail: 'Pick the folder that contains the .git folder of your project.' }); return { ok: false }; }
   const name = path.basename(repo);
   addingProject = true;
+  const hub = await ensureHub(bash);
+  if (!hub.ok) { addingProject = false; dialog.showMessageBox(parent || undefined, { type: 'error', message: 'Could not create the hub', detail: (hub.error || '') + ' The log is at ' + hub.log }); return hub; }
   toast('Adding ' + name, 'Creating its fleet. This takes a minute or two; you will be told when it is ready.');
   const res = await ap.install({ app, bash, repo, name, logFile: path.join(app.getPath('userData'), 'add-project.log') });
   addingProject = false;
   if (!res.ok) { dialog.showMessageBox(parent || undefined, { type: 'error', message: 'Could not add ' + name, detail: (res.error || '') + ' The log is at ' + res.log }); return res; }
-  // the first project becomes the dashboard's home; later ones are shown on the same board
-  if (!fs.existsSync(path.join(cfg.fleet, 'specs', 'worker-fleet.config.json'))) { cfg.fleet = res.root; saveCfg(); lastStart = 0; poll(); }
+  // a project is never the hub: the dashboard runs from the neutral hub (cfg.fleet), whose board shows every project
+  lastStart = 0; poll();
   toast(name + ' added', 'Its tickets now appear on the board.');
+  return res;
+}
+
+// First run: create the neutral hub and point the app at it. A config that already points at a folder with its own fleet tooling
+// (an older install, where a project was the hub) keeps running as it is; wv-migrate-hub.py moves that to a neutral hub.
+async function ensureHub(bash) {
+  if (fs.existsSync(path.join(cfg.fleet, 'specs', 'worker-fleet.config.json'))) return { ok: true, root: cfg.fleet };
+  const res = await require('./add-project').installHub({ app, bash, dir: HUB_DIR, logFile: path.join(app.getPath('userData'), 'add-project.log') });
+  if (res.ok) { cfg.fleet = HUB_DIR; saveCfg(); lastStart = 0; }
   return res;
 }
 
@@ -205,13 +218,17 @@ function showPrereq() {
 
 // ---------- the chat (local only: the page talks to this process over IPC, never over the network) ----------
 // One engine, shown in two places: a view laid over the dashboard's Chat tab, and an optional window of its own.
-let chatWin = null, chatView = null, chatViewShown = false, engine = null, lastTheme = null, bridge = null;
+let chatWin = null, chatView = null, chatViewShown = false, chatGuest = null, engine = null, lastTheme = null, bridge = null;
 const CHAT_PREFS = () => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true });
 function lockChat(wc) {
   wc.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   wc.on('will-navigate', (e) => e.preventDefault());
 }
-function chatContents() { return [chatWin, chatView].filter((x) => x && !(x.isDestroyed && x.isDestroyed())).map((x) => x.webContents).filter((w) => !w.isDestroyed()); }
+function chatContents() {
+  const list = [chatWin, chatView].filter((x) => x && !(x.isDestroyed && x.isDestroyed())).map((x) => x.webContents).filter((w) => !w.isDestroyed());
+  if (chatGuest && !chatGuest.isDestroyed()) list.push(chatGuest); // the chat inside the dashboard's Chat tab (a <webview>)
+  return list;
+}
 function ensureChatView() {
   if (chatView) return chatView;
   chatView = new WebContentsView({ webPreferences: CHAT_PREFS() });
@@ -242,6 +259,8 @@ function setupChat() {
     if (bridge) bridge.publish(kind, data);
     const seen = (chatWin && chatWin.isVisible() && chatWin.isFocused()) || (chatViewShown && win && win.isVisible() && win.isFocused());
     if (kind === 'permission' && !seen) toast('Claude is waiting for your permission', String(data.title || data.displayName || data.toolName).slice(0, 120), () => { if (chatViewShown || !chatWin) open(); else openChat(); });
+    if (kind === 'bgPermission') toast('A background chat is waiting for your permission', String(data.title || '').slice(0, 120), open);
+    if (kind === 'bgDone') toast('A background chat finished', data.error ? 'The turn ended with an error.' : 'Open the chat list to see it.', open);
     if (kind === 'message' && data.type === 'result' && !seen) toast('Claude finished', data.is_error ? 'The turn ended with an error.' : String(data.result || 'Done').slice(0, 120), open);
   };
   engine = createEngine({ send: push, cwd: cfg.chatCwd || path.dirname(cfg.fleet), claudePath: bundledClaude() });
@@ -250,15 +269,23 @@ function setupChat() {
   // the engine calls. The page in this app reaches them over IPC; the phone reaches the allowed ones through the bridge.
   const calls = {
     say: (a) => engine.say({ text: String((a && a.text) || ''), files: Array.isArray(a && a.files) ? a.files.filter((f) => typeof f === 'string') : [] }),
-    answer: (a) => { engine.answer(a.id, !!a.allow, !!a.always, a.input); push('permissionDone', { id: a.id }); },
+    answer: (a) => { engine.answer(a.id, !!a.allow, !!a.always, a.input); },
     interrupt: () => engine.interrupt(),
+    discard: (id) => engine.discard(String(id || '')),
+    sendNow: (id) => engine.sendNow(String(id || '')),
+    stopTask: (id) => engine.stopTask(id),
+    background: () => engine.background(),
+    taskOutput: (id) => engine.taskOutput(id),
     setModel: (m) => engine.setModel(String(m || '')),
     setPermissionMode: (m) => engine.setPermissionMode(['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'].includes(m) ? m : 'default'),
     state: () => engine.state(),
-    newChat: () => { engine.reset(); push('reset', {}); push('state', engine.state()); },
+    newChat: () => { engine.newChat(); push('reset', {}); push('state', engine.state()); },
+    replay: () => engine.replay(),
     sessions: () => engine.sessions().catch(() => []),
-    resume: async (id) => { const r = await engine.resume(String(id)); push('reset', {}); for (const m of (r && r.messages) || []) push('hist', m); push('state', engine.state()); return {}; },
-    claude: () => setup.claudeStatus(),
+    renameSession: (a) => engine.renameSession(String(a.id), String(a.title || '')).catch(() => false),
+    deleteSession: (a) => engine.deleteSession(String(a.id)).catch(() => false),
+    resume: async (id) => { await engine.resume(String(id)); push('state', engine.state()); return {}; },
+    claude: () => { accounts.refreshIfSaved(); return setup.claudeStatusAsync(); },
     folders: () => {
       const fleet = cfg.fleet, parent = path.dirname(fleet), stem = path.basename(fleet) + '-', wt = [];
       try { for (const d of fs.readdirSync(parent, { withFileTypes: true })) if (d.isDirectory() && d.name.startsWith(stem)) wt.push(path.join(parent, d.name)); } catch { /* none */ }
@@ -277,7 +304,22 @@ function setupChat() {
   bridge.start();
   h('openDashboard', () => { hideChatView(); open(); });
   h('openPath', (p) => { p = String(p || ''); const full = path.isAbsolute(p) ? p : path.join(engine.state().cwd, p); if (fs.existsSync(full)) shell.showItemInFolder(full); });
-  h('claudeLogin', () => setup.claudeLogin());
+  // saved accounts hold tokens: they are owner-only calls of the desktop app, never in `calls` (that list is also served to the phone link)
+  const accounts = require('./accounts').create({ home: require('node:os').homedir(), file: path.join(app.getPath('userData'), 'accounts.json'), safeStorage: require('electron').safeStorage });
+  const guard = (fn) => { try { return fn(); } catch (err) { return { error: String(err && err.message || err) }; } };
+  h('claudeLogin', async () => { const r = await setup.claudeLogin(); if (r && r.loggedIn) guard(() => accounts.saveCurrent()); return r; });
+  h('accounts', () => guard(() => accounts.list()));
+  h('accountSave', () => guard(() => { accounts.saveCurrent(); return accounts.list(); }));
+  h('accountSwitch', (id) => guard(() => { const ok = accounts.switchTo(id); setup.claudeForget(); return ok; }));
+  h('accountRemove', (id) => guard(() => { accounts.remove(id); return accounts.list(); }));
+  // a pasted screenshot has no file on disk: keep it as one so it travels like any attached file
+  h('saveClip', (a) => {
+    const ext = ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' })[String(a && a.type)] || path.extname(String((a && a.name) || '')) || '.png';
+    const dir = path.join(require('node:os').tmpdir(), 'workeve-clips'); fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'pasted-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + ext);
+    fs.writeFileSync(file, Buffer.from(String((a && a.data) || ''), 'base64')); return file;
+  });
+  h('claudeLoginCode', (code) => setup.claudeLoginCode(code));
   h('pickFolder', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Folder Claude should work in', properties: ['openDirectory'], defaultPath: engine.state().cwd }); if (r.canceled || !r.filePaths[0]) return null; rememberFolder(r.filePaths[0]); await engine.setCwd(r.filePaths[0]); return r.filePaths[0]; });
   h('pickFiles', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Attach files or images', properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths; });
   ipcMain.handle('shell:chatShow', (e, r) => {
@@ -291,7 +333,8 @@ function setupChat() {
     const tokens = {}; // only plain design values are passed on
     for (const [k, v] of Object.entries(s.tokens || {})) if (/^[a-z0-9-]{1,30}$/.test(k) && typeof v === 'string' && v.length < 400 && !/[<>;{}]/.test(v)) tokens[k] = v;
     lastTheme = { style: ['andon', 'cyberpunk', 'tmzm'].includes(s.style) ? s.style : 'andon', mode: s.mode === 'light' ? 'light' : 'dark', tokens };
-    if (chatView && !chatView.webContents.isDestroyed()) { chatView.webContents.send('chat:event', 'theme', lastTheme); if (/^#[0-9a-f]{3,8}$/i.test(tokens.bg || '')) chatView.setBackgroundColor(tokens.bg); }
+    for (const w of chatContents()) w.send('chat:event', 'theme', lastTheme);
+    if (chatView && !chatView.webContents.isDestroyed() && /^#[0-9a-f]{3,8}$/i.test(tokens.bg || '')) chatView.setBackgroundColor(tokens.bg);
   });
   ipcMain.handle('shell:chatSnapshot', async (e) => {
     if (!fromDashboard(e) || !chatView || !chatViewShown || chatView.webContents.isDestroyed()) return null;
@@ -308,6 +351,8 @@ function setupIpc() {
   const ok = (e) => win && e.sender === win.webContents && e.senderFrame && /\/start\.html/.test(e.senderFrame.url);
   ipcMain.handle('setup:checks', (e) => (ok(e) ? setup.checks(cfg) : null));
   ipcMain.handle('setup:claudeLogin', (e) => (ok(e) ? setup.claudeLogin() : null));
+  ipcMain.handle('setup:googleLogin', (e) => (ok(e) ? setup.googleLogin() : null));
+  ipcMain.handle('setup:googleSkip', (e) => (ok(e) ? setup.googleSkip() : null));
   ipcMain.handle('setup:pickFleet', async (e) => { if (!ok(e)) return; await chooseFleet(win); });
   ipcMain.handle('setup:addProject', async (e) => { if (!ok(e)) return; await addProject(win); });
   ipcMain.handle('setup:open', (e, url) => { if (ok(e) && /^https:\/\//.test(String(url))) shell.openExternal(String(url)); });
@@ -361,10 +406,29 @@ function createWindow() {
   win = new BrowserWindow({
     ...savedBounds(), minWidth: 420, minHeight: 600, backgroundColor: '#0f0e0b', autoHideMenuBar: true, show: false,
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, webviewTag: true },
   });
   const local = `http://127.0.0.1:${port()}/`;
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // The chat lives in the dashboard's Chat tab as a <webview>: a real part of the page, so the navbar menu, the options panel and every
+  // dialog can cover it like any other tab (a native overlay view always draws above the page). The page only asks for a webview;
+  // WHAT it loads and with which privileges is decided here: our own chat page, our own preload, no node, sandboxed.
+  win.webContents.on('will-attach-webview', (e, webPreferences, params) => {
+    if (!win || !win.webContents.getURL().startsWith(local)) { e.preventDefault(); return; }
+    const q = { embedded: '1', name: APP_NAME };
+    if (lastTheme) { q.theme = lastTheme.style; q.mode = lastTheme.mode; if (/^#[0-9a-f]{3,8}$/i.test(lastTheme.tokens.bg || '')) q.bg = lastTheme.tokens.bg; }
+    params.src = require('node:url').pathToFileURL(path.join(__dirname, 'chat.html')).href + '?' + new URLSearchParams(q).toString();
+    delete webPreferences.preloadURL; delete params.preload;
+    webPreferences.preload = path.join(__dirname, 'preload.js');
+    webPreferences.nodeIntegration = false; webPreferences.nodeIntegrationInSubFrames = false; webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true; webPreferences.webSecurity = true; webPreferences.allowRunningInsecureContent = false;
+    params.allowpopups = 'false';
+  });
+  win.webContents.on('did-attach-webview', (e, wc) => {
+    chatGuest = wc; lockChat(wc);
+    wc.on('did-finish-load', () => { if (lastTheme && !wc.isDestroyed()) wc.send('chat:event', 'theme', lastTheme); });
+    wc.once('destroyed', () => { if (chatGuest === wc) chatGuest = null; });
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || url.startsWith(local)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); hiddenAt = Date.now(); } });
   win.on('closed', () => { win = null; chatViewShown = false; });
@@ -397,7 +461,7 @@ function saveWindow() {
 }
 
 if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
-app.on('before-quit', () => { if (bridge) bridge.stop(); });
+app.on('before-quit', () => { if (bridge) bridge.stop(); if (engine) engine.stopAll(); });
 app.on('second-instance', open);
 app.on('window-all-closed', () => { /* stays in the tray */ });
 
@@ -406,7 +470,8 @@ app.whenReady().then(async () => {
     const pre = prerequisites(); startServices();
     let r = null; for (let i = 0; i < 12 && !(r && r.status === 200); i++) { await new Promise((x) => setTimeout(x, 2500)); r = await get('/api/wv/router'); }
     const ok = !!(r && r.status === 200);
-    const out = JSON.stringify({ selftest: true, fleet: cfg.fleet, port: port(), prerequisites: pre.map((p) => `${p.ok ? 'ok ' : 'MISSING '}${p.name}`), dashboard: ok ? 'reachable' : 'NOT reachable', router: ok ? r.json.state : null, tokenFound: !!token() }, null, 1);
+    const pj = ok ? await get('/api/wv/projects') : null;
+    const out = JSON.stringify({ selftest: true, fleet: cfg.fleet, port: port(), prerequisites: pre.map((p) => `${p.ok ? 'ok ' : 'MISSING '}${p.name}`), dashboard: ok ? 'reachable' : 'NOT reachable', router: ok ? r.json.state : null, projects: pj && pj.json ? (pj.json.projects || []).map((p) => p.name + ' ' + p.prefix) : null, hubIsProject: pj && pj.json ? (pj.json.projects || []).some((p) => path.resolve(p.root).toLowerCase() === path.resolve(cfg.fleet).toLowerCase()) : null, tokenFound: !!token() }, null, 1);
     fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(path.join(path.dirname(CFG_FILE), 'selftest.json'), out); console.log(out);
     app.exit(ok ? 0 : 1); return;
   }

@@ -25,7 +25,7 @@ for (const f of ['main.js', 'chat-engine.js', 'chat-bridge.js', 'chat-web.js', '
     const rcedit = require('rcedit');
     await (rcedit.rcedit || rcedit)(path.join(out, 'Workeve.exe'), {
       icon: 'icon.ico',
-      'version-string': { ProductName: 'Workeve', FileDescription: 'Workeve', CompanyName: 'Workerov', OriginalFilename: 'Workeve.exe' },
+      'version-string': { ProductName: 'Workeve', FileDescription: 'Workeve', CompanyName: 'Workov', OriginalFilename: 'Workeve.exe' },
     });
     console.log('icon and version info stamped on the exe');
   } catch (e) {

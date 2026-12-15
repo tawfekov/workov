@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src data: blob:; connect-src 'self'">
-<title>Workerov Chat</title>
+<title>Workov Chat</title>
 <script src="chat-boot.js"></script>
 <link rel="stylesheet" href="chat.css">
 </head>
@@ -29,7 +29,7 @@
 </defs></svg>
 <div class="app">
   <header class="top">
-    <div class="brand"><span class="logo" role="img" aria-label="Workerov"></span><span id="brandText">Workerov Chat</span></div>
+    <div class="brand"><span class="logo" role="img" aria-label="Workov"></span><span id="brandText">Workov Chat</span></div>
     <button class="pill" id="folder" title="Folder Claude works in"><svg><use href="#i-folder"/></svg><span id="folderName"></span></button>
     <button class="pill" id="claudeChip" title="Claude account"><span class="dot off" id="claudeDot"></span><span id="claudeText">Claude</span></button>
     <span class="grow"></span>
@@ -50,17 +50,19 @@
     <div class="scroll" id="scroll"><div class="col" id="log" role="log" aria-live="polite"></div></div>
     <button class="icon-btn jump" id="jump" aria-label="Jump to the latest message"><svg style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
     <div class="composer">
+      <div class="menu" id="acctMenu" role="menu" aria-label="Claude accounts" style="position:fixed;bottom:auto;left:16px;top:60px;width:min(420px,calc(100% - 32px));max-height:70vh;overflow:auto;z-index:70"></div>
       <div class="menu" id="folderMenu" role="menu" aria-label="Working folder" style="position:fixed;bottom:auto;left:16px;top:60px;width:min(520px,calc(100% - 32px));max-height:70vh;overflow:auto;z-index:70"></div>
       <div class="menu" id="pop" role="menu" style="position:fixed;bottom:auto;z-index:80;width:min(340px,calc(100% - 24px));max-height:60vh;overflow:auto"></div>
       <div class="menu" id="menu" role="listbox" aria-label="Slash commands"></div>
       <div class="box" id="drop">
         <div class="chips" id="chips"></div>
-        <textarea class="input" id="box" rows="1" aria-label="Message" placeholder="Ask anything. Type / for commands, drop or paste files and images."></textarea>
+        <textarea class="input" id="box" rows="1" dir="auto" aria-label="Message" placeholder="Ask anything. Type / for commands, drop or paste files and images."></textarea>
         <div class="tools">
           <input type="file" id="fileIn" multiple hidden>
           <button class="icon-btn" id="attach" aria-label="Attach files or images"><svg><use href="#i-clip"/></svg></button>
           <button class="chip2" id="modeChip" aria-haspopup="menu" title="Permission mode (Shift+Tab cycles)"><span id="modeText">Manual</span></button>
           <button class="chip2" id="modelChip" aria-haspopup="menu" title="Model"><span id="modelText">Default model</span></button>
+          <button class="chip2" id="bgChip" aria-haspopup="menu" title="Background tasks, monitors and subagents" style="display:none"><span id="bgText">Background</span></button>
           <button class="chip2" id="thinkChip" aria-haspopup="menu" title="Extended thinking"><span id="thinkText">Thinking: normal</span></button>
           <button class="chip2" id="ctxChip" aria-haspopup="dialog" title="Context used. Click for usage."><span class="ring" id="ctxRing"></span><span id="ctxText">0%</span></button>
           <button class="send" id="go" aria-label="Send"><svg id="goIcon"><use href="#i-send"/></svg></button>
