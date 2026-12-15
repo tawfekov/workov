@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-TURN_FILE = Path.home() / ".workerov" / "router-turn.json"
+TURN_FILE = Path.home() / ".workov" / "router-turn.json"
 
 
 def norm(p):
@@ -66,7 +66,7 @@ def info(root):
 
 
 def pick(peek):
-    fleets = read_json(Path.home() / ".workerov" / "fleets.json")
+    fleets = read_json(Path.home() / ".workov" / "fleets.json")
     fleets = fleets if isinstance(fleets, list) else []
     items = [(str(f.get("name", "")), str(f.get("root", ""))) for f in fleets if isinstance(f, dict) and f.get("root")]
     infos = {r: info(r) for _, r in items}
@@ -100,7 +100,7 @@ def main():
     args = [a for a in sys.argv[1:] if a != "--peek"]
     peek = "--peek" in sys.argv
     me = args[0] if args else ""
-    fleets = read_json(Path.home() / ".workerov" / "fleets.json")
+    fleets = read_json(Path.home() / ".workov" / "fleets.json")
     fleets = fleets if isinstance(fleets, list) else []
     roots = [str(f.get("root", "")) for f in fleets if isinstance(f, dict) and f.get("root")]
     if me and norm(me) not in [norm(r) for r in roots]:

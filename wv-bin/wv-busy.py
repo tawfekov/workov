@@ -35,7 +35,7 @@ def live_ports(root):
 def main():
     me = norm(sys.argv[1]) if len(sys.argv) > 1 else ""
     try:
-        fleets = json.loads((Path.home() / ".workerov" / "fleets.json").read_text(encoding="utf-8"))
+        fleets = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
     except Exception:
         fleets = []
     if me and live_ports(sys.argv[1]):
