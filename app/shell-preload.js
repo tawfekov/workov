@@ -3,7 +3,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 // the start screen's calls (main.js answers them only for start.html in this window)
-const setupApi = {}; for (const c of ['checks', 'claudeLogin', 'pickFleet', 'addProject', 'open', 'testNotification', 'launch']) setupApi[c] = (a) => ipcRenderer.invoke('setup:' + c, a);
+const setupApi = {}; for (const c of ['checks', 'claudeLogin', 'googleLogin', 'googleSkip', 'pickFleet', 'addProject', 'open', 'testNotification', 'launch']) setupApi[c] = (a) => ipcRenderer.invoke('setup:' + c, a);
 if (/\/start\.html/.test(location.pathname)) contextBridge.exposeInMainWorld('fleetSetup', setupApi);
 contextBridge.exposeInMainWorld('fleetShell', {
   chatShow: (rect) => ipcRenderer.invoke('shell:chatShow', rect),

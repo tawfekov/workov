@@ -10,9 +10,24 @@ const sdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
 
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
-function createEngine({ send, cwd, claudePath }) {
-  let q = null, inbox = null, running = false, pending = new Map(), seq = 0, abort = null;
+function createEngine({ send: out, cwd, claudePath }) {
   let state = { cwd, model: '', permissionMode: 'default', sessionId: '' };
+  // A run is one live Claude session with its own query, queue and transcript. Only `cur` is shown; a run that is left while it is
+  // still working (another chat opened, New chat) keeps going in `bg` and can be switched back to with everything it said meanwhile.
+  const bg = new Set();
+  const LOGGED = new Set(['user', 'message', 'permission', 'permissionDone', 'queued', 'queuedGone', 'error', 'idle', 'hist']);
+  const newRun = () => ({ q: null, inbox: null, running: false, pending: new Map(), abort: null, turnActive: false, held: [], log: [], meta: null, sessionId: '', cwd: state.cwd, model: state.model, permissionMode: state.permissionMode });
+  let cur = newRun(), seq = 0;
+  const send = out;
+
+  // everything a run says goes through here: kept in its transcript (so a reloaded page or a switched-back chat can replay it)
+  // and shown only while the run is the visible one
+  function emit(run, kind, data) {
+    if (LOGGED.has(kind) && !(kind === 'message' && data && data.type === 'stream_event')) { run.log.push([kind, data]); if (run.log.length > 3000) run.log.splice(0, run.log.length - 2000); }
+    if (run === cur) { send(kind, data); return; }
+    if (kind === 'permission') send('bgPermission', { sessionId: run.sessionId, title: data.title || data.displayName || data.toolName });
+    else if (kind === 'message' && data && data.type === 'result') send('bgDone', { sessionId: run.sessionId, error: !!data.is_error });
+  }
 
   function queue() {
     const items = [], waiters = [];
@@ -37,81 +52,164 @@ function createEngine({ send, cwd, claudePath }) {
     return blocks;
   }
 
-  async function canUseTool(toolName, input, opts) {
+  // Allow all (and every subagent's tools) are approved here without a card. Questions to the user are never auto-answered:
+  // a subagent asking one pauses it (and so the main agent) until the user answers.
+  async function canUseTool(run, toolName, input, opts) {
+    const sub = !!(opts && opts.agentID);
+    if (toolName !== 'AskUserQuestion' && (run.permissionMode === 'bypassPermissions' || sub)) {
+      if (run === cur) send('autoallow', { toolName, subagent: sub, agentID: (opts && opts.agentID) || '' });
+      return { behavior: 'allow', updatedInput: input };
+    }
     const id = 'p' + ++seq;
-    send('permission', { id, toolName, input, title: opts.title || '', displayName: opts.displayName || toolName, reason: opts.decisionReason || '', blockedPath: opts.blockedPath || '' });
+    emit(run, 'permission', { id, toolName, input, subagent: sub, agentID: (opts && opts.agentID) || '', title: opts.title || '', displayName: opts.displayName || toolName, reason: opts.decisionReason || '', blockedPath: opts.blockedPath || '' });
     return new Promise((resolve) => {
-      pending.set(id, { resolve, suggestions: opts.suggestions, input });
-      opts.signal.addEventListener('abort', () => { pending.delete(id); resolve({ behavior: 'deny', message: 'Cancelled' }); }, { once: true });
+      run.pending.set(id, { resolve, suggestions: opts.suggestions, input, tool: toolName });
+      opts.signal.addEventListener('abort', () => { run.pending.delete(id); resolve({ behavior: 'deny', message: 'Cancelled' }); }, { once: true });
     });
   }
 
   function answer(id, allow, always, input) {
-    const p = pending.get(id); if (!p) return;
-    pending.delete(id);
+    const run = [cur, ...bg].find((r) => r.pending.has(id)); if (!run) return;
+    const p = run.pending.get(id);
+    run.pending.delete(id);
     p.resolve(allow ? { behavior: 'allow', updatedInput: input || p.input, ...(always && p.suggestions ? { updatedPermissions: p.suggestions } : {}) } : { behavior: 'deny', message: 'The user denied this.' });
+    emit(run, 'permissionDone', { id });
   }
 
-  async function pump(stream) {
+  async function pump(run, stream) {
     try {
       for await (const m of stream) {
-        if (m.type === 'system' && m.subtype === 'init') { state.sessionId = m.session_id || state.sessionId; state.model = m.model || state.model; send('state', { ...state, tools: (m.tools || []).length }); refreshMeta(); }
-        send('message', m);
+        if (m.type === 'system' && m.subtype === 'init') {
+          run.sessionId = m.session_id || run.sessionId; run.model = m.model || run.model;
+          if (run === cur) { state.sessionId = run.sessionId; state.model = run.model; send('state', { ...state, tools: (m.tools || []).length }); }
+          refreshMeta(run);
+        }
+        emit(run, 'message', m);
+        if (m.type === 'result') { run.turnActive = false; flushHeld(run); }
       }
-    } catch (e) { send('error', String((e && e.message) || e)); }
-    running = false; q = null; send('idle', {});
+    } catch (e) { emit(run, 'error', String((e && e.message) || e)); }
+    run.running = false; run.q = null; run.turnActive = false; bg.delete(run); emit(run, 'idle', {});
   }
 
-  async function refreshMeta() {
+  function deliver(run, it) {
+    run.turnActive = true;
+    emit(run, 'user', { uuid: it.uuid, text: it.text, files: (it.files || []).map((f) => String(f).split(/[\/]/).pop()) });
+    run.inbox.push({ type: 'user', uuid: it.uuid, message: { role: 'user', content: content(it.text, it.files) }, parent_tool_use_id: null });
+  }
+  function flushHeld(run) { if (run.held.length && run.running && run.inbox) deliver(run, run.held.shift()); }
+
+  async function refreshMeta(run) {
     try {
-      const [commands, mcp] = await Promise.all([q.supportedCommands(), q.mcpServerStatus().catch(() => [])]);
-      send('meta', { commands: commands.map((c) => ({ name: c.name, description: c.description })), mcp: mcp.map((s) => ({ name: s.name, status: s.status })) });
+      const [commands, mcp] = await Promise.all([run.q.supportedCommands(), run.q.mcpServerStatus().catch(() => [])]);
+      run.meta = { commands: commands.map((c) => ({ name: c.name, description: c.description })), mcp: mcp.map((s) => ({ name: s.name, status: s.status })) };
+      if (run === cur) send('meta', run.meta);
     } catch { /* the meta panel stays as it was */ }
   }
 
-  async function start(resume) {
+  async function start(run, resume) {
     const { query } = await sdk();
-    inbox = queue(); abort = new AbortController(); running = true;
+    run.inbox = queue(); run.abort = new AbortController(); run.running = true;
     const options = {
-      cwd: state.cwd, abortController: abort, canUseTool, includePartialMessages: true, enableFileCheckpointing: true,
-      permissionMode: state.permissionMode, settingSources: ['user', 'project', 'local'],
+      cwd: run.cwd, abortController: run.abort, canUseTool: (n, i, o) => canUseTool(run, n, i, o), allowDangerouslySkipPermissions: true, includePartialMessages: true, enableFileCheckpointing: true,
+      // newer models send thinking blocks empty unless the summary is asked for, which left the Thought row with nothing to open
+      thinking: { type: 'adaptive', display: 'summarized' },
+      permissionMode: run.permissionMode, settingSources: ['user', 'project', 'local'],
       systemPrompt: { type: 'preset', preset: 'claude_code' },
-      ...(state.model ? { model: state.model } : {}), ...(resume ? { resume } : {}), ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
+      ...(run.model ? { model: run.model } : {}), ...(resume ? { resume } : {}), ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
     };
-    q = query({ prompt: inbox, options });
-    pump(q);
+    run.q = query({ prompt: run.inbox, options });
+    pump(run, run.q);
+  }
+
+  // truly stop a run (its query ends, waiting cards are denied, queued messages are dropped)
+  function abortRun(run) {
+    try { if (run.abort) run.abort.abort(); if (run.inbox) run.inbox.close(); } catch { /* already closed */ }
+    run.pending.forEach((p) => p.resolve({ behavior: 'deny', message: 'Cancelled' })); run.pending.clear();
+    for (const x of run.held.splice(0)) emit(run, 'queuedGone', { uuid: x.uuid });
+    run.turnActive = false; run.q = null; run.running = false; bg.delete(run);
+  }
+  // leave the visible run: one that is still working goes on in the background, an idle one is simply let go
+  function detach() {
+    cur.model = state.model; cur.permissionMode = state.permissionMode;
+    if (cur.running) bg.add(cur);
+    cur = newRun();
+    state.sessionId = '';
+  }
+  function show(run) { // make a background run the visible one
+    cur.model = state.model; cur.permissionMode = state.permissionMode;
+    if (cur.running) bg.add(cur);
+    bg.delete(run); cur = run;
+    state.sessionId = run.sessionId; state.cwd = run.cwd; state.model = run.model; state.permissionMode = run.permissionMode;
   }
 
   return {
-    state: () => ({ ...state, running }),
+    state: () => ({ ...state, running: cur.running, hasLog: cur.log.length > 0 }),
+    // the page asks for this when it (re)loads: it gets the visible run's transcript again, so a reload never looks like a stop
+    replay() {
+      send('reset', {});
+      for (const [k, d] of cur.log) send(k, d);
+      send('state', { ...state, running: cur.running });
+      if (cur.meta) send('meta', cur.meta);
+      return true;
+    },
     async say({ text, files }) {
-      if (!running) await start(state.sessionId || undefined);
+      const run = cur;
+      if (!run.running) await start(run, state.sessionId || undefined);
       const uuid = require('node:crypto').randomUUID();
-      send('user', { uuid, text, files: (files || []).map((f) => String(f).split(/[\\/]/).pop()) });
-      inbox.push({ type: 'user', uuid, message: { role: 'user', content: content(text, files) }, parent_tool_use_id: null });
+      const it = { uuid, text, files: files || [] };
+      if (run.turnActive) { run.held.push(it); emit(run, 'queued', { uuid, text, files: it.files.map((f) => String(f).split(/[\/]/).pop()) }); return uuid; }
+      deliver(run, it);
       return uuid;
     },
-    async rewind(uuid, dry) { if (!q) return { canRewind: false, error: 'Start a chat first.' }; try { return await q.rewindFiles(uuid, { dryRun: !!dry }); } catch (e) { return { canRewind: false, error: String((e && e.message) || e) }; } },
-    async setThinking(tokens) { state.thinking = tokens; if (q) await q.setMaxThinkingTokens(tokens); },
-    async toggleMcp(name, on) { if (q) { await q.toggleMcpServer(name, !!on); refreshMeta(); } },
+    // drop a queued message before it is sent
+    discard(uuid) { const i = cur.held.findIndex((x) => x.uuid === uuid); if (i < 0) return false; cur.held.splice(i, 1); emit(cur, 'queuedGone', { uuid }); return true; },
+    // send a queued message into the running turn now instead of waiting for it to end
+    sendNow(uuid) { const i = cur.held.findIndex((x) => x.uuid === uuid); if (i < 0 || !cur.running || !cur.inbox) return false; deliver(cur, cur.held.splice(i, 1)[0]); return true; },
+    async rewind(uuid, dry) { if (!cur.q) return { canRewind: false, error: 'Start a chat first.' }; try { return await cur.q.rewindFiles(uuid, { dryRun: !!dry }); } catch (e) { return { canRewind: false, error: String((e && e.message) || e) }; } },
+    async setThinking(tokens) { state.thinking = tokens; if (cur.q) await cur.q.setMaxThinkingTokens(tokens); },
+    async toggleMcp(name, on) { if (cur.q) { await cur.q.toggleMcpServer(name, !!on); refreshMeta(cur); } },
     files(query) { return listFiles(state.cwd, String(query || '')); },
     answer,
-    interrupt() { if (q) q.interrupt().catch(() => {}); },
-    async setModel(model) { state.model = model; if (q) await q.setModel(model || undefined); send('state', { ...state }); },
-    async setPermissionMode(mode) { state.permissionMode = mode; if (q) await q.setPermissionMode(mode); send('state', { ...state }); },
-    async setCwd(dir) { this.reset(); state.cwd = dir; state.sessionId = ''; send('state', { ...state }); },
-    reset() { try { if (abort) abort.abort(); if (inbox) inbox.close(); } catch { /* already closed */ } pending.forEach((p) => p.resolve({ behavior: 'deny', message: 'Cancelled' })); pending.clear(); q = null; running = false; state.sessionId = ''; },
-    async sessions() { const s = await sdk(); return (await s.listSessions({ dir: state.cwd, limit: 20 })).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified })); },
-    async resume(id) {
-      this.reset(); state.sessionId = id; send('state', { ...state });
-      try { const s = await sdk(); return { messages: await s.getSessionMessages(id, { dir: state.cwd }) }; } catch { return { messages: [] }; }
+    stopTask(id) { return cur.q ? cur.q.stopTask(String(id)).then(() => true, () => false) : false; },
+    background() { return cur.q ? cur.q.backgroundTasks().catch(() => false) : false; },
+    async taskOutput(id) { try { const r = await cur.q.request({ subtype: "get_task_output", task_id: String(id) }); const o = (r && (r.response || r)) || {}; return { output: String(o.output || ""), truncated: !!o.truncated }; } catch (e) { return { output: "", error: String((e && e.message) || e) }; } },
+    interrupt() { if (cur.q) cur.q.interrupt().catch(() => {}); },
+    async setModel(model) { state.model = model; cur.model = model; if (cur.q) await cur.q.setModel(model || undefined); send('state', { ...state }); },
+    async setPermissionMode(mode) {
+      const before = state.permissionMode;
+      state.permissionMode = mode; cur.permissionMode = mode;
+      try { if (cur.q) await cur.q.setPermissionMode(mode); } catch (e) { state.permissionMode = before; cur.permissionMode = before; send('state', { ...state }); send('error', 'Could not switch the permission mode: ' + String((e && e.message) || e)); return; }
+      // cards that were waiting when Allow all went on are approved now (questions stay)
+      if (mode === 'bypassPermissions') for (const [id, p] of [...cur.pending]) { if (p.tool === 'AskUserQuestion') continue; cur.pending.delete(id); p.resolve({ behavior: 'allow', updatedInput: p.input }); emit(cur, 'permissionDone', { id }); }
+      send('state', { ...state });
     },
-    async context() { if (!q) return null; try { const c = await q.getContextUsage({ detail: 'summary' }); return { used: c.totalTokens, max: c.maxTokens, pct: Math.round(c.percentage) }; } catch { return null; } },
+    // another folder or a new chat leaves the shown run as it is (a working one keeps working) and opens a fresh one
+    async setCwd(dir) { detach(); state.cwd = dir; cur.cwd = dir; send('state', { ...state }); },
+    newChat() { detach(); },
+    // stop the shown run for good
+    reset() { abortRun(cur); cur = newRun(); state.sessionId = ''; },
+    async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); return (await s.listSessions({ dir: state.cwd, limit: 20 })).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
+    async renameSession(id, title) { const s = await sdk(); await s.renameSession(String(id), String(title || '').slice(0, 120), { dir: state.cwd }); return true; },
+    async deleteSession(id) {
+      const s = await sdk(); await s.deleteSession(String(id), { dir: state.cwd });
+      for (const r of [...bg]) if (r.sessionId === id) abortRun(r);
+      if (state.sessionId === id) { abortRun(cur); cur = newRun(); state.sessionId = ''; }
+      return true;
+    },
+    async resume(id) {
+      const live = [...bg].find((r) => r.sessionId === id);
+      if (live) { show(live); this.replay(); return { messages: [], live: true }; }
+      if (cur.sessionId === id && (cur.running || cur.log.length)) { this.replay(); return { messages: [], live: true }; }
+      detach(); cur.sessionId = id; state.sessionId = id; send('reset', {}); send('state', { ...state });
+      try { const s = await sdk(); const messages = await s.getSessionMessages(id, { dir: state.cwd }); for (const m of messages) emit(cur, 'hist', m); return { messages }; } catch { return { messages: [] }; }
+    },
+    async context() { if (!cur.q) return null; try { const c = await cur.q.getContextUsage({ detail: 'summary' }); return { used: c.totalTokens, max: c.maxTokens, pct: Math.round(c.percentage) }; } catch { return null; } },
     async usage() {
-      if (!q) return null;
-      try { const u = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }); return JSON.parse(JSON.stringify(u)); } catch { return null; }
+      if (!cur.q) return null;
+      try { const u = await cur.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }); return JSON.parse(JSON.stringify(u)); } catch { return null; }
     },
     async compact() { return this.say({ text: '/compact' }); },
+    stopAll() { for (const r of [cur, ...bg]) abortRun(r); },
   };
 }
 

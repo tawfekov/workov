@@ -10,7 +10,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 
-const REMOTE_CALLS = new Set(['say', 'answer', 'interrupt', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'claude', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']);
+const REMOTE_CALLS = new Set(['say', 'answer', 'interrupt', 'discard', 'sendNow', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'renameSession', 'deleteSession', 'claude', 'stopTask', 'background', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']);
 const ASSETS = { 'chat.html': 'text/html; charset=utf-8', 'chat.css': 'text/css; charset=utf-8', 'chat.js': 'text/javascript; charset=utf-8', 'chat-md.js': 'text/javascript; charset=utf-8', 'chat-boot.js': 'text/javascript; charset=utf-8', 'chat-web.js': 'text/javascript; charset=utf-8' };
 const MAX_BODY = 40 * 1024 * 1024;
 

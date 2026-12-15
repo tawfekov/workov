@@ -1,8 +1,8 @@
 {
   "name": "workeve",
-  "productName": "Workerov",
-  "version": "0.6.0",
-  "description": "Windows launcher for the Workerov worker fleet: starts with Windows, keeps the dashboard, router and tunnel running, shows the dashboard in its own window.",
+  "productName": "Workov",
+  "version": "0.8.1",
+  "description": "Windows launcher for the Workov worker fleet: starts with Windows, keeps the dashboard, router and tunnel running, shows the dashboard in its own window.",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -22,7 +22,7 @@
   },
   "build": {
     "appId": "app.workeve",
-    "productName": "Workerov",
+    "productName": "Workov",
     "directories": {
       "output": "dist-installer"
     },
@@ -68,8 +68,8 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Workerov",
-      "uninstallDisplayName": "Workerov",
+      "shortcutName": "Workov",
+      "uninstallDisplayName": "Workov",
       "runAfterFinish": true
     },
     "afterPack": "after-pack.js",
