@@ -16,7 +16,10 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args.splice(i, 2)[1] : d; };
-let model = opt('--model', null);
+// the Claude model: --model wins, else the reviewer's Claude model chosen on the dashboard (models.reviewer.claude.model), else sonnet
+let cfgModel = 'sonnet';
+try { const m = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8')).models.reviewer.claude.model; if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(m || '')) cfgModel = m; } catch {}
+const model = opt('--model', cfgModel);
 const by = opt('--by', 'claude');
 const nnn = args[0];
 if (!/^\d{3}$/.test(nnn || '') || !['claude', 'fleet', 'both'].includes(by)) {
@@ -24,8 +27,6 @@ if (!/^\d{3}$/.test(nnn || '') || !['claude', 'fleet', 'both'].includes(by)) {
   process.exit(2);
 }
 if (!fs.existsSync('specs/worker-fleet.config.json')) { console.error('run it from the fleet folder'); process.exit(2); }
-// the Claude model: --model wins, else the layered setting models.reviewer.claude.model (ticket > project > global), else sonnet
-if (!model) { const m = require('./wv-settings.cjs').setting('models.reviewer.claude.model', { ticket: nnn, fallback: 'sonnet' }); model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(m || '') ? m : 'sonnet'; }
 
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const slug = fs.readdirSync('specs/tickets').find((d) => d.startsWith(`${nnn}-`));
@@ -51,17 +52,17 @@ const save = (o) => fs.writeFileSync(stateFile, JSON.stringify({ ticket: slug, b
 
 let worktree = '';
 try {
-  for (const b of git('worktree', 'list', '--porcelain').split(/\r?\n\r?\n/)) if (b.includes(`branch refs/heads/${branch}`)) worktree = (b.match(/^worktree (.+)$/m) || [])[1] || '';
+  for (const b of git('worktree', 'list', '--porcelain').split(/\r?\n\r?\n/)) if (b.split(/\r?\n/).includes(`branch refs/heads/${branch}`)) worktree = (b.match(/^worktree (.+)$/m) || [])[1] || '';
 } catch {}
 try { git('fetch', '-q', 'origin', 'main'); } catch {}
-for (const f of ['review.md', 'review-claude.md', 'review-fleet.md']) fs.rmSync(`${tdir}/${f}`, { force: true });
+for (const f of ['review.md', 'review-claude.md', 'review-fleet.md']) { fs.rmSync(`${tdir}/${f}`, { force: true }); if (worktree) fs.rmSync(path.join(worktree, tdir, f), { force: true }); }
 save({ state: 'running', startedAt: iso() });
 
 const where = worktree ? `\`${worktree}\`` : 'none (review from git diff only and say checks were not run)';
 
 function runClaude() {
   return new Promise((resolve) => {
-    const prompt = `Review ticket \`${tdir}\` on branch \`${branch}\`. Its worktree: ${where}. Write \`${tdir}/review-claude.md\` as your instructions say.`;
+    const prompt = `Review ticket \`${tdir}\` on branch \`${branch}\`. Its worktree: ${where}. Write the report to the absolute path \`${path.resolve(tdir, 'review-claude.md')}\` (not a relative path: your working folder may change), as your instructions say.`;
     line(`▶ Claude review (${model}) of ${branch} @ ${commit.slice(0, 8)}`);
     const child = spawn('claude', ['-p', '--agent', 'wv-reviewer', '--model', model, '--permission-mode', 'auto', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', prompt], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); // the reviewer never touches Plane, HR or GitLab: no MCP server needed
     let buf = '', cost = 0;
@@ -91,7 +92,7 @@ function runClaude() {
 function runFleet() {
   return new Promise((resolve) => {
     let fm = 'opencode-go/deepseek-v4-pro';
-    fm = require('./wv-settings.cjs').setting('models.reviewer.opencode.model', { ticket: nnn, fallback: fm }) || fm;
+    try { fm = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8')).models.reviewer.opencode.model || fm; } catch {}
     const pf = `job/review-prompt-${nnn}.md`;
     fs.writeFileSync(pf, `# Final review of ticket ${slug}\n\nBranch \`${branch}\`; its worktree: ${where}.\nRead \`CLAUDE.md\`, \`${tdir}/rd.md\` and \`${tdir}/eval.md\`, then review \`git diff origin/main...${branch}\` (ignore \`specs/tickets/\` except \`evidence/\`). Read each changed file in full and the callers of changed functions.\nLook for real defects only: wrong logic, null paths, unhandled errors, stale state, missing loading/empty/error states, wrong API use, missing translations, accessibility breaks, repo-rule violations, missing tests, behaviour that contradicts the ticket. Prove each with concrete inputs; drop what you cannot. Do not edit any file.\n\nYour final message must end with a line \`RESULT: clean\` or \`RESULT: findings\`, and for findings a numbered list placed AFTER that line: file:line, the scenario, the fix.\n`);
     line(`▶ fleet reviewer (${fm}) of ${branch}`);
