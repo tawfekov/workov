@@ -1,4 +1,4 @@
-// Workerov: hand a finished ticket to Claude from the dashboard, then deliver. Builds on dashboard-run.cjs (apply it
+// Workov: hand a finished ticket to Claude from the dashboard, then deliver. Builds on dashboard-run.cjs (apply it
 // first). When the fleet has landed a ticket (draft MR open, status in-review) the "Fleet and delivery" panel offers:
 //   - Review with Claude: runs review.cjs (agent wv-reviewer: code review, security review, simplify) on the
 //     ticket's branch. Clean -> Deliver is the next step. Findings -> they go back to the fleet as a Rework and the

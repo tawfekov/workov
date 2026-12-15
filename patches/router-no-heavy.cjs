@@ -1,4 +1,4 @@
-// Workerov: the router coordinates; it never runs the project's install, test, lint, build or e2e itself. Doing so made
+// Workov: the router coordinates; it never runs the project's install, test, lint, build or e2e itself. Doing so made
 // router cycles last 15+ minutes (queued behind the machine-wide lock, 6 GB per run) and the dashboard called it stuck.
 // Checks belong to the tester and checker agents; the router only dispatches them and reads their results.
 const fs = require('fs');

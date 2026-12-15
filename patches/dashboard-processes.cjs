@@ -1,4 +1,4 @@
-// Workerov: a "Background processes" button in the dashboard's System panel. It only shows inside the desktop app
+// Workov: a "Background processes" button in the dashboard's System panel. It only shows inside the desktop app
 // (window.fleetShell, given by the app's preload) and opens the app's own window that lists what the fleet runs in the
 // background and stops a process after a warning. A browser, a phone or the tunnel never sees the button.
 const fs = require('fs');

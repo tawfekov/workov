@@ -1,4 +1,4 @@
-// Workerov: a check that cannot run because something is missing (a test account, a credential, a tool) is never skipped
+// Workov: a check that cannot run because something is missing (a test account, a credential, a tool) is never skipped
 // on an agent's own decision. The tester and checker report NEEDS-USER with the exact need; the worker then blocks the
 // ticket through the fleet's existing decision flow (phase "blocked", the dashboard's Decision row and push) with two
 // options; only the owner's answer in user-decision.md allows a SKIP. The planner names the accounts a ticket needs and

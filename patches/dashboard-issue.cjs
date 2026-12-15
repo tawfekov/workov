@@ -1,4 +1,4 @@
-// Workerov: the "Provider problem" banner clears when the provider is changed (apply after dashboard-keystore.cjs).
+// Workov: the "Provider problem" banner clears when the provider is changed (apply after dashboard-keystore.cjs).
 // The banner reads the last 15 minutes of the router and worker logs, so it kept showing a limit error that the user
 // had already fixed by switching provider. Now switching a model, connecting or disconnecting a provider, refreshing
 // the model list, starting the fleet or changing the implementer records how far each log has been written; only error

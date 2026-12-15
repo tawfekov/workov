@@ -1,4 +1,4 @@
-// Workerov: three things the dashboard did not show or let you do (apply after wv-dashboard-run and -overlay):
+// Workov: three things the dashboard did not show or let you do (apply after wv-dashboard-run and -overlay):
 //  1. Provider problems: when the router or a worker log shows "usage limit reached", a rate limit, a billing or auth
 //     error or a missing model, a red banner says so, with the provider's own words, instead of the fleet just sitting.
 //  2. Time per step: the server samples the board every 10 s and records each change of a ticket's step in

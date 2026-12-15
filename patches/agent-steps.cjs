@@ -1,4 +1,4 @@
-// Workerov: structured agent steps for the dashboard (apply after agent-logs.cjs).
+// Workov: structured agent steps for the dashboard (apply after agent-logs.cjs).
 // GET /api/wv/steps?ticket=NNN  : every OpenCode session of the ticket (worker, tester, reviewer ...), grouped by agent
 // GET /api/wv/steps?router=1    : the router's current session
 // Each step is {t, k: user|note|think|text|tool, ...}; a tool step carries name (Bash, Read, Edit, Write, Grep ...), its

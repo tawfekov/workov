@@ -1,4 +1,4 @@
-// Workerov: tell every fleet agent how to treat a small machine. Three parallel `ng test` runs (each starts a headless
+// Workov: tell every fleet agent how to treat a small machine. Three parallel `ng test` runs (each starts a headless
 // Chromium), two `npm install` runs and a lint at once ran a 16 GB laptop out of memory and broke the fleet's database.
 //  - use the package manager the project pins (package.json "packageManager"), never npm in a pnpm project;
 //  - run install, test, build and lint through heavy-run.sh, which lets one such command run at a time on the machine.

@@ -1,4 +1,4 @@
-// Workerov: a read-only link next to the full-access link (apply after dashboard-roster.cjs).
+// Workov: a read-only link next to the full-access link (apply after dashboard-roster.cjs).
 //  - job/dashboard-auth.json gets a second secret, viewerToken. It is accepted everywhere the full token is (sign-in,
 //    cookie, Bearer), but the server refuses every POST from it (403), so the visitor can look and cannot change anything.
 //  - only the owner (full token, or this computer) is told the viewer token; it is masked in logs like the full token.

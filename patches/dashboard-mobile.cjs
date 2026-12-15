@@ -1,4 +1,4 @@
-// Workerov: mobile pass over every tab (apply after dashboard-router.cjs). Checked at 390x844 on Board, Ring, Graph,
+// Workov: mobile pass over every tab (apply after dashboard-router.cjs). Checked at 390x844 on Board, Ring, Graph,
 // Telemetry, Providers, Ports, Audit, the System panel and the Router panel. Findings fixed here:
 //  - the Providers and Ports tabs had near-identical icons, and "Telemetry" and "Providers" touched in the bottom bar
 //  - the Ring's slot button was an 18px-wide target

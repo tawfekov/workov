@@ -1,4 +1,4 @@
-// Workerov: one router for every project. The router's instructions are written for one repository (relative paths such as
+// Workov: one router for every project. The router's instructions are written for one repository (relative paths such as
 // job/ and specs/). Each cycle's message now names a PROJECT and its HOME folder; this block tells the router to read every
 // such path under HOME. The loop runs the router from a neutral folder, so a wrong relative path cannot touch a project. Idempotent.
 const fs = require('fs');

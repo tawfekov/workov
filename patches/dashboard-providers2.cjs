@@ -1,4 +1,4 @@
-// Workerov: Providers panel, round two (apply after dashboard-insight.cjs).
+// Workov: Providers panel, round two (apply after dashboard-insight.cjs).
 //  - "Switch all agents to free models" (opencode/*-free: they are not counted against the OpenCode Go monthly cap) and
 //    "Restore previous models", which puts back exactly what was set before. One OpenCode reload for the whole change.
 //  - Connected providers are listed (opencode auth list) and "Refresh model list" re-reads opencode models, so a provider

@@ -1,4 +1,4 @@
-// Workerov: a Draft ticket waits for the owner. The router once started a draft by itself (the plan, an approved mockup and
+// Workov: a Draft ticket waits for the owner. The router once started a draft by itself (the plan, an approved mockup and
 // old branches made it look ready), flipped the board row and recreated worktrees. Only the owner's Dispatch (board status
 // `ready`) starts work. Idempotent; applied to the router's agent files.
 const fs = require('fs');

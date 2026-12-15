@@ -1,0 +1,64 @@
+def wv_agy_worker_agents(ticket, base, limit=300):
+    """The runs of an Antigravity CLI worker (job/logs/<NNN>-worker-run.log, `--output-format stream-json`) as timeline agents named worker.
+    A run starts at its `init` event; its steps are the model's text, tool calls with their parameters, output or error, and its end."""
+    f = Path(base) / "job" / "logs" / (str(ticket) + "-worker-run.log")
+    if not f.is_file():
+        return []
+    st = f.stat()
+    t = int(st.st_mtime * 1000)
+    runs, cur, by_index, text = [], None, {}, {}
+    body = f.read_text(encoding="utf-8", errors="replace")
+    pos = 0
+    for raw in body.split("\n"):
+        at, pos = pos, pos + len(raw) + 1  # where this line starts: runs are ordered by it
+        raw = raw.strip()
+        if not raw.startswith('{"event"'):
+            continue
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            continue
+        kind = ev.get("event")
+        if kind == "init":
+            init = ev.get("init") or {}
+            cur = {"id": "agy-" + str(len(runs)), "steps": [], "model": init.get("model") or "", "at": at}
+            runs.append(cur)
+            by_index, text = {}, {}
+            continue
+        if cur is None:
+            continue
+        if kind == "result":
+            res = ev.get("result") or {}
+            cur["steps"].append({"t": t, "k": "note", "text": "finished" + (" · " + str(res.get("status")) if res.get("status") else "")})
+            continue
+        su = ev.get("step_update") or {}
+        idx, typ, state = su.get("step_index"), su.get("step_type"), su.get("state")
+        if typ == "agent_response":
+            text[idx] = text.get(idx, "") + str(su.get("text_delta") or "")
+            if state == "DONE" and text.get(idx, "").strip():
+                cur["steps"].append({"t": t, "k": "text", "text": _wv_keep(text[idx], 6000)})
+        elif typ == "tool":
+            info = su.get("tool_info") or {}
+            step = by_index.get(idx)
+            if step is None:
+                step = {"t": t, "k": "tool", "id": "agy-" + str(len(runs)) + "-" + str(idx), "name": su.get("tool_name") or info.get("name") or "tool",
+                        "input": info.get("parameters") if isinstance(info.get("parameters"), dict) else {}, "status": "running", "out": ""}
+                by_index[idx] = step
+                cur["steps"].append(step)
+            if state in ("DONE", "ERROR"):
+                err = info.get("error")
+                step["status"] = "error" if (state == "ERROR" or err) else "completed"
+                step["out"] = _wv_keep(str((err or {}).get("message") if isinstance(err, dict) else (info.get("output") or "")), 6000)
+    newest = max(body.rfind('{"event": "init"'), body.rfind('{"event":"init"'), body.rfind('{"type":"system","subtype":"init"'))
+    out = []
+    for i, r in enumerate(runs):
+        steps = r["steps"]
+        # the log has no times: a run's position in the file stands for one, and the newest run of the file (whichever CLI wrote it) is the one
+        # writing now, so it takes the last-write time and always sorts last
+        mapped = int((st.st_ctime + (st.st_mtime - st.st_ctime) * r["at"] / max(1, len(body))) * 1000)
+        since = int(st.st_mtime * 1000) if r["at"] == newest else min(mapped, int(st.st_mtime * 1000) - 1)
+        out.append({"id": r["id"], "agent": "worker", "title": _wv_clip("Worker (" + ("Claude via Antigravity " if str(r["model"]).startswith("claude") else "Gemini ") + (r["model"] or "") + ") · ticket " + str(ticket), 90),
+                    "since": since, "total": len(steps), "steps": steps[-limit:]})
+    return out
+
+

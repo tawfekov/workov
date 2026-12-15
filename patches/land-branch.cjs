@@ -1,4 +1,4 @@
-// Workerov: a ticket can land ON an existing branch (apply after windows.cjs; edits .claude/scripts/land.cjs).
+// Workov: a ticket can land ON an existing branch (apply after windows.cjs; edits .claude/scripts/land.cjs).
 // Use it for a review comment on an open MR: the fix must reach that MR's branch, and no ticket file may go with it.
 //   rd.md:  ## Landing
 //           - Mode: branch

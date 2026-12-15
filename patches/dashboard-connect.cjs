@@ -1,4 +1,4 @@
-// Workerov: connect any number of providers from the dashboard, test a model, and a Planner role (apply after providers2).
+// Workov: connect any number of providers from the dashboard, test a model, and a Planner role (apply after providers2).
 //  - wv_connect_provider writes the key into OpenCode's own auth file (local to this computer); wv_disconnect_provider
 //    removes it; wv_test_model sends one tiny prompt so a provider is proven to work before it is used.
 //  - Keys are redacted from job/audit.jsonl and never returned by any endpoint. The dashboard already asks for its

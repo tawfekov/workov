@@ -1,4 +1,4 @@
-// Workerov: ONE dashboard server for every project. A request about a ticket of another project (id "MEL-001": the first
+// Workov: ONE dashboard server for every project. A request about a ticket of another project (id "MEL-001": the first
 // three letters of the project's name and its number) is run by the very same handler code as a local ticket, inside that
 // project's folder, for that one request in that request's thread only. REPO_ROOT and the 13 files derived from it follow a
 // per-thread context, so the ticket drawer, tabs, evidence, logs, mockups and every action (dispatch, pause, stop, review,

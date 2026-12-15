@@ -1,4 +1,4 @@
-// Workerov: once you answer, everything says so (apply after dashboard-issue.cjs).
+// Workov: once you answer, everything says so (apply after dashboard-issue.cjs).
 // Before: after "Send decision" the Needs-you row kept saying "Decision" with an Answer button, the count still asked for
 // you, and the dialog/drawer looked untouched until the worker moved. Now /api/state carries answers{NNN:{text,at,state}}
 // (state: saved = the router has not passed it on yet, delivered = it has) and the page shows, in every place:

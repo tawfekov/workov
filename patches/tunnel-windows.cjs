@@ -1,4 +1,4 @@
-// Workerov: stop start-dashboard.sh from leaking one cloudflared per restart on Windows.
+// Workov: stop start-dashboard.sh from leaking one cloudflared per restart on Windows.
 // The script recognises its own earlier tunnel through the pid file, a /proc or lsof working directory and a POSIX pid,
 // none of which exist for a Windows process, so every start opened another connector and --stop closed none. On
 // Windows the tunnel is now found by its command line, which names the port: with a connector for this port already

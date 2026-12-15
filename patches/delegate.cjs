@@ -7,7 +7,7 @@ const anchor = `  *)
 if (!t.includes('copilot|kilo|antigravity)')) {
   if (!t.includes(anchor)) throw new Error('delegate-task.sh anchor missing');
   t = t.replace(anchor, `  copilot|kilo|antigravity)
-    # Workerov: command lines come from .claude/scripts/implementers.json ({prompt} is replaced).
+    # Workov: command lines come from .claude/scripts/implementers.json ({prompt} is replaced).
     SPEC="$(dirname "$0")/implementers.json"
     PROMPT="$FULL_PROMPT" node -e '
       const spec = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]];

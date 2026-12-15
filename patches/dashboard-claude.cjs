@@ -1,4 +1,4 @@
-// Workerov: Claude as a provider on your Claude plan, usable wherever the fleet runs Claude Code (apply after
+// Workov: Claude as a provider on your Claude plan, usable wherever the fleet runs Claude Code (apply after
 // dashboard-providers-v2.cjs and designer.cjs).
 //  - Providers tab: a pinned "Claude (your Claude plan)" card, connected when `claude auth status` says you are signed in.
 //    No key to paste. Its dialog says what Claude is used for and what it cannot be used for.

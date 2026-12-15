@@ -1,4 +1,4 @@
-// Workerov: the Chat tab in a browser (the phone link). Inside the desktop app the tab shows the app's own chat view; in a
+// Workov: the Chat tab in a browser (the phone link). Inside the desktop app the tab shows the app's own chat view; in a
 // browser it shows the same chat page in a frame, served by the dashboard server (apply after chat-bridge.cjs).
 // The tab appears only when the server says the chat is reachable: full access, another device, app running.
 const fs = require('fs');

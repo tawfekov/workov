@@ -1,4 +1,4 @@
-// Workerov: a provider card never grows wider than its grid column (apply after dashboard-providers-v2.cjs).
+// Workov: a provider card never grows wider than its grid column (apply after dashboard-providers-v2.cjs).
 // A grid card sizes itself to its longest unbreakable text, so "Claude (your plan)" plus the Connected badge pushed the
 // card past its column and the badge outside it. minmax(0, 1fr) lets the card shrink, and names wrap instead of clipping.
 const fs = require('fs');

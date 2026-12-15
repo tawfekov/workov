@@ -1,4 +1,4 @@
-// Workerov: Auto / Dark / Light for every style, a light Cyberpunk, and portfolio-style motion for Tmzm (apply after dashboard-theme.cjs).
+// Workov: Auto / Dark / Light for every style, a light Cyberpunk, and portfolio-style motion for Tmzm (apply after dashboard-theme.cjs).
 //  - Mode (Auto = follow the system, Dark, Light) is now independent of the style. It is stored in mc.mode and applied as
 //    data-mode="dark|light" on <html> before first paint. Andon keeps its own data-theme dark/light as before.
 //  - Cyberpunk gets a light palette (neon accents on a pale lavender ground, all text at 4.5:1 or better); Tmzm's dark and

@@ -1,4 +1,4 @@
-// Workerov: the roster tells the truth about providers, and every agent file can be switched (apply after dashboard-answered.cjs).
+// Workov: the roster tells the truth about providers, and every agent file can be switched (apply after dashboard-answered.cjs).
 //  - "Agent roster" header: "opencode" is the runtime (the program), not the provider. It now says which providers the
 //    active agents really use, and flags a MIXED fleet (for example 9 agents on Kilo and one still on OpenCode Go).
 //  - the Agents tab lists every OpenCode agent file (implementer, orchestrator...), not only the roles in the fleet config,

@@ -1,4 +1,4 @@
-// Workerov: agent logs as a timeline, like the chat (apply after agent-steps.cjs and dashboard-router.cjs).
+// Workov: agent logs as a timeline, like the chat (apply after agent-steps.cjs and dashboard-router.cjs).
 //  - the ticket's Logs tab and the Router panel get a Timeline / Text switch (Timeline by default)
 //  - the Timeline groups the work per agent (worker, tester, reviewer, router ...) and draws each step as the chat does:
 //    messages as formatted text, thinking folded away, one row per tool (command with its output, diffs for edits,

@@ -1,4 +1,4 @@
-// Workerov: one dashboard for every project. A dashboard records itself in ~/.workerov/hub.json when it starts listening;
+// Workov: one dashboard for every project. A dashboard records itself in ~/.workov/hub.json when it starts listening;
 // another project's start-dashboard.sh (run by its router) then does nothing instead of opening a second dashboard on
 // the next free port. Its tickets are served by the hub's board. --stop and --help are never blocked. Idempotent.
 const fs = require('fs');
@@ -28,7 +28,7 @@ if (fs.existsSync(py)) {
     if (!s.includes(anchor)) { console.error('one-dashboard: anchor missing in dashboard-server.py'); process.exit(1); }
     const add = `        ${MARK}: remember which dashboard serves this computer, so other projects do not start their own
         try:
-            _hub = Path.home() / ".workerov" / "hub.json"
+            _hub = Path.home() / ".workov" / "hub.json"
             _hub.parent.mkdir(parents=True, exist_ok=True)
             _hub.write_text(json.dumps({"root": str(REPO_ROOT).replace(chr(92), "/"), "port": port}), encoding="utf-8")
         except Exception:

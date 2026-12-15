@@ -1,4 +1,4 @@
-// Workerov: run the whole fleet flow from the dashboard, so the Claude session can be closed once a ticket exists.
+// Workov: run the whole fleet flow from the dashboard, so the Claude session can be closed once a ticket exists.
 //  1. The dashboard server starts the router loop itself (detached, no console) whenever a ticket is ready or
 //     in-progress, or an answer is waiting to be forwarded, and Start / Stop buttons control it. Stop is sticky
 //     (job/fleet-off) until Start.

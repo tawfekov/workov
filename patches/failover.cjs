@@ -1,4 +1,4 @@
-// Workerov: model failover watchdog (apply after dashboard-claude.cjs and dispatch-reliable.cjs).
+// Workov: model failover watchdog (apply after dashboard-claude.cjs and dispatch-reliable.cjs).
 // When an agent's provider hits a limit, something must move it to a model that works. That job is mechanical, so a SCRIPT
 // does it and costs no Claude tokens: detect the limit (provider issue in the logs, provider-limit deaths in the router
 // ledger), probe the candidate models with a one-word prompt (free tokens only), switch the role with the dashboard's own
