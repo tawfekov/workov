@@ -1,4 +1,4 @@
-# Workerov
+# Workov
 
 A desktop app and a fleet of AI agents that plans, builds, reviews and delivers software tickets with little supervision.
 Claude plans and reviews; cheaper models build. You watch one board, answer a few questions, and every ticket ends as a
@@ -12,10 +12,10 @@ merge request.
 ## Install
 
 1. Install the prerequisites: Git for Windows (Git Bash), Python 3, Node.js, [OpenCode](https://opencode.ai) and Claude Code.
-2. Run `Workerov Setup <version>.exe`. It installs per user, shows up in the Windows app list, can start with Windows, and
+2. Run `Workov Setup <version>.exe`. It installs per user, shows up in the Windows app list, can start with Windows, and
    upgrades in place.
-3. Start Workerov. The first screen checks everything and signs you in to Claude.
-4. **Add your first project:** pick the project's repository (a folder that contains `.git`). Workerov creates the project's
+3. Start Workov. The first screen checks everything and signs you in to Claude.
+4. **Add your first project:** pick the project's repository (a folder that contains `.git`). Workov creates the project's
    fleet for you. Add more projects any time from the tray menu (**Add project…**) or the **All projects** tab.
 
 The installer bundles the fleet kit (`install.sh`, the patches, the vendored worker-fleet), so nothing else needs
@@ -25,12 +25,12 @@ downloading. Without the app, `bash install.sh <repository>` does the same from 
 
 | Piece | What it is |
 |---|---|
-| **Workerov app** (`app/`) | The window, tray, chat, notifications, the **Background processes** window and **Add project…**. It remembers where its window was. |
+| **Workov app** (`app/`) | The window, tray, chat, notifications, the **Background processes** window and **Add project…**. It remembers where its window was. |
 | **Dashboard** (port 3080) | The only dashboard. The Board shows the tickets of every project with a project filter; **All projects** adds Dispatch/Pause per ticket and shows whose router turn it is. Tickets of any project open in the same drawer with the same buttons. |
-| **Fleet home** (`~/Workerov/fleets/<project>`) | A clone of the project's repository with the fleet installed in it: agents, scripts, `specs/tickets`, `job/`. The dashboard serves every project from its own fleet home, one request at a time, in that project's folder. |
-| **Router** | One router session for every project. `router-loop.sh` runs from the hub only; each cycle `wv-turn.py --pick` chooses the project (a project with a live worker, a ticket in progress or an answered question is always served; ready tickets start in fair turns, and only when no worker runs anywhere) and the cycle message names it. The router runs from a neutral folder (`~/Workerov/router`) that belongs to no project, so a path it gets wrong never touches a project. Idle or switched-off projects cost nothing. |
+| **Fleet home** (`~/Workov/fleets/<project>`) | A clone of the project's repository with the fleet installed in it: agents, scripts, `specs/tickets`, `job/`. The dashboard serves every project from its own fleet home, one request at a time, in that project's folder. |
+| **Router** | One router session for every project. `router-loop.sh` runs from the hub only; each cycle `wv-turn.py --pick` chooses the project (a project with a live worker, a ticket in progress or an answered question is always served; ready tickets start in fair turns, and only when no worker runs anywhere) and the cycle message names it. The router runs from a neutral folder (`~/Workov/router`) that belongs to no project, so a path it gets wrong never touches a project. Idle or switched-off projects cost nothing. |
 | **Machine limits** | `heavy-run` shims put install/test/lint/build in one machine-wide queue, even when an agent runs them in PowerShell or Git Bash. |
-| **Registry** | `~/.workerov/fleets.json` lists the projects (written by `install.sh`). |
+| **Registry** | `~/.workov/fleets.json` lists the projects (written by `install.sh`). |
 
 ## The ticket flow
 
@@ -61,7 +61,9 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 - Read: `python wv-bin/wv-settings.py resolve --hub HUB --project NAME --base PROJECT --ticket 012 [--key models.worker.runtime]`
   prints the effective settings and which layer set each key. Node scripts use `.claude/scripts/wv-settings.cjs`.
 - Write: `... set --scope project|ticket ... --values '{"models":{"worker":{"runtime":"claude"}}}' --enabled true`, or the
-  "Settings layers" section on the dashboard's Agents tab. A change applies from the next agent start, never mid-run.
+  "Settings layers" section on the dashboard's Agents tab: every agent (router, worker, teammate, reviewer, reproducer, tester, merger,
+  checker, watchdog, planner, designer) in the Global, Project and Ticket scope, with the layer each value comes from. The router, watchdog and
+  designer run once for the whole fleet, so they can only be set globally. A change applies from the next agent start, never mid-run.
 - Old headers: `python wv-bin/wv-migrate-settings.py` (dry run; `--apply` writes) moves a project config that differs from the hub into
   a disabled project layer and a not-done ticket's `**Worker harness:**` / `**Worker model:**` header into its ticket layer. After that
   a header in `rd.md` overrides nothing.

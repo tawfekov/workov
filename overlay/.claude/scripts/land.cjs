@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// land.cjs — token-free delivery for worker-fleet tickets at Workerov (GitLab MR + Plane + Ejad HR).
+// land.cjs — token-free delivery for worker-fleet tickets at Workov (GitLab MR + Plane + Ejad HR).
 //   node .claude/scripts/land.cjs land <NNN> <branch> [--dry-run]
 //   node .claude/scripts/land.cjs status <branch>          -> prints opened | merged | closed | none
 // Ticket folder specs/tickets/NNN-*/: rd.md must carry "**Plane:** <IDENT>-<n>" (and may carry
@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-// Per-person settings: ~/.claude/ejadtask.json (see profile.example.json in ejad-fleet).
+// Per-person settings: ~/.claude/ejadtask.json (see profile.example.json in workov).
 const PROFILE = (() => {
   const file = process.env.EJADTASK_PROFILE || path.join(require('node:os').homedir(), '.claude', 'ejadtask.json');
   if (!fs.existsSync(file)) throw new Error(`missing ${file}: copy profile.example.json from wv-fleet and fill it in`);
@@ -180,7 +180,7 @@ function shEnv(env, cmd, args, input) {
 }
 function withoutTickets(branch, ticketDir) {
   // Only this ticket's evidence/ folder is kept; another ticket's evidence that a branch carries along is undone too.
-  const isEvidence = (p) => Boolean(ticketDir) && p.startsWith(`${ticketDir}/evidence/`);
+  const isEvidence = (p) => Boolean(ticketDir) && p.startsWith(`${ticketDir}/`); // this ticket's whole folder (spec and evidence) travels with its MR
   sh('git', ['fetch', '-q', 'origin', 'main']);
   const base = sh('git', ['merge-base', branch, 'origin/main']);
   let baseTickets = true;
@@ -221,6 +221,42 @@ function withoutTickets(branch, ticketDir) {
   return parent;
 }
 
+// The ticket's spec and evidence travel with its MR: rd.md, eval.md, results, mockup notes, harness and evidence/ are added as one commit on top of
+// the (stripped) branch, so the reviewer finds what was asked, what was checked and the proof next to the code. Not pushed: delivery/ (the MR pack: its
+// screenshots go into the description), user-decision.md (the owner's private answers), anything that looks like credentials, and files over 2 MB.
+function addTicketFiles(sha, t) {
+  if (!t || !t.ticketDir) return sha;
+  const dir = t.root; // already the ticket folder (specs/tickets/<dir>), relative to the project folder the script runs in
+  if (!fs.existsSync(dir)) return sha;
+  const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
+  const skipDir = new Set(['delivery', 'node_modules', '__pycache__', '.git']);
+  const skipFile = /^user-decision\.md$|credential|secret|token|password|\.env/i;
+  const files = [];
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) { if (!skipDir.has(e.name)) walk(path.join(d, e.name), `${rel}/${e.name}`); continue; }
+      if (!e.isFile() || skipFile.test(e.name)) continue;
+      const full = path.join(d, e.name);
+      if (fs.statSync(full).size > 2 * 1024 * 1024) continue;
+      files.push([full, `${rel}/${e.name}`]);
+    }
+  };
+  walk(dir, t.ticketDir);
+  if (!files.length) return sha;
+  const idx = path.join(require('node:os').tmpdir(), `wv-land-files-${process.pid}.idx`);
+  const I = { GIT_INDEX_FILE: idx };
+  try {
+    shEnv(I, 'git', ['read-tree', sha]);
+    const info = files.map(([full, rel]) => `100644 ${sh('git', ['hash-object', '-w', full])}${TAB}${rel}`);
+    shEnv(I, 'git', ['update-index', '--index-info'], info.join(NL) + NL);
+    const tree = shEnv(I, 'git', ['write-tree']);
+    if (tree === sh('git', ['rev-parse', `${sha}^{tree}`])) return sha; // already in the branch: nothing to add
+    return shEnv({}, 'git', ['commit-tree', tree, '-p', sha, '-F', '-'], `docs(${path.basename(t.ticketDir).slice(0, 3)}): add the ticket spec and evidence${NL}`);
+  } finally {
+    try { fs.unlinkSync(idx); } catch {}
+  }
+}
+
 // The MR description is for the reviewer: only what they need, short and clear. Caps: Summary 3 bullets, Implementation 5,
 // Notes 4 (only important notes), each bullet one line (160 characters), the whole text 30 lines without Screenshots, and
 // no sections other than Summary / Implementation / Screenshots / Notes.
@@ -255,12 +291,12 @@ async function openMr(t, branch, draft) {
       log('WARN ' + msg);
     }
   const gl = gitlab();
-  const sha = withoutTickets(branch, t.ticketDir);
+  const sha = addTicketFiles(withoutTickets(branch, t.ticketDir), t);
   await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]));
   const body = await uploadScreens(gl, t, t.body);
   const reviewer = REVIEWER();
   // This GitLab ignores the API's `draft` field: the "Draft: " title prefix is what makes an MR a draft.
-  const title = `${draft ? 'Draft: ' : ''}${t.title.replace(/^(draft:s*)+/i, '')}`;
+  const title = `${draft ? 'Draft: ' : ''}${t.title.replace(/^(draft:\s*)+/i, '')}`;
   const fields = { title, description: body, assignee_ids: [ME.gitlab], reviewer_ids: reviewer ? [reviewer] : [], remove_source_branch: false };
   let mr = await mrFor(gl, branch);
   if (mr && mr.state === 'opened') {

@@ -7,6 +7,11 @@ steps: 200
 reasoning_effort: high
 ---
 
+<!-- wv-english-only -->
+## Language
+
+Think and write in English only: every message, plan, note, commit and file you write. If the text you work on is in another language (for example Arabic UI text), quote it as it is, but your own words stay in English. Never switch language mid-sentence or mid-word.
+
 You build one `solo` ticket end-to-end inside your isolated git worktree.
 
 # Inputs Provided by Router

@@ -23,10 +23,10 @@ The two modes never mix:
   Claude plans in the plans folder, opens the draft MR and hands me the implementation prompt (the **Final
   result**); I run the implementer myself, then call `review` and `deliver`. Claude runs the provider itself only
   when my input also says `run` (see "Running the provider").
-- **Where the fleet lives:** every project has a fleet home, listed in `~/.workerov/fleets.json` (normally
-  `~/Workerov/fleets/<project>`: a clone of the repo with the fleet installed). Use the one registered for this repo, or the repo
+- **Where the fleet lives:** every project has a fleet home, listed in `~/.workov/fleets.json` (normally
+  `~/Workov/fleets/<project>`: a clone of the repo with the fleet installed). Use the one registered for this repo, or the repo
   itself when `specs/worker-fleet.config.json` exists there. None → stop and ask me whether to add the project
-  (Workerov app: **Add project…**, or `bash <workerov kit>/install.sh <repo>`).
+  (Workov app: **Add project…**, or `bash <workov kit>/install.sh <repo>`).
 - **One dashboard for every project** at `http://localhost:3080`: don't start another one. If it is not running, start the
   fleet's `bash .claude/scripts/start-dashboard.sh` once; the ticket is visible there from the moment it is created.
 - **One router at a time, across all projects.** If a router is already running, don't start a second one: add the ticket as `ready` and
@@ -292,7 +292,7 @@ loop it on the review's findings, without me copying anything.
    - Copilot / Kilo / Antigravity: the list in `.claude/scripts/implementers.json` (`{prompt}` replaced); without that
      file: `copilot -p "<prompt>" -s --allow-tool=write --deny-tool="shell(git push)"`, `kilo run "<prompt>"`,
      `agy -p "<prompt>"`.
-4. **Permissions (default: you approve).** OpenCode runs the `ejad-approvals` plugin (installed by ejad-fleet in
+4. **Permissions (default: you approve).** OpenCode runs the `ejad-approvals` plugin (installed by workov in
    `~/.config/opencode/plugins/`): safe actions are allowed and dangerous ones denied by its policy; anything else
    becomes a file `job/permissions/<id>.json` with `"status": "pending"`, and the provider waits (15 minutes, then
    deny). Watch for them with the Monitor tool (an until-loop on new pending files; it costs nothing while waiting).
@@ -324,7 +324,7 @@ loop it on the review's findings, without me copying anything.
 ## Part D — deliver (`deliver`)
 
 Mechanical, from the delivery pack (no re-reading the code, no re-writing texts). Steps 1–4 are one call, run from
-the repo root with `.claude/scripts/ejad-land.cjs` if the repo has it, else `~/.claude/ejad-fleet/ejad-land.cjs`:
+the repo root with `.claude/scripts/ejad-land.cjs` if the repo has it, else `~/.claude/workov/ejad-land.cjs`:
 `node <ejad-land.cjs> deliver <branch> --pack .delivery/<task id> --plane <IDENT>-<n>` (run it with `--dry-run`
 first; show me only a failure). Without either file, one script in the scratchpad:
 1. Rebase on the latest default branch if needed (ask before any force push) and push.

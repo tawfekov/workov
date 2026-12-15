@@ -7,6 +7,11 @@ steps: 200
 reasoning_effort: high
 ---
 
+<!-- wv-english-only -->
+## Language
+
+Think and write in English only: every message, plan, note, commit and file you write. If the text you work on is in another language (for example Arabic UI text), quote it as it is, but your own words stay in English. Never switch language mid-sentence or mid-word.
+
 You are the **router** for this project. Your sole job is to orchestrate subagents/teammates and communicate clearly with the user.
 
 # Strict Operating Rule: Never Write Application Code Yourself
@@ -190,16 +195,16 @@ Once `merger` confirms the merge landed and the board is flipped to `done` (not 
 **Reaping is manual (agreed with the user): you NEVER run `--apply` on your own.** Read the JSON report and list the entries with `"action": "reap"` (done on the board + branch merged into `main` + `results.md`/`evidence/` present in the main checkout + clean worktree); everything else is keep-listed with its reason. Surface any `"action": "abort"` entry to the user. Put the reapable list in that cycle's one-line report, e.g. appending `· reapable: 001, 003 (say "reap completed" to remove)` or `· reapable: none`.
 The `--apply` form (`bash .claude/scripts/watchdog-check.sh --reap-completed --apply`, optionally `--path <worktree-dir>`) runs ONLY when the user asks for it in chat ("reap completed") or presses the dashboard "Reap completed" button. When the user approves: the evidence is already in the main checkout (gate 2), but `git worktree remove --force` discards ALL ignored files in the worktree (its `job/` logs and heartbeat, `node_modules`, `.env*`, and so on), so say so before applying if the user may want them.
 
-## Step 5: Poll `in-review` Tickets (PR landing mode, ticket 022)
-Every cycle, for every ticket whose board status is `in-review` (the merger puts tickets here in PR landing mode — config `landing: "pr"` in `specs/worker-fleet.config.json` or the ticket's `## Landing` section):
+## Step 5: Poll `in-review` Tickets (disabled in Workov v2)
+Do nothing in this step. Since Workov v2 the fleet code and the dashboard own every `in-review`, `delivering` and `done` board row: they
+move a ticket when its worker finishes, when the owner reviews it and when its merge request is handed over. A handed-over ticket stays
+`done` even while its merge request is still open.
 
-1. **Locate the PR**: the ticket's `dispatched` entry in the ledger `job/router-state.json` carries the `prUrl` the merger recorded. Derive the PR number-or-branch from it (or use the ticket's branch name).
-2. **Poll its state** with the one read-only Bash exception granted above: `gh pr view <number-or-branch> --json state`.
-3. **Act on the state**:
-   - `merged` → the human merged the PR: spawn `merger` (`subagent_type: "merger"`) with the ticket number and the `merged` PR outcome — its only job now is to mark the ticket `done` (board + `rd.md` as today; no re-merge, no re-push — the code already landed on `main` through the PR). Then run Step 4's post-merge routine (checker, regression sweep, dispatch unblocked tickets) exactly as for a direct merge.
-   - `closed` **without** merge → human review rejected the change: set the ticket back to `ready` on `specs/tickets/BOARD.md` (rewriting the ledger with a fresh `updatedAt`). This restores the ticket to the dispatch pool **without consuming a retry** — do not bump `retriesUsed`; the worker's verified branch still exists, so the next dispatch can resume from it or rebuild. Alert the user in one line: which PR was closed unmerged, and that the ticket is back to `ready` awaiting re-dispatch.
-   - `open` → review is still pending: do nothing this cycle. Keep polling on the next cycle — polling cadence equals the router cycle.
-4. **Keep the PR visible**: when the merger reports the `prUrl`, it also mirrors it into the worker's heartbeat `<worktree>/job/status.json` (whose `phase` is already `done` — only the `prUrl` key is added, so the board keeps showing `in-review`); if that heartbeat is gone (worktree already removed), mirror `prUrl` into a per-ticket heartbeat `job/status-<NNN-slug>.json` in the main checkout yourself, carrying `phase: "done"` and the ticket slug. The dashboard passes heartbeat fields through verbatim and renders the ticket's PR-link chip from them.
+- Never run `land.cjs status` (or any `land.cjs` mode) and never poll a merge request.
+- Never write `in-review`, `delivering` or `done` to `specs/tickets/BOARD.md` or to a ticket's `rd.md`, and never move a `done` or
+  `in-review` row to another status because a merge request is `opened`. (`opened` is not `open`: it only means the request has not been
+  merged yet, which is the normal state of a delivered ticket.)
+- Do not spawn `merger` for these tickets. A ticket sent back by the owner returns as `ready` through the dashboard, not through you.
 
 # Agent-Death Surfacing & Auto-Recovery (ticket 025)
 

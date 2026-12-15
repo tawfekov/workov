@@ -4,6 +4,7 @@
 // Policy: read-only and in-worktree work is allowed, dangerous commands are denied, the rest asks.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 
 let define = (x) => x;
@@ -17,9 +18,13 @@ const WAIT_MS = 15 * 60 * 1000;
 const ALLOW_ACTIONS = new Set(['read', 'glob', 'grep', 'list', 'edit', 'todowrite', 'todoread', 'subagent', 'skill']);
 const DENY_SHELL = [
   /\bgit\s+push\b/i, // only the merger pushes, through land.cjs
+  /land\.cjs\s+(land|deliver)\b/i, // landing and delivery belong to the stage engine (the dashboard Review and Deliver buttons), never to an agent
   /--force\b|\s-f\s.*\bpush\b/i,
   /\bgit\s+reset\s+--hard\s+(origin|main)\b/i,
   /\brm\s+-[a-z]*r[a-z]*f?\s+(\/|~|\.\.|[A-Za-z]:\\)/i,
+  // a worktree holds the ticket's uncommitted work: only the reap scripts (which salvage first) may remove one, never a raw command
+  /\bgit\s+worktree\s+(remove|prune)\b/i,
+  /\b(rm\s+-[a-z]*r[a-z]*|rmdir\s+\/s|Remove-Item\b.*-Recurse)\b.*-\d{3}-/i,
   /\b(curl|wget|Invoke-WebRequest)\b(?!.*\b(localhost|127\.0\.0\.1)\b)/i,
   /\b(npm|pnpm|yarn)\s+(add|install|i)\b\s+\S/i, // new dependencies need the owner
 ];
@@ -85,15 +90,38 @@ export default define({
   async setup(ctx) {
     const root = mainRoot(process.cwd());
     // Active in a worker-fleet repo, or when /task ejad starts the provider (EJAD_APPROVALS=1, or =auto to allow
-    // everything that is not denied). Ordinary OpenCode sessions elsewhere are untouched.
-    const mode = process.env.WV_APPROVALS || (fs.existsSync(path.join(root, 'specs', 'worker-fleet.config.json')) ? '1' : '');
+    // everything that is not denied). The one router's neutral folder carries a .wv-router marker (router-loop.sh puts it there with
+    // this plugin), so its workers are covered however the OpenCode service was started. Ordinary OpenCode sessions elsewhere are untouched.
+    const mode = process.env.WV_APPROVALS || (fs.existsSync(path.join(root, '.wv-router')) ? 'auto' : '') || (fs.existsSync(path.join(root, 'specs', 'worker-fleet.config.json')) ? '1' : '');
     if (!mode) return;
     await ctx.permission.hook('evaluate', async (event) => {
+      // One worker per ticket, one worker on the computer, enforced where the worker is spawned: a router that dispatches again
+      // (it has no memory between cycles) is refused while a worker session is live (wv-sessions.py live exits 0).
+      if (String(event.action || '') === 'subagent') {
+        const what = (event.resources || []).map(String).join(' ');
+        if (/\bmerger\b/i.test(what)) {
+          event.effect = 'deny';
+          event.message = 'The merger is not started by an agent: review, delivery and the pull request are the owner choice on the dashboard (Review, then Deliver). Leave the ticket in-review.';
+          return;
+        }
+        try { fs.appendFileSync(path.join(root, 'job', 'subagent-seen.log'), JSON.stringify({ at: new Date().toISOString(), agent: event.agent || null, resources: what.slice(0, 200) }) + '\n'); } catch { /* best effort */ }
+        if (/\b(worker|teammate|implementer)\b/i.test(what)) {
+          try {
+            const py = process.platform === 'win32' ? 'python3' : 'python3';
+            const live = execFileSync(py, ['-I', path.join(os.homedir(), '.wv-bin', 'wv-sessions.py'), 'live'], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).trim();
+            if (live) {
+              event.effect = 'deny';
+              event.message = 'A worker is already running (' + live.split('\n')[0].replace(/\t/g, ' ').slice(0, 120) + '). Do not dispatch another: adopt it, set the board row to in-progress, record it in the ledger, and wait.';
+              return;
+            }
+          } catch { /* exit 1 = no live worker: dispatch allowed */ }
+        }
+      }
       const verdict = policy(String(event.action || ''), (event.resources || []).map(String));
       if (verdict === 'ask' && mode === 'auto') { event.effect = 'allow'; return; }
       if (verdict !== 'ask') {
         event.effect = verdict;
-        if (verdict === 'deny') event.message = 'Denied by the Workerov policy (push, force, deletes outside the worktree, outside network, new dependencies).';
+        if (verdict === 'deny') event.message = 'Denied by the Workov policy (push, force, deletes outside the worktree, outside network, new dependencies).';
         return;
       }
       const decision = await askOwner(root, event);
