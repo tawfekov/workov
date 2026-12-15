@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workov office designs</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Fraunces:opsz,wght@9..144,800&display=swap">
+<style>
+  :root { --bg:#f7f1e8; --ink:#2b2018; --muted:#7a6552; --card:#fffaf2; --line:#e6d8c5; --accent:#c4472b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17121d; --ink:#f3ebe0; --muted:#b4a594; --card:#211a2a; --line:#3a3046; --accent:#ff8a6b; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Figtree","Segoe UI",system-ui,sans-serif; }
+  ::selection { background:var(--accent); color:#fff; }
+  main { max-width:1120px; margin:0 auto; padding:48px 16px 64px; }
+  h1 { font:800 clamp(30px,5vw,48px)/1.05 "Fraunces",Georgia,serif; margin:0 0 10px; letter-spacing:-.02em; text-wrap:balance; }
+  .lede { color:var(--muted); max-width:62ch; margin:0 0 36px; }
+  .grid { display:grid; gap:28px; }
+  .d { display:grid; grid-template-columns:1.5fr 1fr; gap:24px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; }
+  .d:nth-child(even) { grid-template-columns:1fr 1.5fr; } .d:nth-child(even) img { order:2; }
+  .d img { width:100%; height:auto; border-radius:12px; display:block; border:1px solid var(--line); }
+  h2 { font:800 24px/1.15 "Fraunces",Georgia,serif; margin:0 0 6px; }
+  p { margin:0 0 14px; color:var(--muted); }
+  a.open { display:inline-block; background:var(--ink); color:var(--bg); text-decoration:none; font-weight:700; padding:9px 18px; border-radius:999px; transition:transform .2s cubic-bezier(.16,1,.3,1); }
+  a.open:hover { transform:translateY(-2px); } a.open:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+  @media (max-width:760px) { .d, .d:nth-child(even) { grid-template-columns:1fr; } .d:nth-child(even) img { order:0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Three ways the Workov office can feel</h1>
+  <p class="lede">Same live scene, same agents and tickets, three finished visual worlds. Each opens as its own page (serve this folder over http so the 3D models load).</p>
+  <div class="grid">
+    <section class="d"><img src="shots/toy-desktop.png" alt="Toy office: candy-colored floor zones in a red tray with balloons at the Done area"><div><h2>A. Toy office</h2><p>A tabletop diorama: candy zones, a coral tray rim, confetti on the floor, balloons over Done, and a soft tilt-shift blur at the screen edges. Friendly, made for demos.</p><a class="open" href="office-toy.html">Open design A</a></div></section>
+    <section class="d"><img src="shots/neon-desktop.png" alt="After hours: glowing zone outlines, neon rings and string lights in a dark purple office"><div><h2>B. After hours</h2><p>The office at night: zone pads outlined in glowing neon, pulsing rings and twinkling string lights on the back wall. Starts in Night; the Day button switches to a lit twilight.</p><a class="open" href="office-neon.html">Open design B</a></div></section>
+    <section class="d"><img src="shots/dusk-desktop.png" alt="Golden hour studio: warm earthy floor zones, paper lanterns and bunting under a sunset sky"><div><h2>C. Golden hour studio</h2><p>A warm craft studio at sunset: earthy zones, swaying paper lanterns, bunting, an aisle rug, extra plants and a fine film grain. Editorial serif headings.</p><a class="open" href="office-dusk.html">Open design C</a></div></section>
+  </div>
+</main>
+</body>
+</html>
