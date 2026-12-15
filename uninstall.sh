@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # wv-fleet uninstaller: removes a fleet that was installed INSIDE a working copy (the old behaviour) and leaves the repo as it
 # was. Usage: bash uninstall.sh <repo>   (stop the fleet first: nothing here stops processes)
-#   - the tickets and briefs are copied to ~/Workerov/archive/<name>-<time>/ first, nothing is thrown away;
+#   - the tickets and briefs are copied to ~/Workov/archive/<name>-<time>/ first, nothing is thrown away;
 #   - every path the installer excluded (exclude.txt) is removed, but only ignored files: tracked files are restored with
 #     git checkout, so your own work is never deleted;
-#   - the exclude lines are dropped and the project leaves ~/.workerov/fleets.json.
+#   - the exclude lines are dropped and the project leaves ~/.workov/fleets.json.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TARGET="${1:?usage: bash uninstall.sh <repo>}"
@@ -12,7 +12,7 @@ TARGET="$(cd "$TARGET" && pwd)"
 git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repository: $TARGET" >&2; exit 2; }
 NAME="$(basename "$TARGET")"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-ARCH="$HOME/Workerov/archive/$NAME-$STAMP"
+ARCH="$HOME/Workov/archive/$NAME-$STAMP"
 mkdir -p "$ARCH"
 [ -d "$TARGET/specs/tickets" ] && cp -r "$TARGET/specs/tickets" "$ARCH/tickets" && echo "archived the tickets to $ARCH/tickets"
 [ -d "$TARGET/job/briefs" ] && cp -r "$TARGET/job/briefs" "$ARCH/briefs"
@@ -49,7 +49,7 @@ fi
 python3 - "$TARGET" <<'PY'
 import json, os, sys
 root = sys.argv[1].replace("\\", "/").rstrip("/").lower()
-p = os.path.join(os.path.expanduser("~"), ".workerov", "fleets.json")
+p = os.path.join(os.path.expanduser("~"), ".workov", "fleets.json")
 try:
     items = json.load(open(p, encoding="utf-8"))
 except Exception:
