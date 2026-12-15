@@ -1,4 +1,4 @@
-// Workerov: the Board page shows the tickets of every registered project, with a project selector next to the filter.
+// Workov: the Board page shows the tickets of every registered project, with a project selector next to the filter.
 // Tickets of another project are merged into the board's own columns as cards with a project tag (their ids are shown as
 // "<PRE>-001" so numbers never collide) and open in this dashboard's own ticket drawer, read through
 // /api/wv/project-ticket. Dispatch and Pause of such a ticket are done by the hub on that project's files. There is only

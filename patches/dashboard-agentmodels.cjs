@@ -1,4 +1,4 @@
-// Workerov: every agent card on the Board shows the model that agent is really using (apply after dashboard-claude.cjs).
+// Workov: every agent card on the Board shows the model that agent is really using (apply after dashboard-claude.cjs).
 //  - GET /api/wv/agent-models: for each ticket, the newest OpenCode session of every agent (worker, tester, reviewer...)
 //    with the model OpenCode recorded on that session (what it is REALLY using, which can differ from the config after a
 //    mid-run switch), plus the router's session model and the planner/designer choices (they run on Claude Code).

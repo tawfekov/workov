@@ -1,4 +1,4 @@
-// Workerov: see what the router is doing, and fix it when it is stuck (apply after dashboard-readonly.cjs).
+// Workov: see what the router is doing, and fix it when it is stuck (apply after dashboard-readonly.cjs).
 //  - GET /api/wv/router: status (working / waiting / slow / stuck / error / stopped / off), the router model and session,
 //    how long since its last output, and the last lines of what it is doing.
 //  - wv_router_restart: stops the router run and its loop and starts a fresh loop with a NEW router session. Workers keep

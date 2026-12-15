@@ -1,4 +1,4 @@
-// Workerov: restart a failed or dead ticket cleanly. The action wv_retry_ticket resets the ticket's retry budget, clears its
+// Workov: restart a failed or dead ticket cleanly. The action wv_retry_ticket resets the ticket's retry budget, clears its
 // death record in the router's ledger and sets its board row to ready, so the next dispatch is a properly tracked attempt 1
 // (moving the board status by hand leaves the router counting the old attempts, and the ticket stays "exhausted").
 // Server only; the dashboard's Restart button on a dead worker calls this action. Idempotent.

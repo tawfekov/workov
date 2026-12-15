@@ -1,4 +1,4 @@
-// Workerov: "Parallel workers" control in Providers > Agents & planner (apply after failover.cjs).
+// Workov: "Parallel workers" control in Providers > Agents & planner (apply after failover.cjs).
 // Sets concurrency.maxParallelWorkers in specs/worker-fleet.config.json (1 to 8). The router reads it each cycle, so a new
 // value applies to the next dispatch. Lowering it never stops a running worker: extra workers finish, nothing new starts.
 const fs = require('fs');
@@ -13,7 +13,7 @@ if (!s.includes('def wv_set_workers')) {
   sub('\ndef wv_run_action(action, req, tid):', String.raw`
 def wv_workers_state():
     try:
-        n = int(json.loads(wv_config_path().read_text(encoding="utf-8")).get("concurrency", {}).get("maxParallelWorkers") or 2)
+        n = int(json.loads(wv_config_path().read_text(encoding="utf-8")).get("concurrency", {}).get("maxParallelWorkers") or 4)
     except Exception:
         n = 2
     running = len([r for r in wv_board() if r["status"] == "in-progress"])

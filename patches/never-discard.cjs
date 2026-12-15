@@ -1,4 +1,4 @@
-// Workerov: no agent may throw away work. On 2026-11-16 a router cycle pruned a dead worker's worktree and cleaned the
+// Workov: no agent may throw away work. On 2026-11-16 a router cycle pruned a dead worker's worktree and cleaned the
 // main checkout, which deleted the worker's uncommitted edits and the ticket's approved mockup (untracked files that were
 // never committed). Before any worktree is removed or any reset/clean is run, the work is salvaged; a dead worker never
 // justifies deleting its files. Idempotent; applied to the agent files in .claude/agents and .opencode/agents.

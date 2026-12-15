@@ -1,0 +1,111 @@
+# wv-gemini-runtime: "gemini (Antigravity, your Google plan)" is a provider for the worker (the implementing agent), next to Claude and OpenCode.
+# Gemini CLI no longer serves personal Google accounts (Google AI Pro included); its successor is Antigravity CLI (agy). A worker set to
+# Gemini has models.worker.runtime = "gemini" and models.worker.gemini.model; the dispatcher (wv-dispatch.py) starts `agy --print` with
+# auto-approval in the ticket's worktree. Any other provider chosen later sets the runtime back (wv_set_model / wv_set_claude).
+WV_GEMINI_MODELS = ["gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low", "claude-sonnet-4-6", "claude-opus-4-6-thinking"]  # the last two draw on the plan's separate Claude and GPT quota
+WV_GEMINI_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_wv_gemini_hint_cache = [0.0, {}]
+
+
+def wv_gemini_exe():
+    """Antigravity CLI (agy): on PATH, else ~/.gemini/bin. Empty when it is not installed."""
+    import shutil as _sh
+    p = _sh.which("agy")
+    if not p:
+        c = Path.home() / ".gemini" / "bin" / ("agy.exe" if os.name == "nt" else "agy")
+        p = str(c) if c.is_file() else ""
+    return p or ""
+
+
+def wv_gemini_run(args, timeout=60):
+    """Runs agy from the home folder; returns (exit code, stdout, stderr). Never raises."""
+    exe = wv_gemini_exe()
+    if not exe:
+        return 127, "", "Antigravity CLI is not installed"
+    try:
+        r = subprocess.run([exe] + list(args), capture_output=True, text=True, timeout=timeout, cwd=str(Path.home()), creationflags=WV_NOWIN)
+        return r.returncode, r.stdout or "", r.stderr or ""
+    except subprocess.TimeoutExpired:
+        return 124, "", "No answer within %d seconds" % timeout
+    except OSError as ex:
+        return 126, "", str(ex)[:200]
+
+
+def wv_gemini_hint():
+    """Installed, signed in, and the weekly quota left: `agy --print /usage` answers at once and spends no tokens, and fails when nobody is
+    signed in (an API key has no quota to show). Cached for a minute; never raises."""
+    if time.time() - _wv_gemini_hint_cache[0] < 60 and _wv_gemini_hint_cache[1]:
+        return _wv_gemini_hint_cache[1]
+    h = {"installed": bool(wv_gemini_exe()), "loggedIn": False, "method": "", "quota": []}
+    if h["installed"]:
+        if os.environ.get("GEMINI_API_KEY"):
+            h["method"] = "api key"
+        code, out, _err = wv_gemini_run(["--print", "/usage", "--output-format", "json"], 40)
+        try:
+            d = json.loads(out)
+            groups = (((d.get("command") or {}).get("data") or {}).get("groups")) or []
+            for g in groups:
+                for b in g.get("buckets") or []:
+                    h["quota"].append({"name": g.get("name"), "left": round(float(b.get("remaining_fraction", 0)) * 100), "resets": b.get("reset_time")})
+            h["loggedIn"] = d.get("status") == "SUCCESS"
+            h["method"] = h["method"] or ("google" if h["loggedIn"] else "")
+        except (ValueError, TypeError, AttributeError):
+            pass
+        if not h["loggedIn"] and h["method"] == "api key":
+            h["loggedIn"] = True
+    _wv_gemini_hint_cache[0], _wv_gemini_hint_cache[1] = time.time(), h
+    return h
+
+
+def wv_gemini_console(note):
+    """Opens Antigravity CLI in its own console window (it asks to sign in on its first start; /logout signs out)."""
+    if not wv_gemini_exe():
+        return 400, {"error": "Antigravity CLI (agy) is not installed: see antigravity.google/docs/cli/install"}
+    if os.name != "nt":
+        return 400, {"error": "Run agy in a terminal."}
+    try:
+        subprocess.Popen(["cmd.exe", "/k", wv_gemini_exe()], cwd=str(Path.home()), creationflags=0x00000010)  # CREATE_NEW_CONSOLE
+    except OSError as ex:
+        return 500, {"ok": False, "error": "Could not open Antigravity CLI: " + str(ex)[:200]}
+    _wv_gemini_hint_cache[0] = 0.0
+    return 200, {"ok": True, "note": note}
+
+
+def wv_gemini_login(switch=False):
+    if switch:
+        return wv_gemini_console("In the window that opened, type /logout, then /exit, start agy again and pick the other Google account.")
+    return wv_gemini_console("Sign in with Google in the window that opened, then come back: this page updates by itself.")
+
+
+def wv_gemini_logout():
+    return wv_gemini_console("In the window that opened, type /logout (the sign-in is kept in your system keyring, so only the CLI can clear it), then /exit.")
+
+
+def wv_set_gemini(role, model):
+    if role != "worker" or not WV_GEMINI_ID_RE.fullmatch(str(model)):
+        return 400, {"error": "Gemini runs the worker only; give a Gemini model such as gemini-3.8-flash-high."}
+    path = wv_config_path()
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    entry = cfg.setdefault("models", {}).setdefault("worker", {})
+    entry["runtime"] = "gemini"
+    entry.setdefault("gemini", {})["model"] = model
+    wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    return 200, {"ok": True, "role": role, "model": model, "runtime": "gemini", "changed": ["specs/worker-fleet.config.json"], "note": "Applies from the next agent start."}
+
+
+def wv_test_gemini(model):
+    if not WV_GEMINI_ID_RE.fullmatch(str(model)):
+        return 400, {"error": "Choose a Gemini model such as gemini-3.8-flash-high."}
+    code, out, err = wv_gemini_run(["--model", model, "--print", "reply with the single word ok"], 120)
+    out = out.strip()
+    return 200, {"ok": code == 0 and bool(out), "model": model, "detail": (out or err.strip() or "No output")[:300]}
+
+
+def wv_gemini_rows(cfg, roles):
+    """Adds the Gemini model to the worker row (in place)."""
+    for r in roles:
+        if r["role"] == "worker":
+            r["gemini"] = (((cfg.get("models") or {}).get("worker") or {}).get("gemini") or {}).get("model") or WV_GEMINI_MODELS[0]
+    return {"geminiModels": WV_GEMINI_MODELS, "geminiInfo": wv_gemini_hint()}
+
+

@@ -1,4 +1,4 @@
-// Workerov: the Chat tab follows the dashboard's own theme (apply after dashboard-nav-chat.cjs).
+// Workov: the Chat tab follows the dashboard's own theme (apply after dashboard-nav-chat.cjs).
 // The dashboard reads its live design tokens (the colours, fonts and corner radii of whatever theme and mode is on now,
 // Andon, Cyberpunk or Tmzm, dark or light) and hands them to the desktop app, which passes them to the chat view.
 // The chat therefore never keeps a theme of its own while it is inside the dashboard.

@@ -1,4 +1,4 @@
-// Workerov: Providers becomes a navbar tab (like Graph and Telemetry) and leaves the Board (apply after dashboard-providers-page.cjs).
+// Workov: Providers becomes a navbar tab (like Graph and Telemetry) and leaves the Board (apply after dashboard-providers-page.cjs).
 //  - the full-screen overlay becomes the content of <section id="tab-providers">, reached at #providers
 //  - the per-agent model table and the implementer picker (formerly the Board's Providers panel) move into that tab
 //  - the Board's Providers panel and the old provider-id + key form are removed (the cards replace them)

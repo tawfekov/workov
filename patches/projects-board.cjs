@@ -1,5 +1,5 @@
-// Workerov: one board for every project on the computer.
-//  - dashboard-server.py: GET /api/wv/projects merges the tickets of every registered fleet (~/.workerov/fleets.json) and says
+// Workov: one board for every project on the computer.
+//  - dashboard-server.py: GET /api/wv/projects merges the tickets of every registered fleet (~/.workov/fleets.json) and says
 //    which one has a worker alive; a thread also starts the router loop of every other registered project that has
 //    work, so this one dashboard drives them all.
 //  - index.html: an "All projects" tab (next to Board) that lists them. Only one worker runs at a time across projects

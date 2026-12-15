@@ -1,4 +1,4 @@
-// Workerov: Providers page v2 (apply after dashboard-providers-tab.cjs).
+// Workov: Providers page v2 (apply after dashboard-providers-tab.cjs).
 //  - inner tabs: Providers (cards) and Agents & planner; provider-first model pickers; the worker highlighted
 //  - every provider card: logo (served from this dashboard, cached from models.dev), facts (price, context, abilities,
 //    API address, SDK, variables, sample models) and HOW TO CONNECT, because not every provider takes a single key:

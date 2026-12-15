@@ -1,4 +1,4 @@
-// Workerov: provider keys go where OpenCode 2 reads them (apply after dashboard-providers-v2.cjs).
+// Workov: provider keys go where OpenCode 2 reads them (apply after dashboard-providers-v2.cjs).
 // OpenCode 2 keeps its own credentials in its database and only accepts a typed key in an interactive terminal, so the
 // dashboard's old write into ~/.local/share/opencode/auth.json was ignored. A provider key is accepted from the global
 // config, provider.<id>.options.apiKey in ~/.config/opencode/opencode.jsonc (outside every repo, so it is never

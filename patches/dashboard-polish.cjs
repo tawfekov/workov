@@ -1,4 +1,4 @@
-// Workerov: dashboard-wide UI/UX polish, from the ui-ux-pro-max checklist (apply last among the dashboard patches).
+// Workov: dashboard-wide UI/UX polish, from the ui-ux-pro-max checklist (apply last among the dashboard patches).
 // Audit findings fixed here:
 //  - the seven-tab bar pushed the header actions 68px past a 1280px viewport (horizontal page scroll)
 //  - no hover / press feedback on buttons and cards, snapping state changes, tab switches that just appear

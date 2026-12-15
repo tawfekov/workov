@@ -1,4 +1,4 @@
-// Workerov: three fixes found while pausing a real fleet (apply after wv-dashboard-run/pause/overlay):
+// Workov: three fixes found while pausing a real fleet (apply after wv-dashboard-run/pause/overlay):
 //  1. A worker the user stopped on purpose (heartbeat note "stopped by the user") is labelled "paused", not "dead",
 //     and no longer raises a "worker dead" attention item.
 //  2. Pause all no longer depends on the router alone. If the router has not stopped the workers after 6 minutes (or

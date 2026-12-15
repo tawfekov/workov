@@ -1,4 +1,4 @@
-// Workerov: Pause all / Resume all on the dashboard, so the user can leave (or reboot) and continue where the fleet stopped.
+// Workov: Pause all / Resume all on the dashboard, so the user can leave (or reboot) and continue where the fleet stopped.
 // Pause all: sticky fleet-off (the dashboard stops auto-starting the router loop), a `stop_worker` intent for every
 // in-progress ticket (the fleet's own stop: the worker stops, its worktree and commits stay, the ticket goes back to
 // `ready`, no retry is used), then, once the router confirms the workers are stopped (or after 6 minutes), the router

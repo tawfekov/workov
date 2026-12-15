@@ -1,4 +1,4 @@
-// Workerov: see the Claude account in use, its measured usage, and switch the account (apply after dashboard-claude.cjs).
+// Workov: see the Claude account in use, its measured usage, and switch the account (apply after dashboard-claude.cjs).
 //  - GET /api/wv/claude (owner only, never the read-only link): the signed-in account from `claude auth status`
 //    (email, organization, plan, login expiry) and token usage MEASURED from this computer's Claude Code session logs
 //    (counts only, never message content): last 5 hours, today, last 7 days, and per model.

@@ -1,4 +1,4 @@
-// Workerov: the "Tmzm" theme, the dashboard in the colours of tareqmozayek.com (gold on ink, vellum in light mode).
+// Workov: the "Tmzm" theme, the dashboard in the colours of tareqmozayek.com (gold on ink, vellum in light mode).
 // A third style next to Andon and Cyberpunk in the System panel. It follows the system's dark/light setting.
 // Tokens come from the portfolio's app/globals.css; the bracket motif { } from its logo marks section titles.
 const fs = require('fs');

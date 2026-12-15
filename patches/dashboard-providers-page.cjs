@@ -1,4 +1,4 @@
-// Workerov: providers page (cards from the models.dev catalog) + a choosable planner (apply after dashboard-connect.cjs).
+// Workov: providers page (cards from the models.dev catalog) + a choosable planner (apply after dashboard-connect.cjs).
 //  - GET /api/wv/catalog: every provider OpenCode knows (models.dev), cached 24 h in job/provider-catalog.json, with a
 //    "get key" link for the common ones and the provider's website for the rest.
 //  - wv_set_planner: the ticket writer runs on Claude (sonnet/opus/haiku) or on any connected OpenCode model.
@@ -118,9 +118,11 @@ if (!p.includes('PLANNER_RUNTIME')) {
     "let runtime = cliModel && cliModel.includes('/') ? 'opencode' : 'claude';",
     "if (!cliModel) {",
     "  try {",
-    "    const pc = (JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8')).models || {}).planner || {};",
-    "    if (pc.runtime === 'opencode' && pc.opencode && pc.opencode.model) { runtime = 'opencode'; model = pc.opencode.model; }",
-    "    else if (pc.claude && pc.claude.model) model = pc.claude.model;",
+    "    // the layered settings (ticket > project > global), through ./wv-settings.cjs",
+    "    const tk = (process.argv.slice(2).find((a) => /^\\d{3}-/.test(a)) || '').slice(0, 3), S = require('./wv-settings.cjs').setting;",
+    "    const rtc = S('models.planner.runtime', { ticket: tk }), ocm = S('models.planner.opencode.model', { ticket: tk }), clm = S('models.planner.claude.model', { ticket: tk });",
+    "    if (rtc === 'opencode' && ocm) { runtime = 'opencode'; model = ocm; }",
+    "    else if (clm) model = clm;",
     "  } catch { /* keep the default */ }",
     "}",
   ].join('\n'));

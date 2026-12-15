@@ -1,0 +1,68 @@
+          /* wv-gemini-runtime: Antigravity CLI (Gemini on your Google plan): status, weekly quota and its actions */
+          (function () {
+            var gi = d.geminiInfo || {};
+            var card = el('div', 'pvp-gemini');
+            card.style.cssText = 'margin:var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:8px';
+            var state = !gi.installed
+              ? 'Antigravity CLI (agy) is not installed on this computer: see antigravity.google/docs/cli/install.'
+              : gi.loggedIn
+                ? 'Gemini (Antigravity CLI): signed in' +
+                  (gi.method === 'api key' ? ' with an API key' : ' with your Google account') +
+                  '. Workers set to Gemini run on this plan.'
+                : 'Gemini (Antigravity CLI): not signed in. Connect your Google account to use it.';
+            var line = el('p', 'pvp-note' + (gi.loggedIn ? '' : ' pvp-claude-warn'), state);
+            line.id = 'pvp-gemini-state';
+            line.style.margin = '0 0 var(--s2)';
+            card.append(line);
+            (gi.quota || []).forEach(function (q) {
+              var when = q.resets ? ' (resets ' + new Date(q.resets).toLocaleString() + ')' : '';
+              card.append(el('small', '', q.name + ': ' + q.left + '% of the weekly limit left' + when));
+              card.append(document.createElement('br'));
+            });
+            var row = el('div', 'pvp-row');
+            row.style.marginTop = 'var(--s2)';
+            function btn(label, id, fn) {
+              var b = el('button', 'btn btn-sm', label);
+              b.type = 'button';
+              b.id = id;
+              b.onclick = async function () {
+                b.disabled = true;
+                await fn();
+                b.disabled = false;
+              };
+              row.append(b);
+              return b;
+            }
+            function watch() {
+              var n = 0,
+                t = setInterval(function () {
+                  n += 1;
+                  load();
+                  if (n >= 30) clearInterval(t);
+                }, 8000);
+            }
+            if (gi.installed && !gi.loggedIn) {
+              btn('Connect to Google', 'pvp-gemini-login', async function () {
+                var x = await wvPost({ action: 'wv_gemini_login' });
+                toast(x.ok ? x.j.note || 'Sign in with Google in the window that opened' : x.j.error || 'Could not open Antigravity CLI', !x.ok);
+                if (x.ok) watch();
+              }).classList.add('btn-primary');
+            }
+            if (gi.installed && gi.loggedIn && gi.method !== 'api key') {
+              btn('Switch account', 'pvp-gemini-switch', async function () {
+                var x = await wvPost({ action: 'wv_gemini_login', switch: true });
+                toast(x.ok ? x.j.note : x.j.error || 'Could not open Antigravity CLI', !x.ok);
+                if (x.ok) watch();
+              });
+              btn('Log out', 'pvp-gemini-logout', async function () {
+                var x = await wvPost({ action: 'wv_gemini_logout' });
+                toast(x.ok ? x.j.note : x.j.error || 'Could not open Antigravity CLI', !x.ok);
+                if (x.ok) watch();
+              });
+            }
+            btn('Refresh', 'pvp-gemini-refresh', async function () {
+              load();
+            });
+            card.append(row);
+            body.append(card);
+          })();

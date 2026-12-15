@@ -1,4 +1,4 @@
-// Workerov: telemetry reads OpenCode 2 (apply after dashboard.cjs; runs on .claude/scripts/telemetry.py).
+// Workov: telemetry reads OpenCode 2 (apply after dashboard.cjs; runs on .claude/scripts/telemetry.py).
 // Found by comparing Telemetry with the OpenCode database: the "opencode" harness showed 0 sessions and 0 tokens while
 // the router and workers had used millions. Three causes:
 //  1. OpenCode 2 keeps usage in session_v2 (tokens in/out/reasoning/cache and the agent per session); the collector read the

@@ -1,4 +1,4 @@
-WV_FLEETS_FILE = Path.home() / ".workerov" / "fleets.json"
+WV_FLEETS_FILE = Path.home() / ".workov" / "fleets.json"
 
 
 def wv_norm_root(p):
@@ -6,7 +6,7 @@ def wv_norm_root(p):
 
 
 def wv_fleets():
-    """Every fleet registered on this machine ([{name, root}] in ~/.workerov/fleets.json); this one is always listed."""
+    """Every fleet registered on this machine ([{name, root}] in ~/.workov/fleets.json); this one is always listed."""
     try:
         items = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8"))
     except Exception:
@@ -100,7 +100,7 @@ def wv_wanted():
 def wv_router_project():
     """The project the one router is working on right now (the permission plugin's guard file), or None."""
     try:
-        d = json.loads((Path.home() / ".workerov" / "router-project.json").read_text(encoding="utf-8"))
+        d = json.loads((Path.home() / ".workov" / "router-project.json").read_text(encoding="utf-8"))
         return d if d.get("name") else None
     except Exception:
         return None

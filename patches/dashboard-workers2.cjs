@@ -1,4 +1,4 @@
-// Workerov: the Parallel workers control where it is easy to find (apply after dashboard-workers.cjs).
+// Workov: the Parallel workers control where it is easy to find (apply after dashboard-workers.cjs).
 //  - Board > Agents header: a compact "Workers [n]" picker next to the Active badge, saved on change.
 //  - Providers > Agents & planner: the section moves to the top of the tab.
 const fs = require('fs');

@@ -1,4 +1,4 @@
-// Workerov: "Pause all" in the dashboard's top bar, with a full-screen overlay for the whole pause and resume.
+// Workov: "Pause all" in the dashboard's top bar, with a full-screen overlay for the whole pause and resume.
 //   Pausing  -> overlay with a loader: "Stopping ..." until the router has stopped every worker.
 //   Paused   -> the same overlay, now with a Resume all button (and "Close (stay paused)" to look around first;
 //               the top-bar button then reads Resume all and brings the overlay back).

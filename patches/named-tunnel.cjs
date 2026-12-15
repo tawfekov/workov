@@ -1,4 +1,4 @@
-// Workerov: let start-dashboard.sh use a Cloudflare NAMED tunnel (a fixed address on the user's own domain) instead of a
+// Workov: let start-dashboard.sh use a Cloudflare NAMED tunnel (a fixed address on the user's own domain) instead of a
 // random quick-tunnel address. worker-fleet's config has dashboard.tunnel.namedTunnel but nothing reads it. With
 //   "dashboard": { "tunnel": { "provider": "cloudflared", "namedTunnel": "fleet", "hostname": "fleet.example.com" } }
 // the script runs `cloudflared tunnel run --url http://127.0.0.1:<port> fleet` and publishes https://<hostname>/.

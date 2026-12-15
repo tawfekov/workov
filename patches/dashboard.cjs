@@ -1,4 +1,4 @@
-// Patches worker-fleet's dashboard (server + page) for Workerov: mockup tab and permission requests.
+// Patches worker-fleet's dashboard (server + page) for Workov: mockup tab and permission requests.
 const fs = require('fs');
 const must = (t, a) => { if (!t.includes(a)) throw new Error('anchor missing: ' + a.slice(0, 70)); };
 
@@ -16,7 +16,7 @@ must(s, cspLine);
 if (!s.includes('def wv_mockup_path')) {
   s = s.replace(cspLine, `${cspLine}
 
-# Workerov: interactive ticket mockups (scripts run in an opaque-origin sandbox, no network) and
+# Workov: interactive ticket mockups (scripts run in an opaque-origin sandbox, no network) and
 # permission requests from the OpenCode approvals plugin (job/permissions/<id>.json).
 MOCKUP_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
               "font-src data:; frame-ancestors 'self'; sandbox allow-scripts")
@@ -117,7 +117,7 @@ ${evalPanel}`);
   h = h.replace(fill, fill + '\n        wvShowMockup(ticketId, !!data.mockup);');
   const idx = h.lastIndexOf('</script>');
   h = h.slice(0, idx) + `
-    // ===== Workerov: mockup tab and permission requests =====
+    // ===== Workov: mockup tab and permission requests =====
     function wvShowMockup(tid, has) {
       const url = '/api/mockup/' + encodeURIComponent(tid);
       const frame = $('#d-mockup-frame'), open = $('#d-mockup-open'), rel = $('#d-mockup-reload'), note = $('#d-mockup-note');

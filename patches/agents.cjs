@@ -1,6 +1,6 @@
 const fs=require('fs');
 const MERGER_BLOCK=`
-## Workerov landing (overrides the gh steps below)
+## Workov landing (overrides the gh steps below)
 
 This repository lands on GitLab, not GitHub. In PR mode, skip the \`gh\` precondition (step 1's first bullet) and steps 3 and 4. After step 2 (build verified on the ticket branch), run exactly:
 
@@ -9,7 +9,7 @@ This repository lands on GitLab, not GitHub. In PR mode, skip the \`gh\` precond
 It pushes the branch (never force) and opens or updates the GitLab MR as a **draft** from the ticket's delivery pack (screenshots, \`delivery/mr-title.txt\`, \`delivery/mr.md\`). Plane and Ejad HR are not touched: the owner's final review marks the MR ready and moves them (\`land.cjs deliver\`). The \`prUrl\` is the URL on its \`MR_URL\` line.
 `;
 const WORKER_BLOCK=`
-# Workerov rules (override anything below that disagrees)
+# Workov rules (override anything below that disagrees)
 - Read the repository's \`CLAUDE.md\` (the constitution) before coding; it wins over this file.
 - Commits: one per feature or fix, one-line conventional subject in the repo's style (\`feat(<scope>): …\`, \`fix(<scope>): …\`), no body, no \`Co-Authored-By\`, no AI attribution. Stage files by explicit path. Never push.
 - Before the tester's final run, apply the ticket's \`## Final review\` (code review, security review, simplify — procedures in \`rd.md\`), fix what they find and re-run the checks.
@@ -24,15 +24,15 @@ for (const dir of ['.claude', '.opencode']) {
   fs.writeFileSync(r, t);
   const m = `${dir}/agents/merger.md`;
   t = LF(fs.readFileSync(m, 'utf8'));
-  if (!t.includes('## Workerov landing')) {
+  if (!t.includes('## Workov landing')) {
     if (!t.includes('# PR Landing Mode (ticket 022)\n')) throw new Error(`${m}: PR Landing Mode heading not found`);
     t = t.replace('# PR Landing Mode (ticket 022)\n', '# PR Landing Mode (ticket 022)\n' + MERGER_BLOCK);
   }
   fs.writeFileSync(m, t);
   const w = `${dir}/agents/worker.md`;
   t = LF(fs.readFileSync(w, 'utf8'));
-  if (!t.includes('# Workerov rules')) t = t.replace('# Inputs Provided by Router', WORKER_BLOCK.trim() + '\n\n# Inputs Provided by Router');
-  t = t.split('(`feat(NNN): <title>`)').join('(one-line conventional subject per the Workerov rules above)');
+  if (!t.includes('# Workov rules')) t = t.replace('# Inputs Provided by Router', WORKER_BLOCK.trim() + '\n\n# Inputs Provided by Router');
+  t = t.split('(`feat(NNN): <title>`)').join('(one-line conventional subject per the Workov rules above)');
   fs.writeFileSync(w, t);
 }
 console.log('agents patched');
