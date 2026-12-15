@@ -52,7 +52,8 @@
       "about.html",
       "about-page.js",
       "about-preload.js",
-      "add-project.js"
+      "add-project.js",
+      "accounts.js"
     ],
     "asarUnpack": [
       "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**"
