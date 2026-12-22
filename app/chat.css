@@ -258,6 +258,7 @@ html.embedded.pending body{visibility:hidden}
 ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 ::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
 
 /* the Workeve logo */
 .logo{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230f0e0b'/%3E%3Cg fill='%23c9a14a'%3E%3Crect x='18' y='14' width='7' height='5'/%3E%3Crect x='18' y='14' width='4' height='36'/%3E%3Crect x='18' y='45' width='7' height='5'/%3E%3Crect x='13' y='29' width='6' height='6'/%3E%3Crect x='40' y='14' width='7' height='5'/%3E%3Crect x='43' y='14' width='4' height='36'/%3E%3Crect x='40' y='45' width='7' height='5'/%3E%3Crect x='46' y='29' width='6' height='6'/%3E%3Ccircle cx='32' cy='32' r='4.2'/%3E%3C/g%3E%3C/svg%3E") center/cover no-repeat!important;color:transparent!important;font-size:0!important;border-radius:calc(8px*var(--rk))!important;box-shadow:none!important;text-shadow:none!important}
@@ -314,3 +315,184 @@ html.embedded.pending body{visibility:hidden}
 .agent-dlg .ad-cmd{margin:6px 16px;font:12.5px var(--mono);color:var(--dim);word-break:break-all}
 #pop kbd{font:11px var(--mono);color:var(--faint);border:1px solid var(--line2);border-radius:5px;padding:0 5px}
 #bgChip.flash{box-shadow:0 0 0 2px var(--accent)}
+#folderMenu .fsearch{display:block;width:calc(100% - 16px);margin:8px;padding:8px 10px;border:1px solid var(--line,#444);border-radius:calc(8px*var(--rk));background:transparent;color:var(--text);font:inherit;font-size:13px}
+#folderMenu .fsearch:focus{outline:2px solid var(--accent);outline-offset:0}
+#folderMenu .flist{max-height:calc(70vh - 64px);overflow:auto}
+#folderMenu .sec{padding:8px 10px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+#folderMenu .it{position:relative}
+#folderMenu .it.wt{padding-left:38px}
+#folderMenu .it.wt b{font-weight:400}
+#folderMenu .ftoggle{position:absolute;left:4px;top:4px;width:24px;height:24px;border:0;background:none;color:var(--dim);cursor:pointer;border-radius:6px}
+#folderMenu .ftoggle:hover{background:var(--accent-soft)}
+#folderMenu .it:has(.ftoggle){padding-left:32px}
+
+/* ---------- Workspace side chat (embedded view, 372px column): one 44px header row, roomy composer, shared scrollbar ---------- */
+.embedded .app{grid-template-columns:1fr;grid-template-rows:44px minmax(0,1fr)}
+.embedded .top{grid-column:1;height:44px;min-height:0;padding:0 112px 0 14px;gap:8px;overflow:hidden}
+.embedded #folder{min-width:0;max-width:100%;height:30px}
+.embedded #folderName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.embedded #claudeChip{height:30px;max-width:96px}
+.embedded #claudeText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.embedded .side{display:block;position:fixed;top:0;right:8px;height:44px;z-index:6;padding:0;border:0;background:none;overflow:visible}
+.embedded .side section{display:none}
+.embedded .newchat{height:30px;margin-top:7px;padding:0 12px;border-style:solid;border-color:var(--line2);font-size:13px}
+.embedded .col{padding:0 14px}
+.embedded .composer{padding:0 12px 12px}
+.embedded .box{border-radius:calc(12px*var(--rk))}
+.embedded .input{min-height:96px;max-height:320px;padding:14px;font-size:14px;line-height:1.5}
+.embedded .tools{padding:6px 10px 10px;gap:6px}
+.embedded .send{width:44px;height:44px;border-radius:calc(12px*var(--rk))}
+.embedded .send svg{width:20px;height:20px}
+.embedded .hint{display:none}
+.embedded *{scrollbar-width:auto;scrollbar-color:auto}
+.embedded *::-webkit-scrollbar{width:12px;height:12px}
+.embedded *::-webkit-scrollbar-track{background:transparent}
+.embedded *::-webkit-scrollbar-thumb{background:var(--line-strong);border:3px solid transparent;background-clip:content-box;border-radius:6px;min-height:36px;min-width:36px}
+.embedded *::-webkit-scrollbar-thumb:hover{background:var(--text-3);background-clip:content-box}
+.embedded *::-webkit-scrollbar-thumb:active{background:var(--accent);background-clip:content-box}
+.embedded *::-webkit-scrollbar-corner{background:transparent}
+/* chats popover + one-row header in the Workspace side chat */
+.embedded #folder,.embedded #claudeText{display:none}
+.embedded #claudeChip{width:30px;padding:0;justify-content:center;flex:none}
+.embedded .top{padding-right:104px}
+.embedded .chats{flex:1;min-width:0;justify-content:space-between;height:30px;color:var(--text)}
+.embedded .chats span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.embedded .chats .caret{color:var(--faint);flex:none}
+.embedded .side section{display:none}
+.sess-open.embedded .side section:first-of-type{display:block;position:fixed;top:48px;left:10px;right:10px;max-height:min(60vh,420px);overflow:auto;background:var(--surface);border:1px solid var(--line2);border-radius:calc(12px*var(--rk));box-shadow:var(--shadow);padding:8px;z-index:60}
+.sess-search{width:100%;height:32px;margin:0 0 6px;border:1px solid var(--line2);background:var(--bg);color:var(--text);border-radius:calc(8px*var(--rk));padding:0 10px;font:inherit;font-size:13px}
+.sess-search:focus{outline:0;border-color:var(--accent)}
+.embedded .sess-row[hidden]{display:none}
+.embedded .sess-row .sess-act{opacity:.7}
+.embedded .sess.on{background:var(--accent-soft);color:var(--text);font-weight:600}
+/* only the messages scroll: header, composer and the chat column itself stay put */
+.embedded body{overflow:hidden}
+.embedded .app{height:100%;max-height:100vh;overflow:hidden}
+.embedded .main{min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.embedded .scroll{flex:1 1 auto;min-height:0;overflow-y:auto}
+.embedded .composer{flex:none}
+.embedded .grow{display:none}
+.embedded .chats .caret{transform:rotate(90deg);width:14px;height:14px}
+.embedded .top{padding-right:128px}
+.embedded .chats{text-align:left}
+.embedded .chats>span:first-child{flex:1 1 auto;text-align:left}
+.embedded .chats .caret{background:none;border:0}
+.embedded .chats .caret{opacity:1;color:var(--dim);stroke-width:2.2}
+
+/* a long chat: older messages are laid out only when they are near the view; while a history loads the thread waits behind a skeleton */
+.col>*:not(:last-child){content-visibility:auto;contain-intrinsic-size:auto 120px}
+html.bulk .col>*{animation:none!important}
+html.bulk #log{visibility:hidden}
+.scroll{position:relative}
+.hist-skel{position:absolute;left:0;right:0;top:0;bottom:0;z-index:2;display:flex;flex-direction:column;gap:18px;padding:28px max(16px,calc((100% - 760px)/2)) 12px;background:var(--bg);pointer-events:none}
+.hist-skel .sk-row{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--line);border-radius:calc(12px*var(--rk,1))}
+.hist-skel i{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,var(--line) 25%,var(--raised) 50%,var(--line) 75%);background-size:200% 100%;animation:hist-sh 1.4s linear infinite}
+.hist-skel .sk-l1{width:30%}.hist-skel .sk-l2{width:90%}.hist-skel .sk-l3{width:65%}
+@keyframes hist-sh{from{background-position:200% 0}to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.hist-skel i{animation:none}}
+.embedded #folderMenu{display:none!important}
+
+/* ---- embedded: nothing may widen the column; one pretty vertical scrollbar on the thread ---- */
+.embedded .app{grid-template-columns:minmax(0,1fr)}
+.embedded .top,.embedded .main,.embedded .scroll,.embedded .col,.embedded .composer,.embedded .box{min-width:0;max-width:100%}
+.embedded .scroll{overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable}
+.embedded .col{width:100%;overflow-wrap:anywhere;word-break:break-word}
+.embedded .col>*,.embedded .col .md,.embedded .col .tool,.embedded .col .detail,.embedded .col .msg{min-width:0;max-width:100%}
+.embedded .col pre,.embedded .col .detail,.embedded .col .diff,.embedded .col .ad-out,.embedded .col .md table{max-width:100%;overflow-x:auto}
+.embedded .col pre,.embedded .col pre code{white-space:pre;overflow-wrap:normal;word-break:normal}
+.embedded .col .md table{display:block}
+.embedded .col img,.embedded .col video,.embedded .col canvas,.embedded .col svg.big{max-width:100%;height:auto}
+.embedded .col code{overflow-wrap:anywhere}
+.embedded .col a{overflow-wrap:anywhere}
+.embedded .tool .target,.embedded .tool .st{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.embedded *::-webkit-scrollbar-button{display:none;width:0;height:0}
+.embedded textarea{scrollbar-width:auto}
+/* chats popover: overlays the thread, never resizes the layout */
+.sess-open.embedded .side section:first-of-type{left:8px;right:auto;width:min(340px,calc(100vw - 16px));max-height:60vh;overflow-x:hidden;overflow-y:auto;padding:0 8px 0;z-index:60}
+.sess-open.embedded .side section:first-of-type h4{display:none}
+.embedded .sess-search{position:sticky;top:0;z-index:2;width:100%;margin:0;border-radius:calc(8px*var(--rk));box-shadow:0 8px 0 4px var(--surface)}
+.sess-open.embedded .side section:first-of-type{padding-top:8px}
+.embedded #sessions{padding-top:8px;min-width:0}
+.embedded .sess-row{min-height:44px;min-width:0}
+.embedded .sess-row .sess{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 8px;min-width:0}
+.embedded .sess .tt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.embedded .sess small{flex:none;margin-left:auto;white-space:nowrap}
+.embedded .sess-new{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:center;width:100%;height:44px;margin-top:6px;border:1px dashed var(--line2);border-radius:calc(8px*var(--rk));background:var(--surface);color:var(--text);box-shadow:0 8px 0 4px var(--surface)}
+.embedded .sess-new:hover{border-color:var(--accent);background:var(--accent-soft)}
+.embedded .side .sess-new{display:none}
+.sess-open.embedded .side .sess-new{display:flex}
+.embedded .col{word-break:normal}
+.embedded .col .verb,.embedded .col .ico,.embedded .col .state,.embedded .col .mini,.embedded .col .chev,.embedded .col .acts2,.embedded .col button{flex:none;overflow-wrap:normal;word-break:normal;white-space:nowrap}
+.embedded .col .target{flex:1 1 auto}
+html.embedded,html.embedded body{background:var(--bg)}
+
+#folderMenu .it{position:relative}#folderMenu .it .x{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--faint);cursor:pointer;font-size:16px;line-height:1;padding:4px 6px;border-radius:6px}#folderMenu .it:has(.x){padding-right:34px}#folderMenu .it .x:hover{color:var(--text);background:var(--accent-soft)}#folderMenu .it.missing{opacity:.6}
+
+/* ---------- Activity: subagents and background commands (pill, panel, detail view) ---------- */
+.act-pill{display:inline-flex;flex:none;white-space:nowrap}.act-pill[hidden]{display:none}
+.act-pill .spin{width:11px;height:11px}.act-pill.run{border-color:var(--accent);color:var(--text)}
+.embedded .act-pill{height:30px;flex:none;padding:0 9px;white-space:nowrap}
+.act-panel{position:fixed;z-index:75;top:52px;right:12px;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 64px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line2);border-radius:calc(12px*var(--rk));box-shadow:var(--shadow);overflow:hidden}
+.act-panel[hidden]{display:none}
+.act-panel.detail{height:calc(100vh - 64px)}
+.embedded .act-panel{top:48px;left:8px;right:8px;width:auto;max-height:calc(100vh - 56px)}
+.embedded .act-panel.detail{height:calc(100vh - 56px)}
+.act-panel *{min-width:0}
+.ap-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 12px;border-bottom:1px solid var(--line);background:var(--raised);flex:none}
+.ap-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.ap-count{font-size:12px;color:var(--faint);white-space:nowrap}
+.ap-ibtn{width:28px;height:28px;display:grid;place-items:center;border:0;background:none;color:var(--dim);border-radius:calc(7px*var(--rk));padding:0;flex:none}
+.ap-ibtn:hover{background:var(--surface);color:var(--text)}.ap-back{visibility:hidden;transform:rotate(180deg)}
+.ap-body{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+.ap-list{display:flex;flex-direction:column;gap:6px}
+.ap-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:calc(10px*var(--rk));background:var(--bg);cursor:pointer}
+.ap-item:hover,.ap-item:focus-visible{border-color:var(--accent)}
+.ap-item.running{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.ap-ico{width:18px;height:18px;display:grid;place-items:center;flex:none;color:var(--faint)}
+.ap-item.done .ap-ico{color:var(--ok)}.ap-item.failed .ap-ico{color:var(--bad)}.ap-item.stopped .ap-ico{color:var(--faint)}
+.ap-ico svg{width:15px;height:15px}
+.ap-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ap-t{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-m{font-size:11.5px;color:var(--faint);overflow-wrap:anywhere}
+.ap-last{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-item .ap-stop{flex:none}
+.ap-none{padding:28px 16px;text-align:center;color:var(--dim)}.ap-none small{display:block;color:var(--faint);margin-top:4px;font-size:12px}
+.ap-dh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ap-dname{flex:1 1 140px;font-weight:650;font-size:14px;overflow-wrap:anywhere}
+.ap-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 10px;border-radius:var(--rpill);border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
+.ap-badge.running{color:var(--accent);border-color:currentColor}.ap-badge.done{color:var(--ok);border-color:currentColor}.ap-badge.failed{color:var(--bad);border-color:currentColor}
+.ap-badge .spin{width:10px;height:10px}
+.ap-time{font-size:12px;color:var(--faint);white-space:nowrap}
+.ap-dsub{font-size:12px;color:var(--dim);overflow-wrap:anywhere}.ap-dsub[hidden]{display:none}
+.ap-sec{border:1px solid var(--line);border-radius:calc(10px*var(--rk));background:var(--bg);flex:none}
+.ap-sec[hidden]{display:none}
+.ap-sec>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.ap-sec>summary::-webkit-details-marker{display:none}
+.ap-sec>summary .chev{transition:transform .2s}.ap-sec[open]>summary .chev{transform:rotate(90deg)}
+.ap-cnt{margin-left:auto;text-transform:none;letter-spacing:0}
+.ap-sbody{border-top:1px solid var(--line);padding:8px 10px}
+.ap-prompt,.ap-res{font-size:13px;max-height:220px;overflow-y:auto;overflow-x:hidden}
+.ap-empty{color:var(--faint);font-size:12.5px;padding:2px 0}.ap-empty:empty{display:none}
+/* the subagent's own steps: the same rows as the chat, moved in here while this view is open */
+.ap-trans .subs{margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:6px}
+.ap-trans .subs>*{flex:none;content-visibility:auto;contain-intrinsic-size:auto 40px}
+.ap-trans .tool,.ap-trans .md,.ap-trans .detail,.ap-trans pre{max-width:100%}
+.ap-trans pre{overflow-x:auto}
+.ap-trans .tool .target{flex:1 1 auto;min-width:0}
+.ap-cmd,.ap-out{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;background:var(--code);border:1px solid var(--line);border-radius:calc(8px*var(--rk));padding:8px 10px}
+.ap-out{max-height:46vh;overflow-y:auto;overflow-x:hidden}
+.ap-more{margin-top:6px}.ap-more[hidden]{display:none}
+.ap-exit{font-size:13px;color:var(--dim);overflow-wrap:anywhere}.ap-exit.done{color:var(--ok)}.ap-exit.failed{color:var(--bad)}
+/* the card in the main thread: summary only, the steps live in the Activity panel */
+.tool.agent>.subs{display:none}
+.tool.agent>summary{flex-wrap:wrap}
+.tool.agent .act-line{flex:1 0 100%;order:9;font-size:12px;color:var(--dim);padding-left:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tool.agent .act-line.running{color:var(--accent)}.tool.agent .act-line.failed{color:var(--bad)}.tool.agent .act-line:empty{display:none}
+.tool.agent>summary .target{flex:1 1 0}
+.act-panel *::-webkit-scrollbar-button{display:none;width:0;height:0}
+:root[data-theme=cyberpunk] .act-panel,:root[data-theme=cyberpunk] .ap-item{clip-path:none}
+@media (prefers-reduced-motion:reduce){.act-pill .spin,.ap-badge .spin,.ap-ico .spin{animation-duration:2.4s}}
+
+.act-pill .nn{display:none;font-variant-numeric:tabular-nums;font-weight:600}
+.embedded .act-pill .n{display:none}.embedded .act-pill .nn{display:inline}
+.embedded .work{font-size:0;gap:0;flex:none}
