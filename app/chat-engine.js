@@ -75,7 +75,7 @@ function createEngine({ send: out, cwd, claudePath }) {
     emit(run, 'permission', { id, toolName, input, subagent: sub, agentID: (opts && opts.agentID) || '', title: opts.title || '', displayName: opts.displayName || toolName, reason: opts.decisionReason || '', blockedPath: opts.blockedPath || '' });
     return new Promise((resolve) => {
       run.pending.set(id, { resolve, suggestions: opts.suggestions, input, tool: toolName });
-      opts.signal.addEventListener('abort', () => { run.pending.delete(id); resolve({ behavior: 'deny', message: 'Cancelled' }); }, { once: true });
+      opts.signal.addEventListener('abort', () => { if (run.pending.delete(id)) emit(run, 'permissionDone', { id }); resolve({ behavior: 'deny', message: 'Cancelled' }); }, { once: true });
     });
   }
 
@@ -99,6 +99,7 @@ function createEngine({ send: out, cwd, claudePath }) {
         if (m.type === 'result') { run.turnActive = false; flushHeld(run); }
       }
     } catch (e) { emit(run, 'error', String((e && e.message) || e)); }
+    for (const id of [...run.pending.keys()]) { run.pending.delete(id); emit(run, 'permissionDone', { id }); } // a run that ended leaves no question open
     run.running = false; run.q = null; run.turnActive = false; bg.delete(run); emit(run, 'idle', {});
   }
 
@@ -201,7 +202,7 @@ function createEngine({ send: out, cwd, claudePath }) {
     newChat() { detach(); },
     // stop the shown run for good
     reset() { abortRun(cur); cur = newRun(); state.sessionId = ''; },
-    async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); const own = linkedWorktree(state.cwd) ? (x) => true : (x) => !fleetSession(state.cwd, x.sessionId); return (await s.listSessions({ dir: state.cwd, limit: 60 })).filter(own).slice(0, 20).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
+    async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); const own = linkedWorktree(state.cwd) ? (x) => true : (x) => !fleetSession(state.cwd, x.sessionId); return (await s.listSessions({ dir: state.cwd, limit: 60, includeWorktrees: false })).filter(own).slice(0, 20).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
     async renameSession(id, title) { const s = await sdk(); await s.renameSession(String(id), String(title || '').slice(0, 120), { dir: state.cwd }); return true; },
     async deleteSession(id) {
       const s = await sdk(); await s.deleteSession(String(id), { dir: state.cwd });
