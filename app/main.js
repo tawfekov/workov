@@ -279,11 +279,13 @@ function setupChat() {
   const activate = async (who, folder) => {
     const s = slot[who]; folder = String(folder || s.folder || ''); if (!folder) return null;
     const now = engine.state();
-    if (owner !== who) { slot[owner].sid = now.sessionId || ''; owner = who; }
+    const switching = owner !== who; // only a real hand-over between the two views restores a chat; a repeated call (a refresh, an account change) must never replace the chat that is open
+    if (switching) { slot[owner].sid = now.sessionId || ''; owner = who; }
     if (!sameDir(s.folder, folder)) s.sid = ''; s.folder = folder;
-    if (sameDir(now.cwd, folder) && (!s.sid || now.sessionId === s.sid)) return folder; // already showing it: never restart a conversation for nothing
+    const sid = switching ? s.sid : ''; s.sid = '';
+    if (sameDir(now.cwd, folder) && (!sid || now.sessionId === sid)) return folder; // already showing it: never restart a conversation for nothing
     const r = await applyFolder(folder); if (!r) return null;
-    if (s.sid) { try { await engine.resume(s.sid); push('state', engine.state()); } catch { /* the chat is gone: the fresh one stays */ } }
+    if (sid) { try { await engine.resume(sid); push('state', engine.state()); } catch { /* the chat is gone: the fresh one stays */ } }
     return r;
   };
   const calls = {
