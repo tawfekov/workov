@@ -271,6 +271,10 @@ function setupChat() {
   const own = (e) => chatContents().some((w) => w === e.sender); // only our own chat pages may call these
   const h = (name, fn) => ipcMain.handle('chat:' + name, (e, a) => (own(e) ? fn(a, e) : null));
   // the engine calls. The page in this app reaches them over IPC; the phone reaches the allowed ones through the bridge.
+  // The Chat page and the Workspace side chat share one engine, so one folder at a time. The Chat page's own choice is remembered and put back when the owner returns to it from the Workspace.
+  let chatPageFolder = cfg.chatCwd || '';
+  const sameDir = (a, b) => !!a && !!b && (process.platform === 'win32' ? path.normalize(a).toLowerCase() === path.normalize(b).toLowerCase() : path.normalize(a) === path.normalize(b));
+  const applyFolder = async (p) => { p = String(p || ''); if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) return null; await engine.setCwd(p); push('reset', {}); return p; };
   const calls = {
     say: (a) => engine.say({ text: String((a && a.text) || ''), files: Array.isArray(a && a.files) ? a.files.filter((f) => typeof f === 'string') : [] }),
     answer: (a) => { engine.answer(a.id, !!a.allow, !!a.always, a.input); },
@@ -309,7 +313,7 @@ function setupChat() {
       const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
       return { current: engine.state().cwd, fleet, worktrees: wt, recent: (cfg.chatRecent || []).filter(isDir), recentAll: (cfg.chatRecent || []).map((p) => ({ path: p, missing: !isDir(p) })), projects };
     },
-    setFolder: async (p) => { p = String(p || ''); if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) return null; rememberFolder(p); await engine.setCwd(p); push('reset', {}); return p; },
+    setFolder: async (p) => { const r = await applyFolder(p); if (r) { rememberFolder(r); chatPageFolder = r; } return r; },
     context: () => engine.context(),
     usage: () => engine.usage(),
     rewind: (a) => engine.rewind(String(a.uuid), !!a.dry),
@@ -344,12 +348,12 @@ function setupChat() {
   // forget one recent folder (owner-only: not in `calls`, so the phone link cannot reach it)
   const forgetRecent = (p) => { p = path.normalize(String(p || '')); cfg.chatRecent = (cfg.chatRecent || []).filter((x) => path.normalize(x) !== p); if (cfg.chatCwd && path.normalize(cfg.chatCwd) === p) delete cfg.chatCwd; saveCfg(); return cfg.chatRecent; };
   h('forgetRecent', (p) => forgetRecent(p));
-  h('pickFolder', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Folder Claude should work in', properties: ['openDirectory'], defaultPath: engine.state().cwd }); if (r.canceled || !r.filePaths[0]) return null; rememberFolder(r.filePaths[0]); await engine.setCwd(r.filePaths[0]); return r.filePaths[0]; });
+  h('pickFolder', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Folder Claude should work in', properties: ['openDirectory'], defaultPath: engine.state().cwd }); if (r.canceled || !r.filePaths[0]) return null; rememberFolder(r.filePaths[0]); chatPageFolder = r.filePaths[0]; await engine.setCwd(r.filePaths[0]); return r.filePaths[0]; });
   h('pickFiles', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Attach files or images', properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths; });
   ipcMain.handle('shell:chatShow', (e, r) => {
     if (!fromDashboard(e) || !r) return;
     const v = ensureChatView(), b = { x: Math.round(+r.x || 0), y: Math.round(+r.y || 0), width: Math.max(50, Math.round(+r.width || 0)), height: Math.max(50, Math.round(+r.height || 0)) };
-    if (!chatViewShown) { win.contentView.addChildView(v); chatViewShown = true; v.webContents.focus(); }
+    if (!chatViewShown) { win.contentView.addChildView(v); chatViewShown = true; v.webContents.focus(); if (chatPageFolder && !sameDir(engine.state().cwd, chatPageFolder)) applyFolder(chatPageFolder); }
     v.setBounds(b);
   });
   ipcMain.handle('shell:chatTheme', (e, s) => {
@@ -373,7 +377,7 @@ function setupChat() {
     const same = (a, b) => (process.platform === 'win32' ? path.normalize(a).toLowerCase() === path.normalize(b).toLowerCase() : path.normalize(a) === path.normalize(b));
     const f = calls.folders(), ok = (f.projects || []).some((x) => same(x.root, p) || x.worktrees.some((w) => same(w.path, p)));
     if (!ok || same(engine.state().cwd, p)) return ok ? p : null; // already there: do nothing (a second call must never restart the conversation)
-    return calls.setFolder(p); // setCwd starts a fresh chat and setFolder tells the pages once
+    return applyFolder(p); // the Workspace follows its project without touching the Chat page's remembered folder or the recent list
   });
   // the Chat page's "Open folder" and recent-folder removal: the dashboard window only (never the phone link, never another window)
   ipcMain.handle('shell:chatPickFolder', async (e) => {
