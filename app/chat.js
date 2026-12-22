@@ -693,9 +693,10 @@ function endBulk() {
   if (!log.children.length) empty();
   if (bulkStick) { stick = true; bottomNow(); $('jump').classList.remove('show'); }
 }
+// Only a replayed history is hidden behind the skeleton: live events that piled up meanwhile (the view was behind another tab) simply render.
 function flushEvents() {
   evRaf = 0; const t0 = performance.now();
-  if (!bulk && evq.length > BULK_AT) { bulk = true; bulkStick = stick; document.documentElement.classList.add('bulk'); showSkel(); }
+  if (!bulk && evq.length > BULK_AT && evq.some((e) => e[0] === 'hist' || e[0] === 'reset')) { bulk = true; bulkStick = stick; document.documentElement.classList.add('bulk'); showSkel(); }
   // in a burst, take the time of the whole frame; for a live stream, a short slice so typing and clicks stay responsive
   const budget = bulk ? 30 : FRAME_MS;
   while (evq.length && performance.now() - t0 < budget) { const [k, d] = evq.shift(); try { handleEvent(k, d); } catch (e) { console.error(e); } }
