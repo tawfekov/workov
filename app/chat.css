@@ -401,6 +401,8 @@ html.bulk #log{visibility:hidden}
 .embedded .col pre,.embedded .col .detail,.embedded .col .diff,.embedded .col .ad-out,.embedded .col .md table{max-width:100%;overflow-x:auto}
 .embedded .col pre,.embedded .col pre code{white-space:pre;overflow-wrap:normal;word-break:normal}
 .embedded .col .md table{display:block}
+.embedded .col .md .tbl table{display:table;width:100%;max-width:none;overflow:visible}
+.embedded .col .md .tbl td{overflow-wrap:break-word;word-break:normal}
 .embedded .col img,.embedded .col video,.embedded .col canvas,.embedded .col svg.big{max-width:100%;height:auto}
 .embedded .col code{overflow-wrap:anywhere}
 .embedded .col a{overflow-wrap:anywhere}
