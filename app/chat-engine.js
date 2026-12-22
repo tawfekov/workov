@@ -8,6 +8,17 @@ const path = require('node:path');
 let sdkPromise = null;
 const sdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
 
+// Sessions the fleet started itself (a worker, planner, designer or reviewer runs `claude -p`, which records entrypoint "sdk-cli") are not chats.
+// The chat list of a project folder hides them; the list of a ticket worktree (a linked git worktree) shows them, so a ticket's agent sessions live there.
+function fleetSession(dir, id) {
+  try {
+    const f = path.join(require('node:os').homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), String(id) + '.jsonl');
+    const fd = fs.openSync(f, 'r');
+    try { const b = Buffer.alloc(32768), n = fs.readSync(fd, b, 0, b.length, 0); return /"entrypoint"\s*:\s*"sdk-cli"/.test(b.toString('utf8', 0, n)); } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+function linkedWorktree(dir) { try { return fs.statSync(path.join(dir, '.git')).isFile(); } catch { return false; } }
+
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
 function createEngine({ send: out, cwd, claudePath }) {
@@ -190,7 +201,7 @@ function createEngine({ send: out, cwd, claudePath }) {
     newChat() { detach(); },
     // stop the shown run for good
     reset() { abortRun(cur); cur = newRun(); state.sessionId = ''; },
-    async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); return (await s.listSessions({ dir: state.cwd, limit: 20 })).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
+    async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); const own = linkedWorktree(state.cwd) ? (x) => true : (x) => !fleetSession(state.cwd, x.sessionId); return (await s.listSessions({ dir: state.cwd, limit: 60 })).filter(own).slice(0, 20).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
     async renameSession(id, title) { const s = await sdk(); await s.renameSession(String(id), String(title || '').slice(0, 120), { dir: state.cwd }); return true; },
     async deleteSession(id) {
       const s = await sdk(); await s.deleteSession(String(id), { dir: state.cwd });
