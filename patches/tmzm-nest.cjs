@@ -11,7 +11,7 @@ if (!fs.existsSync(file)) { console.error('tmzm-nest: no dashboard in ' + hub); 
 let h = fs.readFileSync(file, 'utf8'); const crlf = h.includes('\r\n'); if (crlf) h = h.replace(/\r\n/g, '\n');
 if (h.includes('wv-nest')) { console.log('tmzm-nest: already applied'); process.exit(0); }
 const helpers = `      // wv-nest: a ticket that waits for another ticket of the same group or column is listed under it.
-      ZB.nest = ls('wv_board_nest', '1') !== '0';
+      ZB.nest = safeStorageGet('wv_board_nest') !== '0';
       function zNestList(items, keyOf) {
         const info = new Map();
         if (!ZB.nest || items.length < 2) return { order: items.slice(), info };
