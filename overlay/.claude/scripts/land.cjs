@@ -181,7 +181,7 @@ function shEnv(env, cmd, args, input) {
 function withoutTickets(branch, ticketDir) {
   // Only this ticket's evidence/ folder is kept; another ticket's evidence that a branch carries along is undone too.
   const isEvidence = (p) => Boolean(ticketDir) && p.startsWith(`${ticketDir}/`); // this ticket's whole folder (spec and evidence) travels with its MR
-  sh('git', ['fetch', '-q', 'origin', 'main']);
+  shRetry('git', ['fetch', '-q', 'origin', 'main']);
   const base = sh('git', ['merge-base', branch, 'origin/main']);
   let baseTickets = true;
   try { sh('git', ['cat-file', '-e', `${base}:${TICKETS}`]); } catch { baseTickets = false; }
@@ -282,6 +282,24 @@ function mrBodyProblems(body) {
 
 // Push and open or update the MR. draft=true (the fleet's merger): nothing is marked delivered yet;
 // Claude's review then runs `deliver`, which marks it ready and moves Plane and Ejad HR.
+// wv-skip-push: the git server sometimes closes an SSH connection ("Could not read from remote repository"): a read-only call is tried again a few times.
+function shRetry(cmd, args, tries = 4) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try { return sh(cmd, args); } catch (e) { err = e; if (i < tries - 1) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000 * (i + 1)); }
+  }
+  throw err;
+}
+// A retried delivery builds a new commit (new timestamp) from the same files. When origin's branch already holds exactly these files there is
+// nothing to push; if the files differ, something is not pushed yet and the push below runs as before (never a force push).
+function alreadyPushed(branch, sha) {
+  try {
+    shRetry('git', ['fetch', '-q', 'origin', branch]);
+    const remote = sh('git', ['rev-parse', 'FETCH_HEAD']);
+    return sh('git', ['rev-parse', remote + '^{tree}']) === sh('git', ['rev-parse', sha + '^{tree}']);
+  } catch { return false; } // no such branch on origin yet, or origin cannot be reached: the push decides
+}
+
 async function openMr(t, branch, draft) {
   if (!t.title || !t.body) throw new Error('the delivery pack has no mr-title.txt or mr.md');
   const mrProblems = mrBodyProblems(t.body);
@@ -292,7 +310,8 @@ async function openMr(t, branch, draft) {
     }
   const gl = gitlab();
   const sha = addTicketFiles(withoutTickets(branch, t.ticketDir), t);
-  await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]));
+  if (alreadyPushed(branch, sha)) log('ok', `git push origin ${branch} skipped: origin already has these exact files (${sha.slice(0, 8)} not needed)`);
+  else await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]));
   const body = await uploadScreens(gl, t, t.body);
   const reviewer = REVIEWER();
   // This GitLab ignores the API's `draft` field: the "Draft: " title prefix is what makes an MR a draft.
