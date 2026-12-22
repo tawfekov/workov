@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('fleetShell', {
   chatSnapshot: () => ipcRenderer.invoke('shell:chatSnapshot'),
   chatTheme: (s) => ipcRenderer.invoke('shell:chatTheme', s),
   chatFolder: (p) => ipcRenderer.invoke('shell:chatFolder', p),
+  chatActive: (who) => ipcRenderer.invoke('shell:chatActive', who),
   chatAttach: (t) => ipcRenderer.invoke('shell:chatAttach', t),
   // the Chat page: any folder on disk (native dialog, desktop window only) and the recent-folders list
   chatPickFolder: () => ipcRenderer.invoke('shell:chatPickFolder'),
