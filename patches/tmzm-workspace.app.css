@@ -296,3 +296,13 @@ button.brpill:hover{background:color-mix(in srgb,var(--gold) 16%,transparent)}
 .dshield[hidden]{display:none}
 html.dragging,html.dragging *{user-select:none!important;-webkit-user-select:none!important;cursor:col-resize!important}
 @media (max-width:760px){.vgrip{display:none}}
+
+/* Quick open (Ctrl+P) */
+.qo{width:min(560px,92vw);padding:10px}
+.qo .dlg-in{width:100%;margin:0 0 8px}
+.qo-list{max-height:min(50vh,360px);overflow:auto}
+.qo-row{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-radius:4px;cursor:pointer;min-width:0}
+.qo-row.on,.qo-row:hover{background:var(--surface-3,var(--surface-2))}
+.qo-n{font-weight:600;white-space:nowrap}
+.qo-p{color:var(--text-3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.qo-none{padding:8px;color:var(--text-3)}

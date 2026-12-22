@@ -631,10 +631,128 @@
     monacoReady = new Promise(function (res, rej) {
       window.MonacoEnvironment = { getWorkerUrl: function () { return BASE + 'monaco/worker.js'; } };
       require.config({ paths: { vs: BASE + 'monaco/vs' } });
-      require(['vs/editor/editor.main'], function () { applyMonacoTheme(); res(); }, rej);
+      require(['vs/editor/editor.main'], function () { applyMonacoTheme(); try { registerImportNav(); } catch (e) { /* editor still works without import links */ } res(); }, rej);
     });
     return monacoReady;
   }
+
+  // ---------------------------------------------------------------- import paths: Ctrl+click opens the file, hover shows what it is (like VS Code)
+  var IMP_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|@import\s+(?:url\()?\s*|\bimport\s+type\s+[^'"]*\bfrom\s*|\bexport\s+(?:\*|\{[^}]*\})\s*from\s*|\burl\(\s*|\bjest\.mock\(\s*|\bvi\.mock\(\s*)(['"])([^'"\n]+)\1/g;
+  var impCache = {};
+  function impIsPath(s) { return /^(\.{1,2}(\/|$)|[@~#]\/)/.test(s); }
+  function impTab(model) { for (var i = 0; i < S.tabs.length; i++) if (S.tabs[i].model === model) return S.tabs[i]; return null; }
+  function impFind(model, line) {
+    var txt = model.getLineContent(line), out = [], m; IMP_RE.lastIndex = 0;
+    while ((m = IMP_RE.exec(txt))) { if (!impIsPath(m[2])) continue; var end = m.index + m[0].length - 1, start = end - m[2].length; out.push({ spec: m[2], from: start + 1, to: end + 1 }); }
+    return out;
+  }
+  function impResolve(from, spec) {
+    var key = S.project + '|' + S.wt + '|' + from + '|' + spec, c = impCache[key];
+    if (c && Date.now() - c.at < 15000) return c.p;
+    var p = api('resolve', { params: { from: from, spec: spec } }).catch(function () { return { found: false }; });
+    impCache[key] = { at: Date.now(), p: p }; return p;
+  }
+  function impKb(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function impMd(s) { return String(s).replace(/[\\`*_{}\[\]()#+!<>|~]/g, '\\$&'); }
+  function registerImportNav() {
+    // The editor sees one file at a time, so "cannot find module" and type errors would all be false alarms: keep the syntax errors only.
+    try {
+      var tsl = monaco.languages.typescript || (monaco.typescript || {});
+      [tsl.typescriptDefaults, tsl.javascriptDefaults].forEach(function (d) {
+        if (!d) return;
+        d.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false, noSuggestionDiagnostics: true });
+        d.setCompilerOptions({ target: tsl.ScriptTarget.ES2020, module: tsl.ModuleKind.ESNext, moduleResolution: tsl.ModuleResolutionKind.NodeJs, jsx: tsl.JsxEmit.Preserve, allowJs: true, allowNonTsExtensions: true });
+      });
+    } catch (e) { /* the editor keeps its defaults */ }
+    var sel =['typescript', 'javascript', 'scss', 'css', 'less', 'html', 'json', 'vue', 'svelte', 'markdown', 'plaintext'];
+    monaco.languages.registerLinkProvider(sel, {
+      provideLinks: function (model) {
+        var t = impTab(model); if (!t) return { links: [] };
+        var links = [];
+        for (var ln = 1, n = model.getLineCount(); ln <= n && ln < 4000; ln++) {
+          if (model.getLineLength(ln) > 600) continue;
+          impFind(model, ln).forEach(function (f) {
+            links.push({ range: new monaco.Range(ln, f.from, ln, f.to), url: monaco.Uri.from({ scheme: 'wvopen', path: '/', query: JSON.stringify({ from: t.path, spec: f.spec }) }), tooltip: 'Open ' + f.spec + ' (Ctrl+click)' });
+          });
+        }
+        return { links: links };
+      }
+    });
+    monaco.editor.registerLinkOpener({
+      open: function (uri) {
+        if (uri.scheme !== 'wvopen') return false;
+        var q; try { q = JSON.parse(uri.query); } catch (e) { return true; }
+        impResolve(q.from, q.spec).then(function (r) { if (r.found) openFile(r.path); else toast('Cannot find a file for ' + q.spec, true); });
+        return true;
+      }
+    });
+    monaco.languages.registerHoverProvider(sel, {
+      provideHover: function (model, pos) {
+        var t = impTab(model); if (!t) return null;
+        var hit = impFind(model, pos.lineNumber).filter(function (f) { return pos.column >= f.from && pos.column <= f.to; })[0]; if (!hit) return null;
+        return impResolve(t.path, hit.spec).then(function (r) {
+          var range = new monaco.Range(pos.lineNumber, hit.from, pos.lineNumber, hit.to);
+          if (!r.found) return { range: range, contents: [{ value: '**' + impMd(hit.spec) + '**  \nNo file found for this path.' }] };
+          var bits = [r.lang, impKb(r.size)]; if (r.lines) bits.push(plural(r.lines, 'line')); bits.push('changed ' + ago(r.mtime));
+          var md = ['**' + impMd(r.path.split('/').pop()) + '**  \n`' + r.path + '`  \n' + bits.join(' · ')];
+          if (r.default) md.push('Default export: `' + r.default + '`');
+          if (r.exports && r.exports.length) md.push('Exports: ' + r.exports.map(function (x) { return '`' + x.replace(/`/g, '') + '`'; }).join(', ') + (r.moreExports ? ' and ' + r.moreExports + ' more' : ''));
+          if (r.head) md.push('```\n' + r.head.replace(/```/g, "'''") + '\n```');
+          md.push('Ctrl+click to open');
+          return { range: range, contents: md.map(function (v) { return { value: v }; }) };
+        });
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- Quick open (Ctrl+P): type part of a file name, Enter opens it
+  var qoFiles = null, qoKey = '';
+  function qoScore(path, q) {
+    var name = path.slice(path.lastIndexOf('/') + 1).toLowerCase(), p = path.toLowerCase(), i = 0, sc = 0, last = -2;
+    if (!q) return 1;
+    if (name.indexOf(q) === 0) return 1000 - name.length; if (name.indexOf(q) > 0) return 800 - name.length; if (p.indexOf(q) >= 0) return 600 - p.length;
+    var hay = q.indexOf('/') >= 0 ? p : name;
+    for (var k = 0; k < hay.length && i < q.length; k++) if (hay[k] === q[i]) { sc += k === last + 1 ? 3 : 1; last = k; i++; }
+    return i === q.length ? sc : 0;
+  }
+  async function quickOpen() {
+    if (!S.project || document.querySelector('.qo-back')) return;
+    var key = S.project + '|' + S.wt;
+    var back = el('div', 'dlg-back qo-back', null, document.body), box = el('div', 'dlg qo', null, back), prev = document.activeElement;
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Quick open');
+    var inp = el('input', 'dlg-in', null, box); inp.type = 'text'; inp.placeholder = 'Go to file...'; inp.setAttribute('aria-label', 'File name'); inp.autocomplete = 'off'; inp.spellcheck = false;
+    var list = el('div', 'qo-list', null, box); list.setAttribute('role', 'listbox'); var sel = 0, shown = [];
+    function done() { document.removeEventListener('keydown', onKey, true); back.remove(); try { if (prev && prev.focus) prev.focus(); } catch (e) { /* gone */ } }
+    function paint() {
+      var q = inp.value.trim().toLowerCase(); list.replaceChildren();
+      if (!qoFiles) { el('div', 'qo-none', 'Loading files...', list); return; }
+      shown = qoFiles.map(function (f) { return [qoScore(f, q), f]; }).filter(function (x) { return x[0] > 0; }).sort(function (a, b) { return b[0] - a[0] || a[1].length - b[1].length; }).slice(0, 60).map(function (x) { return x[1]; });
+      if (sel >= shown.length) sel = Math.max(0, shown.length - 1);
+      if (!shown.length) el('div', 'qo-none', 'No matching file', list);
+      shown.forEach(function (f, i) {
+        var r = el('div', 'qo-row' + (i === sel ? ' on' : ''), null, list); r.setAttribute('role', 'option'); r.setAttribute('aria-selected', i === sel ? 'true' : 'false');
+        el('span', 'qo-n', f.slice(f.lastIndexOf('/') + 1), r); el('span', 'qo-p', f.indexOf('/') >= 0 ? f.slice(0, f.lastIndexOf('/')) : '', r);
+        r.addEventListener('mousedown', function (e) { e.preventDefault(); pick(i); });
+      });
+      var on = list.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+    }
+    function pick(i) { var f = shown[i]; if (f) { done(); openFile(f); } }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); paint(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); pick(sel); }
+    }
+    document.addEventListener('keydown', onKey, true);
+    back.addEventListener('mousedown', function (e) { if (e.target === back) done(); });
+    inp.addEventListener('input', function () { sel = 0; paint(); });
+    inp.focus(); paint();
+    if (!qoFiles || qoKey !== key) {
+      try { var r = await api('files'); qoFiles = r.files || []; qoKey = key; if (r.truncated) toast('Only the first 20,000 files are listed.'); } catch (e) { done(); fail(e); return; }
+      paint();
+    }
+  }
+  document.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') { e.preventDefault(); quickOpen(); } });
   function edOpts() { return { automaticLayout: true, fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono') || 'monospace', fontSize: 13, lineHeight: 20, minimap: { enabled: true }, scrollBeyondLastLine: false, renderWhitespace: 'selection', glyphMargin: false, lineDecorationsWidth: 12, smoothScrolling: true, bracketPairColorization: { enabled: true }, stickyScroll: { enabled: true } }; }
   function cur() { return S.tabs[S.active] || null; }
   function renderTabs() {
@@ -692,6 +810,7 @@
   }
   function hookEditor(ed) {
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, saveCurrent);
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, quickOpen);
     ed.onDidChangeCursorPosition(function () { renderStatusPos(); inlineBlame(); });
     ed.onDidChangeCursorSelection(function () { clearTimeout(hookEditor.t); hookEditor.t = setTimeout(postContext, 400); });
     ed.onMouseDown(function (e) { if (e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS && S.blame) blamePopover(e.target.position.lineNumber, e.event.browserEvent); });
