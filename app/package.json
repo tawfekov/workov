@@ -1,7 +1,7 @@
 {
   "name": "workeve",
   "productName": "Workov",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Windows launcher for the Workov worker fleet: starts with Windows, keeps the dashboard, router and tunnel running, shows the dashboard in its own window.",
   "main": "main.js",
   "private": true,
