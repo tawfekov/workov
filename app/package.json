@@ -39,6 +39,7 @@
       "processes-preload.js",
       "setup.js",
       "chat.js",
+      "chat-activity.js",
       "chat-md.js",
       "chat-boot.js",
       "chat.html",
@@ -53,6 +54,7 @@
       "about-page.js",
       "about-preload.js",
       "add-project.js",
+      "workov-home.js",
       "accounts.js"
     ],
     "asarUnpack": [
@@ -71,7 +73,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Workov",
       "uninstallDisplayName": "Workov",
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "include": "build/installer.nsh"
     },
     "afterPack": "after-pack.js",
     "extraResources": [

@@ -9,6 +9,7 @@
   if (q.get('web') === '1') document.write('<script src="chat-web.js"><\/script>');
   if (q.get('embedded') === '1') {
     r.classList.add('embedded');
+    theme = 'andon'; mode = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; // inside the dashboard its theme wins; this neutral fallback is only used until it arrives (never the saved standalone choice)
     if (/^(andon|cyberpunk|tmzm)$/.test(q.get('theme') || '')) { theme = q.get('theme'); mode = q.get('mode') === 'light' ? 'light' : 'dark'; if (/^#[0-9a-f]{3,8}$/i.test(q.get('bg') || '')) r.style.setProperty('--bg', q.get('bg')); }
     else { r.classList.add('pending'); setTimeout(function () { r.classList.remove('pending'); }, 800); }
   }

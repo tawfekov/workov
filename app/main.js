@@ -24,8 +24,10 @@ const START_HIDDEN = process.argv.includes('--hidden');
 if (process.env.WV_TEST_DIR) app.setPath('userData', path.join(process.env.WV_TEST_DIR, 'userData'));
 // This folder name stays fixed across rebrands on purpose, so settings and logins are never lost on a rename.
 const CFG_FILE = path.join(process.env.WV_TEST_DIR || app.getPath('appData'), 'Workeve', 'config.json');
-// the neutral hub: dashboard, router loop, shared config and token. It belongs to no project (projects are clones in ~/Workov/fleets).
-const HUB_DIR = path.join(require('os').homedir(), 'Workov', 'hub');
+// the neutral hub: dashboard, router loop, shared config and token. It belongs to no project (projects are clones in <data folder>/fleets).
+// Where the data folders live is resolved once, first thing (WORKOV_HOME, else ~/.workov/location.json, else ~/Workov) and exported to every child process.
+const WORKOV = require('./workov-home').apply();
+const HUB_DIR = path.normalize(WORKOV.hub);
 const DEFAULTS = { fleet: HUB_DIR, autostart: true };
 
 // the app used to be called Workov Fleet: keep its settings
@@ -33,6 +35,8 @@ const OLD_CFG = path.join(path.dirname(path.dirname(CFG_FILE)), 'EjadFleet', 'co
 if (!fs.existsSync(CFG_FILE) && fs.existsSync(OLD_CFG)) { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.copyFileSync(OLD_CFG, CFG_FILE); } catch { /* starts fresh */ } }
 let cfg = { ...DEFAULTS };
 try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) }; } catch { /* first run */ }
+// a saved hub path from before the data location was a setting (<home>/Workov/hub) follows the setting
+if (path.normalize(String(cfg.fleet || '')).toLowerCase() === path.normalize(WORKOV.legacyHub).toLowerCase()) cfg.fleet = HUB_DIR;
 const saveCfg = () => { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); };
 
 let win = null, tray = null, quitting = false, lastStart = 0, lastNotified = '', status = { text: 'starting…', ok: false };
@@ -218,7 +222,7 @@ function showPrereq() {
 
 // ---------- the chat (local only: the page talks to this process over IPC, never over the network) ----------
 // One engine, shown in two places: a view laid over the dashboard's Chat tab, and an optional window of its own.
-let chatWin = null, chatView = null, chatViewShown = false, chatGuest = null, engine = null, lastTheme = null, bridge = null;
+let chatWin = null, chatView = null, chatViewShown = false, chatGuests = new Set(), engine = null, lastTheme = null, bridge = null;
 const CHAT_PREFS = () => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true });
 function lockChat(wc) {
   wc.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -226,7 +230,7 @@ function lockChat(wc) {
 }
 function chatContents() {
   const list = [chatWin, chatView].filter((x) => x && !(x.isDestroyed && x.isDestroyed())).map((x) => x.webContents).filter((w) => !w.isDestroyed());
-  if (chatGuest && !chatGuest.isDestroyed()) list.push(chatGuest); // the chat inside the dashboard's Chat tab (a <webview>)
+  for (const g of chatGuests) if (!g.isDestroyed()) list.push(g); // the chats inside the dashboard: the Chat tab's and the Workspace side chat's <webview>s
   return list;
 }
 function ensureChatView() {
@@ -289,7 +293,21 @@ function setupChat() {
     folders: () => {
       const fleet = cfg.fleet, parent = path.dirname(fleet), stem = path.basename(fleet) + '-', wt = [];
       try { for (const d of fs.readdirSync(parent, { withFileTypes: true })) if (d.isDirectory() && d.name.startsWith(stem)) wt.push(path.join(parent, d.name)); } catch { /* none */ }
-      return { current: engine.state().cwd, fleet, worktrees: wt, recent: (cfg.chatRecent || []).filter((p) => fs.existsSync(p)) };
+      // every project registered in ~/.workov/fleets.json with its worktrees (<project>-tickets/* and the older <project>-<id> folders), for the chat folder picker
+      const projects = [];
+      try {
+        const rows = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8'));
+        for (const r of Array.isArray(rows) ? rows : []) {
+          if (!r || typeof r.root !== 'string' || !fs.existsSync(r.root)) continue;
+          const root = path.normalize(r.root), par = path.dirname(root), base = path.basename(root), wts = [];
+          const tdir = path.join(par, base + '-tickets');
+          try { for (const d of fs.readdirSync(tdir, { withFileTypes: true })) if (d.isDirectory()) wts.push({ name: d.name, path: path.join(tdir, d.name) }); } catch { /* no tickets folder */ }
+          try { for (const d of fs.readdirSync(par, { withFileTypes: true })) if (d.isDirectory() && d.name.startsWith(base + '-') && d.name !== base + '-tickets') wts.push({ name: d.name, path: path.join(par, d.name) }); } catch { /* none */ }
+          projects.push({ name: String(r.name || base), group: String(r.group || ''), root, worktrees: wts });
+        }
+      } catch { /* no registry yet: the list below still has the fleet folder */ }
+      const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+      return { current: engine.state().cwd, fleet, worktrees: wt, recent: (cfg.chatRecent || []).filter(isDir), recentAll: (cfg.chatRecent || []).map((p) => ({ path: p, missing: !isDir(p) })), projects };
     },
     setFolder: async (p) => { p = String(p || ''); if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) return null; rememberFolder(p); await engine.setCwd(p); push('reset', {}); return p; },
     context: () => engine.context(),
@@ -300,7 +318,9 @@ function setupChat() {
     files: (q) => engine.files(q),
   };
   for (const k of Object.keys(calls)) h(k, (a) => calls[k](a));
-  bridge = createBridge({ calls, enabled: () => cfg.remoteChat !== false, assetDir: __dirname, fleetDir: () => cfg.fleet });
+  ipcMain.removeHandler('chat:replay'); h('replay', (a, e) => engine.replay(e.sender)); // only the page that asked gets its transcript again
+  const ownerCalls = {};
+  bridge = createBridge({ calls, ownerCalls, enabled: () => cfg.remoteChat !== false, assetDir: __dirname, fleetDir: () => cfg.fleet });
   bridge.start();
   h('openDashboard', () => { hideChatView(); open(); });
   h('openPath', (p) => { p = String(p || ''); const full = path.isAbsolute(p) ? p : path.join(engine.state().cwd, p); if (fs.existsSync(full)) shell.showItemInFolder(full); });
@@ -312,6 +332,7 @@ function setupChat() {
   h('accountSave', () => guard(() => { accounts.saveCurrent(); return accounts.list(); }));
   h('accountSwitch', (id) => guard(() => { const ok = accounts.switchTo(id); setup.claudeForget(); return ok; }));
   h('accountRemove', (id) => guard(() => { accounts.remove(id); return accounts.list(); }));
+  Object.assign(ownerCalls, { accounts: () => guard(() => accounts.list()), accountSave: () => guard(() => { accounts.saveCurrent(); return accounts.list(); }), accountSwitch: (id) => guard(() => { const ok = accounts.switchTo(id); setup.claudeForget(); return ok; }), accountRemove: (id) => guard(() => { accounts.remove(id); return accounts.list(); }) });
   // a pasted screenshot has no file on disk: keep it as one so it travels like any attached file
   h('saveClip', (a) => {
     const ext = ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' })[String(a && a.type)] || path.extname(String((a && a.name) || '')) || '.png';
@@ -320,6 +341,9 @@ function setupChat() {
     fs.writeFileSync(file, Buffer.from(String((a && a.data) || ''), 'base64')); return file;
   });
   h('claudeLoginCode', (code) => setup.claudeLoginCode(code));
+  // forget one recent folder (owner-only: not in `calls`, so the phone link cannot reach it)
+  const forgetRecent = (p) => { p = path.normalize(String(p || '')); cfg.chatRecent = (cfg.chatRecent || []).filter((x) => path.normalize(x) !== p); if (cfg.chatCwd && path.normalize(cfg.chatCwd) === p) delete cfg.chatCwd; saveCfg(); return cfg.chatRecent; };
+  h('forgetRecent', (p) => forgetRecent(p));
   h('pickFolder', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Folder Claude should work in', properties: ['openDirectory'], defaultPath: engine.state().cwd }); if (r.canceled || !r.filePaths[0]) return null; rememberFolder(r.filePaths[0]); await engine.setCwd(r.filePaths[0]); return r.filePaths[0]; });
   h('pickFiles', async (_a, e) => { const parent = BrowserWindow.fromWebContents(e.sender) || win; const r = await dialog.showOpenDialog(parent, { title: 'Attach files or images', properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : r.filePaths; });
   ipcMain.handle('shell:chatShow', (e, r) => {
@@ -343,6 +367,23 @@ function setupChat() {
   ipcMain.handle('shell:openProcesses', (e) => { if (fromDashboard(e)) openProcesses(); });
   ipcMain.handle('shell:addProject', async (e) => { if (fromDashboard(e)) return addProject(win); });
   ipcMain.handle('shell:chatHide', (e) => { if (fromDashboard(e)) hideChatView(); });
+  // the Workspace page keeps the chat folder on the selected project / ticket worktree, and can put the current file or selection into the composer
+  ipcMain.handle('shell:chatFolder', async (e, p) => {
+    if (!fromDashboard(e)) return null; p = path.normalize(String(p || ''));
+    const same = (a, b) => (process.platform === 'win32' ? path.normalize(a).toLowerCase() === path.normalize(b).toLowerCase() : path.normalize(a) === path.normalize(b));
+    const f = calls.folders(), ok = (f.projects || []).some((x) => same(x.root, p) || x.worktrees.some((w) => same(w.path, p)));
+    if (!ok || same(engine.state().cwd, p)) return ok ? p : null; // already there: do nothing (a second call must never restart the conversation)
+    return calls.setFolder(p); // setCwd starts a fresh chat and setFolder tells the pages once
+  });
+  // the Chat page's "Open folder" and recent-folder removal: the dashboard window only (never the phone link, never another window)
+  ipcMain.handle('shell:chatPickFolder', async (e) => {
+    if (!fromDashboard(e)) return null;
+    const r = await dialog.showOpenDialog(win, { title: 'Folder Claude should work in', properties: ['openDirectory'], defaultPath: engine.state().cwd });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return calls.setFolder(path.normalize(r.filePaths[0]));
+  });
+  ipcMain.handle('shell:chatForgetRecent', (e, p) => (fromDashboard(e) ? forgetRecent(p) : null));
+  ipcMain.handle('shell:chatAttach', (e, text) => { if (!fromDashboard(e)) return; for (const w of chatContents()) w.send('chat:event', 'attach', { text: String(text || '').slice(0, 8000) }); });
 }
 
 // ---------- start screen: checks, onboarding and launch all happen in the main window ----------
@@ -424,9 +465,9 @@ function createWindow() {
     params.allowpopups = 'false';
   });
   win.webContents.on('did-attach-webview', (e, wc) => {
-    chatGuest = wc; lockChat(wc);
+    chatGuests.add(wc); lockChat(wc);
     wc.on('did-finish-load', () => { if (lastTheme && !wc.isDestroyed()) wc.send('chat:event', 'theme', lastTheme); });
-    wc.once('destroyed', () => { if (chatGuest === wc) chatGuest = null; });
+    wc.once('destroyed', () => { chatGuests.delete(wc); });
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || url.startsWith(local)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
@@ -461,7 +502,15 @@ function saveWindow() {
 }
 
 if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
-app.on('before-quit', () => { if (bridge) bridge.stop(); if (engine) engine.stopAll(); });
+// quitting must leave no shell behind: ask the dashboard to kill every Workspace terminal first (best effort, 2 s), then really quit
+let termsKilled = false;
+app.on('before-quit', (e) => {
+  if (termsKilled) return;
+  termsKilled = true;
+  if (bridge) bridge.stop(); if (engine) engine.stopAll();
+  e.preventDefault();
+  Promise.race([request('POST', '/api/ws/pty/killall', {}), new Promise((r) => setTimeout(r, 2000))]).catch(() => {}).then(() => app.quit());
+});
 app.on('second-instance', open);
 app.on('window-all-closed', () => { /* stays in the tray */ });
 

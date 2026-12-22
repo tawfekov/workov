@@ -16,9 +16,12 @@ const typing = h('div', 'typing'); const dots = h('span', 'dots', null, typing);
 const typingText = h('span', null, 'Working', typing), typingTime = h('span', null, '', typing); let typingTimer = 0, typingSince = 0;
 function placeTyping() { if (typing.parentNode !== log || log.lastChild !== typing) log.append(typing); }
 function working(text) { typingText.textContent = text; }
-function bottom() { if (busy) placeTyping(); if (stick) scroller.scrollTop = scroller.scrollHeight; }
+let bottomRaf = 0;
+// one scroll to the end per frame, however many messages arrived in it (a scroll after every message forces a layout each time)
+function bottom() { if (busy) placeTyping(); if (!stick || bottomRaf || bulk) return; bottomRaf = requestAnimationFrame(() => { bottomRaf = 0; if (stick) scroller.scrollTop = scroller.scrollHeight; }); }
+function bottomNow() { if (bottomRaf) { cancelAnimationFrame(bottomRaf); bottomRaf = 0; } scroller.scrollTop = scroller.scrollHeight; }
 scroller.addEventListener('scroll', () => { stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80; $('jump').classList.toggle('show', !stick); });
-$('jump').onclick = () => { stick = true; bottom(); };
+$('jump').onclick = () => { stick = true; bottomNow(); };
 function clearEmpty() { const e = log.querySelector('.empty'); if (e) e.remove(); }
 function empty() {
   log.replaceChildren(); const e = h('div', 'empty', null, log); h('h2', null, 'What should we work on?', e); h('div', null, 'Claude can read and change files, run commands, and use your skills and MCP servers.', e);
@@ -85,7 +88,7 @@ function summary(name, i) {
     case 'Glob': return 'Find|' + (i.pattern || '');
     case 'WebFetch': return 'Fetch|' + (i.url || '');
     case 'WebSearch': return 'Web search|' + (i.query || '');
-    case 'Task': case 'Agent': return 'Agent|' + (i.description || '');
+    case 'Task': case 'Agent': return 'Subagent|' + (i.description || '');
     default: return name.replace(/^mcp__/, '').replace(/__/g, ' › ') + '|' + (i && Object.keys(i).length ? json(i).replace(/\s+/g, ' ').slice(0, 80) : '');
   }
 }
@@ -118,13 +121,14 @@ function toolRow(id, name, input, into) {
   h('div', 'detail', null, row); fillDetail(row, name, input);
   const isAgent = name === 'Task' || name === 'Agent';
   const subs = isAgent ? h('div', 'subs', null, row) : null;
-  if (isAgent) { const vb = h('button', 'btn sm', 'View', sm); vb.type = 'button'; vb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); agentDialog(id); }; }
-  tools[id] = { row, name, input, st, sm, subs }; bottom(); return tools[id];
+  if (isAgent) { const vb = h('button', 'btn sm', 'Open', sm); vb.type = 'button'; vb.title = 'See what this subagent is doing, live'; vb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (window.Act) Act.openTool(id); else agentDialog(id); }; }
+  tools[id] = { row, name, input, st, sm, subs }; if (window.Act) Act.tool(id); bottom(); return tools[id];
 }
 function toolInput(id, input) {
   const t = tools[id]; if (!t || !input) return; t.input = input;
   const [verb, target] = summary(t.name, input).split('|'); t.sm.querySelector('.target').textContent = target; fillDetail(t.row, t.name, input);
   if (t.name === 'Edit' || t.name === 'MultiEdit') t.row.open = true;
+  if (window.Act) Act.tool(id);
 }
 function toolResult(id, content, isErr) {
   const t = tools[id]; if (!t) return;
@@ -135,6 +139,7 @@ function toolResult(id, content, isErr) {
     if (t.name === 'Read' && n) t.st.append(n + ' lines'); else if (t.name === 'Edit' || t.name === 'MultiEdit') { const i = t.input || {}, a = editLines(i, 'new_string'), d = editLines(i, 'old_string'); t.st.replaceChildren(h('span', 'plus', '+' + a), h('span', 'minus', '−' + d)); }
   }
   fillDetail(t.row, t.name, t.input, text, isErr);
+  if (window.Act) Act.tool(id, text, isErr);
 }
 // The subagent's window: it stays live while the agent works (steps and answer appear as they arrive), shows its state, and closes on Esc or a click outside.
 function agentDialog(id) {
@@ -184,6 +189,7 @@ function todoUpdate(id, input) {
 function onBlock(b, m, fromHistory) {
   const par = m.parent_tool_use_id && tools[m.parent_tool_use_id] && tools[m.parent_tool_use_id].subs;
   if (par) {
+    if (window.Act) Act.sub(m.parent_tool_use_id, b);
     if (b.type === 'tool_use') { if (tools[b.id]) toolInput(b.id, b.input); else toolRow(b.id, b.name, b.input, par); }
     else if (b.type === 'tool_result') toolResult(b.tool_use_id, b.content, b.is_error);
     else if (b.type === 'text' && m.type === 'assistant' && b.text) { const e = h('div', 'md sub-text', null, par); window.renderMarkdown(b.text, e); }
@@ -250,9 +256,11 @@ function openBg() {
     }
   });
 }
-$('bgChip').onclick = openBg;
+$('bgChip').onclick = () => (window.Act ? Act.toggle($('bgChip')) : openBg());
 function onMessage(m, fromHistory) {
-  if (m.type === 'system' && m.subtype === 'background_tasks_changed') { if (!fromHistory) { bgTasks = m.tasks || []; paintBg(); } return; }
+  if (window.Act) Act.hist = !!fromHistory;
+  if (m.type === 'system' && /^(task_started|task_progress|task_updated|task_notification)$/.test(m.subtype)) { if (!fromHistory && window.Act) Act.sys(m); return; }
+  if (m.type === 'system' && m.subtype === 'background_tasks_changed') { if (!fromHistory) { bgTasks = m.tasks || []; paintBg(); if (window.Act) Act.sys(m); } return; }
   if (m.type === 'stream_event') { if (m.parent_tool_use_id) return null; return onStream(m.event); } // a subagent's pieces arrive whole, so its stream never mixes with the main one
   if (m.type === 'assistant' || m.type === 'user') {
     const c = m.message && m.message.content;
@@ -265,6 +273,22 @@ function onMessage(m, fromHistory) {
     loadSessions(); paintContext();
   }
 }
+// A streamed reply used to be re-parsed and rebuilt from the first character on every frame, so a long answer flickered, lost any text
+// selection and got slower as it grew. Finished blocks (everything up to the last blank line outside a code fence) are now rendered once and
+// kept; only the still-growing tail is redrawn. The block-stop handler does one full render so the final DOM is exactly the normal one.
+const CONTINUES = /^\s*([-*+]|\d+[.)])\s|^\s{2,}\S|^>|^\|/;
+function streamMd(l) {
+  if (!l.done) { l.done = 0; l.stable = h('div', null, null, l.el); l.stable.style.display = 'contents'; l.tail = h('div', null, null, l.el); l.tail.style.display = 'contents'; }
+  const t = l.text; let cut = l.done, at = t.indexOf('\n\n', cut);
+  while (at >= 0) {
+    const rest = t.slice(at + 2).replace(/^\n+/, ''), head = t.slice(0, at);
+    const open = (head.match(/^```/gm) || []).length % 2 === 1;
+    if (!open && rest && !CONTINUES.test(rest)) cut = at + 2;
+    at = t.indexOf('\n\n', at + 2);
+  }
+  if (cut > l.done) { const c = h('div', null, null, l.stable); c.style.display = 'contents'; window.renderMarkdown(t.slice(l.done, cut), c); l.done = cut; }
+  window.renderMarkdown(t.slice(l.done), l.tail);
+}
 function onStream(ev) {
   if (ev.type === 'message_start') { live = {}; streamed.add(ev.message.id); }
   else if (ev.type === 'content_block_start') {
@@ -275,7 +299,7 @@ function onStream(ev) {
     else if (cb.type === 'tool_use') { toolRow(cb.id, cb.name, {}); live[ev.index] = { type: 'tool', id: cb.id, json: '' }; }
   } else if (ev.type === 'content_block_delta') {
     const l = live[ev.index]; if (!l) return; const d = ev.delta;
-    if (d.type === 'text_delta') { l.text += d.text; if (!l.raf) l.raf = requestAnimationFrame(() => { l.raf = 0; window.renderMarkdown(l.text, l.el); bottom(); }); }
+    if (d.type === 'text_delta') { l.text += d.text; if (!l.raf) l.raf = requestAnimationFrame(() => { l.raf = 0; streamMd(l); bottom(); }); }
     else if (d.type === 'thinking_delta') { l.t.body.textContent += d.thinking; bottom(); }
     else if (d.type === 'input_json_delta') l.json += d.partial_json;
   } else if (ev.type === 'content_block_stop') {
@@ -366,9 +390,9 @@ async function send() {
   const wasBusy = busy; stick = true; setBusy(true);
   try { await fleetChat.say({ text, files: f }); } catch (e) { setBusy(wasBusy); h('div', 'msg-err', String((e && e.message) || e), log); bottom(); }
 }
-function resetView() { bgTasks = []; streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
+function resetView() { if (window.Act) Act.reset(); bgTasks = []; streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
 async function newChat() { await fleetChat.newChat(); resetView(); loadSessions(); }
-function grow() { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 200) + 'px'; }
+function grow() { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, document.documentElement.classList.contains('embedded') ? 320 : 200) + 'px'; }
 function closeMenu() { $('menu').classList.remove('show'); }
 function menuItems() { return [...$('menu').querySelectorAll('.it')]; }
 function pick(it) { if (it.dataset.file) return pickFile(it); box.value = '/' + it.dataset.name + ' '; closeMenu(); box.focus(); grow(); }
@@ -425,10 +449,26 @@ const MODES = [
 ];
 const MODELS = [['', 'Default model', 'What your Claude plan picks'], ['sonnet', 'Sonnet', 'Fast and capable for most work'], ['opus', 'Opus', 'Strongest, slower, uses the plan faster'], ['haiku', 'Haiku', 'Fastest and lightest']];
 let curMode = 'default', curModel = '';
+// Floating menus live on <body> (never clipped by the composer or the scroller) and are placed inside the view: right edge clamped, flipped up or down
+// to where there is more room, max-height + scroll when the room is short.
+for (const id of ['pop', 'acctMenu', 'folderMenu']) { const n = document.getElementById(id); if (n && n.parentElement !== document.body) document.body.appendChild(n); }
+function placeFloat(m, anchor, o) {
+  o = o || {}; const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight, pad = 8, gap = 6, r = anchor.getBoundingClientRect();
+  const w = Math.min(o.width || 340, vw - 2 * pad); m.style.width = w + 'px'; m.style.maxHeight = 'none'; m.style.overflowY = 'auto';
+  const natural = m.scrollHeight, below = vh - r.bottom - gap - pad, above = r.top - gap - pad, cap = o.cap || 0.7 * vh;
+  let up = o.prefer === 'up'; const fits = (sp) => natural <= Math.min(sp, cap);
+  if (up && !fits(above) && below > above) up = false; else if (!up && !fits(below) && above > below) up = true;
+  const room = Math.max(96, up ? above : below), hgt = Math.min(natural, room, cap); m.style.maxHeight = hgt + 'px';
+  let left = o.align === 'right' ? r.right - w : r.left; left = Math.max(pad, Math.min(left, vw - w - pad));
+  m.style.left = left + 'px'; m.style.right = 'auto'; m.style.bottom = 'auto';
+  m.style.top = Math.max(pad, up ? r.top - gap - m.offsetHeight : r.bottom + gap) + 'px';
+}
+let floatFor = null;
+addEventListener('resize', () => { if (!floatFor) return; const [m, a, o] = floatFor; if (m.classList.contains('show') && a.isConnected) placeFloat(m, a, o); else floatFor = null; });
 function pop(anchor, build) {
   const p = $('pop'); if (p.classList.contains('show') && p.dataset.for === anchor.id) { closePop(); return; }
-  p.replaceChildren(); p.dataset.for = anchor.id; build(p); const r = anchor.getBoundingClientRect();
-  p.classList.add('show'); p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px'; p.style.top = Math.max(8, r.top - p.offsetHeight - 8) + 'px';
+  p.replaceChildren(); p.dataset.for = anchor.id; build(p);
+  p.classList.add('show'); placeFloat(p, anchor, { width: 340, prefer: 'up', align: 'left' }); floatFor = [p, anchor, { width: 340, prefer: 'up', align: 'left' }];
   document.querySelectorAll('.chip2').forEach((c) => c.setAttribute('aria-expanded', String(c === anchor)));
 }
 function closePop() { $('pop').classList.remove('show'); delete $('pop').dataset.for; document.querySelectorAll('.chip2').forEach((c) => c.setAttribute('aria-expanded', 'false')); }
@@ -469,16 +509,77 @@ $('ctxChip').onclick = async () => {
 box.addEventListener('keydown', (e) => { if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); const i = MODES.findIndex((x) => x[0] === curMode), m = MODES[(i + 1) % MODES.length]; curMode = m[0]; $('modeText').textContent = m[1]; $('modeChip').className = 'chip2 mode-' + m[0]; fleetChat.setPermissionMode(m[0]); } });
 $('new').onclick = newChat;
 $('dash').onclick = () => fleetChat.openDashboard();
+// Folder picker: searchable, projects grouped by their project group, each with its <project>-tickets/* worktrees.
+// Arrow keys move, Enter picks, Escape closes; typing in the search box filters projects and worktrees.
+let folderOpen = new Set();
 $('folder').onclick = async (e) => {
+  if (document.documentElement.classList.contains('embedded')) return; // the Workspace side chat follows the workspace folder: no folder menu there
   e.stopPropagation(); const m = $('folderMenu'); if (m.classList.contains('show')) { m.classList.remove('show'); return; }
   const f = await fleetChat.folders(), r = $('folder').getBoundingClientRect(); m.replaceChildren();
-  m.style.top = r.bottom + 6 + 'px'; m.style.left = Math.max(8, r.left) + 'px';
-  const row = (title, path, cur) => { const it = h('div', 'it' + (cur ? ' cur' : ''), null, m); it.setAttribute('role', 'menuitem'); it.tabIndex = 0; h('b', null, title, it); h('span', null, path, it); const go = async () => { m.classList.remove('show'); if (await fleetChat.setFolder(path)) newChat(); }; it.onclick = go; it.onkeydown = (ev) => { if (ev.key === 'Enter') go(); }; };
-  if (!fleetChat.web) { const browse = h('div', 'it', null, m); h('b', null, 'Browse for a folder…', browse); browse.tabIndex = 0; browse.onclick = async () => { m.classList.remove('show'); if (await fleetChat.pickFolder()) newChat(); }; }
-  h('div', 'sec', 'Fleet', m); row('Fleet folder', f.fleet, f.fleet === f.current);
-  if (f.worktrees.length) { h('div', 'sec', 'Worker folders (one per ticket)', m); for (const w of f.worktrees) row(w.split(/[\\/]/).pop(), w, w === f.current); }
-  if (f.recent.length) { h('div', 'sec', 'Recent', m); for (const w of f.recent) row(w.split(/[\\/]/).pop() || w, w, w === f.current); }
-  m.classList.add('show');
+  const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const cur = norm(f.current);
+  const search = h('input', 'fsearch', null, m); search.type = 'search'; search.placeholder = 'Search projects and ticket worktrees…'; search.setAttribute('aria-label', 'Search folders');
+  const list = h('div', 'flist', null, m);
+  const pick = async (path) => { m.classList.remove('show'); if (await fleetChat.setFolder(path)) newChat(); };
+  const row = (parent, title, path, isCur, sub, indent) => {
+    const it = h('div', 'it' + (isCur ? ' cur' : '') + (indent ? ' wt' : ''), null, parent); it.setAttribute('role', 'menuitem'); it.tabIndex = 0; it.dataset.path = path;
+    h('b', null, title, it); h('span', null, sub == null ? path : sub, it); it.title = path;
+    it.onclick = () => pick(path); it.onkeydown = (ev) => { if (ev.key === 'Enter') pick(path); };
+    return it;
+  };
+  const groups = new Map();
+  for (const p of f.projects || []) { const g = p.group || 'Other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+  const draw = () => {
+    const q = search.value.trim().toLowerCase(); list.replaceChildren(); let shown = 0;
+    if (!q) {
+      if (!fleetChat.web) { const browse = h('div', 'it', null, list); h('b', null, 'Open folder…', browse); h('span', null, 'Any folder on this computer, not only a project', browse); browse.tabIndex = 0; browse.setAttribute('role', 'menuitem'); browse.onclick = async () => { m.classList.remove('show'); if (await fleetChat.pickFolder()) newChat(); }; browse.onkeydown = (ev) => { if (ev.key === 'Enter') browse.onclick(); }; }
+      const rec = f.recentAll || f.recent.map((p) => ({ path: p, missing: false }));
+      if (rec.length) {
+        h('div', 'sec', 'Recent folders', list);
+        for (const rf of rec) {
+          const it = row(list, rf.path.split(/[\\/]/).pop() || rf.path, rf.path, norm(rf.path) === cur, rf.missing ? 'missing: ' + rf.path : null);
+          if (rf.missing) { it.classList.add('missing'); it.onclick = it.onkeydown = async (ev) => { if (ev.type === 'keydown' && ev.key !== 'Enter') return; await fleetChat.forgetRecent(rf.path); f.recent = f.recent.filter((x) => x !== rf.path); f.recentAll = rec.filter((x) => x !== rf); draw(); }; }
+          if (fleetChat.forgetRecent) { const x = h('button', 'x', '\u00D7', it); x.type = 'button'; x.title = 'Remove from recent folders'; x.setAttribute('aria-label', 'Remove ' + rf.path + ' from recent folders'); x.onclick = async (ev) => { ev.stopPropagation(); await fleetChat.forgetRecent(rf.path); f.recent = f.recent.filter((p) => p !== rf.path); f.recentAll = rec.filter((y) => y !== rf); draw(); }; }
+        }
+      }
+    }
+    const names = [...groups.keys()].sort((x, y) => (x === 'Other') - (y === 'Other') || x.localeCompare(y));
+    for (const g of names) {
+      const box = document.createDocumentFragment(); let n = 0;
+      for (const p of groups.get(g)) {
+        const hit = !q || p.name.toLowerCase().includes(q) || g.toLowerCase().includes(q) || p.root.toLowerCase().includes(q);
+        const wts = p.worktrees.filter((w) => !q || hit || w.name.toLowerCase().includes(q));
+        if (!hit && !wts.length) continue;
+        n++; shown++;
+        const open = q || folderOpen.has(p.root) || norm(f.current).startsWith(norm(p.root) + '-') || norm(f.current).startsWith(norm(p.root));
+        const it = row(box, p.name, p.root, norm(p.root) === cur, p.worktrees.length ? p.worktrees.length + ' ticket folder' + (p.worktrees.length === 1 ? '' : 's') : p.root);
+        if (p.worktrees.length) {
+          const tg = h('button', 'ftoggle', open ? '\u25be' : '\u25b8', null); tg.type = 'button'; tg.title = open ? 'Hide ticket folders' : 'Show ticket folders'; tg.setAttribute('aria-label', tg.title);
+          tg.onclick = (ev) => { ev.stopPropagation(); if (folderOpen.has(p.root)) folderOpen.delete(p.root); else folderOpen.add(p.root); draw(); };
+          it.prepend(tg);
+          if (open) for (const w of wts) { shown++; row(box, w.name, w.path, norm(w.path) === cur, null, true); }
+        }
+      }
+      if (n) { const hd = h('div', 'sec', g, list); list.append(box); }
+    }
+    if (!(f.projects || []).length) { h('div', 'sec', 'Fleet', list); row(list, 'Fleet folder', f.fleet, norm(f.fleet) === cur); if (f.worktrees.length) { h('div', 'sec', 'Worker folders (one per ticket)', list); for (const w of f.worktrees) row(list, w.split(/[\\/]/).pop(), w, norm(w) === cur); } shown++; }
+    if (!shown) h('div', 'sec', 'Nothing matches \u201c' + search.value + '\u201d', list);
+  };
+  search.oninput = draw; draw();
+  search.onkeydown = (ev) => {
+    const items = [...list.querySelectorAll('.it')];
+    if (ev.key === 'ArrowDown' && items[0]) { ev.preventDefault(); items[0].focus(); }
+    else if (ev.key === 'Enter' && items[0]) { ev.preventDefault(); items[0].click(); }
+    else if (ev.key === 'Escape') { m.classList.remove('show'); $('folder').focus(); }
+  };
+  m.onkeydown = (ev) => {
+    const it = ev.target.closest && ev.target.closest('.it'); if (!it) return;
+    const items = [...list.querySelectorAll('.it')], i = items.indexOf(it);
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); (items[i + 1] || items[i]).focus(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); (i > 0 ? items[i - 1] : search).focus(); }
+    else if (ev.key === 'Escape') { m.classList.remove('show'); $('folder').focus(); }
+  };
+  m.classList.add('show'); placeFloat(m, $('folder'), { width: 520, prefer: 'down', align: 'left' }); floatFor = [m, $('folder'), { width: 520, prefer: 'down', align: 'left' }]; search.focus();
 };
 document.addEventListener('click', (e) => { const m = $('folderMenu'); if (!m.contains(e.target)) m.classList.remove('show'); });
 
@@ -512,9 +613,12 @@ async function claudeSignIn() {
 $('claudeChip').onclick = async (e) => {
   if (fleetChat.web) return;
   e.stopPropagation(); const m = $('acctMenu'); if (m.classList.contains('show')) { m.classList.remove('show'); return; }
-  const r = $('claudeChip').getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.left = Math.max(8, r.left) + 'px';
+  const where = () => { placeFloat(m, $('claudeChip'), { width: 380, prefer: 'down', align: 'right' }); floatFor = [m, $('claudeChip'), { width: 380, prefer: 'down', align: 'right' }]; };
   const draw = async () => {
-    const list = await fleetChat.accounts(); m.replaceChildren();
+    let list; m.replaceChildren(); h('div', 'row', 'Loading accounts\u2026', m); where();
+    try { list = await fleetChat.accounts(); } catch (err) { list = { error: 'Could not load the saved accounts: ' + String((err && err.message) || err) }; }
+    if (list == null) list = { error: 'The saved accounts are not available here. Open Workeve on this computer.' };
+    m.replaceChildren();
     const saved = Array.isArray(list) ? list : [];
     h('div', 'sec', 'Saved accounts', m);
     if (list && list.error) h('div', 'row', list.error, m);
@@ -525,18 +629,19 @@ $('claudeChip').onclick = async (e) => {
       const go = async () => { if (a.current) { m.classList.remove('show'); return; } m.classList.remove('show'); $('claudeText').textContent = 'Switching…'; const ok = await fleetChat.accountSwitch(a.id); await claudeChip(); if (ok === true) newChat(); };
       it.onclick = go; it.onkeydown = (ev) => { if (ev.key === 'Enter') go(); };
       const x = h('button', 'x', '\u00D7', it); x.type = 'button'; x.title = 'Forget this saved account'; x.setAttribute('aria-label', 'Forget ' + a.email);
-      x.onclick = async (ev) => { ev.stopPropagation(); if (!confirm('Forget the saved account ' + a.email + '? You can sign in to it again later.')) return; await fleetChat.accountRemove(a.id); draw(); };
+      x.onclick = async (ev) => { ev.stopPropagation(); if (!confirm('Forget the saved account ' + a.email + '? You can sign in to it again later.')) return; await fleetChat.accountRemove(a.id); await draw(); where(); };
     }
-    if (claudeOk && !saved.some((a) => a.current)) { const sv = h('div', 'it', null, m); h('b', null, 'Save the current account', sv); h('span', null, 'Keep it here to switch back with one click', sv); sv.onclick = async () => { await fleetChat.accountSave(); draw(); }; }
+    if (claudeOk && !saved.some((a) => a.current)) { const sv = h('div', 'it', null, m); h('b', null, 'Save the current account', sv); h('span', null, 'Keep it here to switch back with one click', sv); sv.onclick = async () => { await fleetChat.accountSave(); await draw(); where(); }; }
     const add = h('div', 'it', null, m); h('b', null, 'Sign in with another account\u2026', add); h('span', null, 'Opens the browser; the account is saved here afterwards', add);
     add.onclick = () => { m.classList.remove('show'); claudeSignIn(); };
   };
-  await draw(); m.classList.add('show');
+  m.classList.add('show'); await draw(); where();
 };
 document.addEventListener('click', (e) => { const m = $('acctMenu'); if (!m.contains(e.target)) m.classList.remove('show'); });
 claudeChip(); setInterval(claudeChip, 300000); addEventListener('focus', claudeChip);
 function theme(t, mode) {
   const r = document.documentElement; if (t) { r.dataset.theme = t; $('theme').value = t; } if (mode) r.dataset.mode = mode;
+  if (r.classList.contains('embedded')) return; // the dashboard owns the theme in here: nothing of the engine's own select is saved
   try { localStorage.setItem('chat.theme', r.dataset.theme); localStorage.setItem('chat.mode', r.dataset.mode); } catch { /* not saved */ }
 }
 $('theme').value = document.documentElement.dataset.theme;
@@ -546,8 +651,8 @@ async function loadSessions() {
   const list = (await fleetChat.sessions()) || [], host = $('sessions'); host.replaceChildren();
   if (!list.length) { h('div', 'kv', 'none yet', host).style.color = 'var(--faint)'; return; }
   for (const s of list.slice(0, 15)) {
-    const row = h('div', 'sess-row', null, host), b = h('button', 'sess', String(s.title).slice(0, 60), row); b.type = 'button'; if (s.live) { b.title = 'Still working in the background'; b.prepend('\u25CF '); } h('small', null, new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), b);
-    b.onclick = async () => { await fleetChat.resume(s.id); h('div', 'note', 'Resumed. Your next message continues this chat.', log); stick = true; bottom(); };
+    const row = h('div', 'sess-row', null, host), b = h('button', 'sess', String(s.title).slice(0, 60), row); b.type = 'button'; b.dataset.at = s.at; b.dataset.id = s.id; if (s.live) { b.title = 'Still working in the background'; b.prepend('\u25CF '); } h('small', null, new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), b);
+    b.onclick = async () => { await fleetChat.resume(s.id); if (document.documentElement.classList.contains('embedded')) { resetView(); document.dispatchEvent(new Event('sess-pick')); } h('div', 'note', 'Resumed. Your next message continues this chat.', log); stick = true; bottom(); };
     const ed = h('button', 'sess-act', '\u270E', row); ed.type = 'button'; ed.title = 'Rename'; ed.setAttribute('aria-label', 'Rename chat');
     ed.onclick = () => {
       const inp = document.createElement('input'); inp.className = 'sess-edit'; inp.value = String(s.title).slice(0, 120); row.replaceChildren(inp); inp.focus(); inp.select();
@@ -564,24 +669,90 @@ function meta(d) {
   const m = $('mcp'); m.replaceChildren(); if (!d.mcp.length) h('div', 'kv', 'none configured', m).style.color = 'var(--faint)';
   for (const s of d.mcp) { const k = h('div', 'kv mcp-row', null, m); h('span', 'dot' + (s.status === 'connected' ? '' : ' off'), null, k); k.append(s.name); k.title = s.status + '. Click to turn ' + (s.status === 'disabled' ? 'on' : 'off'); k.onclick = () => fleetChat.mcpToggle({ name: s.name, on: s.status === 'disabled' }); }
 }
+let themeSig = '';
 function followDashboard(d) {
-  const r = document.documentElement; r.classList.remove('pending'); r.dataset.theme = d.style; r.dataset.mode = d.mode;
-  for (const [k, v] of Object.entries(d.tokens || {})) r.style.setProperty('--' + k, v);
+  const r = document.documentElement; if (r.classList.contains('pending')) r.classList.remove('pending');
+  const sig = JSON.stringify([d.style, d.mode, d.tokens || {}]); if (sig === themeSig) return; themeSig = sig; // the same theme again (it is sent on every load): touch nothing
+  r.dataset.theme = d.style; r.dataset.mode = d.mode;
+  for (const [k, v] of Object.entries(d.tokens || {})) if (r.style.getPropertyValue('--' + k) !== v) r.style.setProperty('--' + k, v);
   const rc = parseFloat((d.tokens || {})['r-control']); r.style.setProperty('--rk', Number.isFinite(rc) ? String(Math.min(1.6, rc / 6)) : '1');
   r.style.setProperty('--rpill', Number.isFinite(rc) && rc < 3 ? rc + 'px' : '999px');
   if ($('theme')) $('theme').value = d.style;
 }
-fleetChat.on((kind, d) => {
+// Events from the engine arrive one by one (a resumed chat or a reload sends its whole history as hundreds of them). They are queued and
+// rendered per frame; a burst longer than BULK_AT is rendered while the thread is hidden behind a skeleton, with ONE scroll to the end after it,
+// so a long chat neither appears message by message nor scrolls and lags on every one.
+const BULK_AT = 24, FRAME_MS = 12; let evq = [], evRaf = 0, evIdle = 0, bulk = false, histSkel = null, bulkStick = true;
+function showSkel() {
+  if (histSkel) return; histSkel = h('div', 'hist-skel', null, scroller); histSkel.setAttribute('role', 'status'); histSkel.setAttribute('aria-label', 'Loading the conversation');
+  for (let i = 0; i < 4; i++) { const r = h('div', 'sk-row' + (i % 2 ? ' sk-asst' : ''), null, histSkel); h('i', 'sk-l1', null, r); h('i', 'sk-l2', null, r); if (i % 2) h('i', 'sk-l3', null, r); }
+}
+function endBulk() {
+  if (!bulk) return; bulk = false; document.documentElement.classList.remove('bulk');
+  if (histSkel) { histSkel.remove(); histSkel = null; }
+  if (!log.children.length) empty();
+  if (bulkStick) { stick = true; bottomNow(); $('jump').classList.remove('show'); }
+}
+function flushEvents() {
+  evRaf = 0; const t0 = performance.now();
+  if (!bulk && evq.length > BULK_AT) { bulk = true; bulkStick = stick; document.documentElement.classList.add('bulk'); showSkel(); }
+  // in a burst, take the time of the whole frame; for a live stream, a short slice so typing and clicks stay responsive
+  const budget = bulk ? 30 : FRAME_MS;
+  while (evq.length && performance.now() - t0 < budget) { const [k, d] = evq.shift(); try { handleEvent(k, d); } catch (e) { console.error(e); } }
+  if (evq.length) { evRaf = requestAnimationFrame(flushEvents); return; }
+  if (bulk) { clearTimeout(evIdle); evIdle = setTimeout(() => { if (!evq.length) endBulk(); }, 140); }
+}
+function enqueue(kind, d) {
+  if (kind === 'theme' || kind === 'attach' || kind === 'conn') { handleEvent(kind, d); return; }
+  if (kind === 'reset' && !evq.length) { stick = true; bulkStick = true; }
+  evq.push([kind, d]); if (bulk) clearTimeout(evIdle);
+  if (!evRaf) evRaf = requestAnimationFrame(flushEvents);
+}
+function handleEvent(kind, d) {
   if (kind === 'theme') followDashboard(d);
+  else if (kind === 'attach') { const b = $('box') || document.querySelector('textarea'); if (b && d && typeof d.text === 'string') { b.value = (b.value ? b.value + '\n\n' : '') + d.text; b.dispatchEvent(new Event('input')); b.focus(); } }
   else if (kind === 'user') { userBlock(d.text, d.files, d.uuid); setBusy(true); }
   else if (kind === 'queued') queuedBlock(d);
   else if (kind === 'queuedGone') dropQueued(d.uuid);
-  else if (kind === 'reset') resetView();
+  else if (kind === 'reset') { if (log.querySelector('.empty') && log.children.length === 1 && !busy) return; resetView(); } // already showing the empty chat: nothing to redraw
   else if (kind === 'hist') onMessage(d, true);
   else if (kind === 'permissionDone') { const c = log.querySelector('.perm[data-id="' + d.id + '"]:not(.done)'); if (c) { c.classList.add('done'); h('div', 'res', 'Answered', c); } }
   else if (kind === 'message') onMessage(d); else if (kind === 'permission') permission(d); else if (kind === 'meta') meta(d);
   else if (kind === 'state') paintState(d); else if (kind === 'idle') setBusy(false);
   else if (kind === 'error') { setBusy(false); h('div', 'msg-err', String(d), log); bottom(); }
-});
+}
+fleetChat.on(enqueue);
 // a reload (Ctrl+R, the dashboard refreshing) starts a blank page: ask the engine for the shown chat again so a running one keeps showing
-fleetChat.state().then((s) => { paintState(s); empty(); chips(); loadSessions(); box.focus(); if (s && (s.running || s.hasLog)) fleetChat.replay(); });
+fleetChat.state().then((s) => { paintState(s); const again = s && (s.running || s.hasLog); if (again) { bulk = true; bulkStick = true; document.documentElement.classList.add('bulk'); showSkel(); evIdle = setTimeout(() => { if (!evq.length) endBulk(); }, 4000); } else empty(); chips(); loadSessions(); box.focus(); if (again) fleetChat.replay(); });
+
+// Workspace side chat (embedded view): "Chats" popover in the header = the same session list as the Chat page (scoped to the working folder), with search, relative time and the current chat marked
+if (document.documentElement.classList.contains('embedded')) (function () {
+  const top = document.querySelector('.top'), sec = document.querySelector('.side section'); if (!top || !sec) return;
+  const root = document.documentElement, host = $('sessions');
+  const btn = h('button', 'pill chats', null, top); btn.type = 'button'; btn.id = 'chatsBtn'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.title = 'Switch to another conversation'; top.insertBefore(btn, top.firstChild);
+  const lab = h('span', null, 'Chats', btn); btn.insertAdjacentHTML('beforeend', '<svg class="caret" aria-hidden="true"><use href="#i-chev"/></svg>');
+  const sr = h('input', 'sess-search', null, null); sr.type = 'search'; sr.placeholder = 'Search chats'; sr.setAttribute('aria-label', 'Search chats'); sec.insertBefore(sr, host);
+  const ago = (at) => { const m = Math.max(0, Math.round((Date.now() - Number(at)) / 60000)); return m < 1 ? 'now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+  async function paint() {
+    let cur = ''; try { cur = ((await fleetChat.state()) || {}).sessionId || ''; } catch { /* keep */ }
+    const q = sr.value.trim().toLowerCase(); let shown = 0, curTitle = '';
+    for (const row of host.querySelectorAll('.sess-row')) {
+      const b = row.querySelector('.sess'); if (!b) continue;
+      if (!b.querySelector('.tt')) { const tt = document.createElement('span'); tt.className = 'tt'; for (const n of [...b.childNodes].filter((x) => x.nodeType === 3)) tt.append(n); b.prepend(tt); }
+      const title = b.querySelector('.tt').textContent;
+      const sm = b.querySelector('small'); if (sm && b.dataset.at) sm.textContent = ago(b.dataset.at);
+      const on = !!cur && b.dataset.id === cur; b.classList.toggle('on', on); if (on) { curTitle = title.replace(/^\u25CF\s*/, ''); b.setAttribute('aria-current', 'true'); } else b.removeAttribute('aria-current');
+      const vis = !q || title.toLowerCase().includes(q); row.hidden = !vis; if (vis) shown++;
+    }
+    lab.textContent = curTitle ? curTitle.slice(0, 40) : 'Chats';
+    let none = host.querySelector('.sess-none'); if (!shown && host.querySelector('.sess-row')) { if (!none) { none = h('div', 'kv sess-none', 'No chat matches.', host); } } else if (none) none.remove();
+  }
+  const nb = h('button', 'sess-new', 'New chat', null); nb.type = 'button'; nb.onclick = () => { set(false); $('new').click(); }; sec.append(nb);
+  const set = (open) => { root.classList.toggle('sess-open', open); btn.setAttribute('aria-expanded', open ? 'true' : 'false'); if (open) { loadSessions().then(paint); sr.focus(); } };
+  btn.onclick = (e) => { e.stopPropagation(); set(!root.classList.contains('sess-open')); };
+  sr.oninput = paint; sr.onclick = (e) => e.stopPropagation(); sec.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => set(false)); document.addEventListener('sess-pick', () => { set(false); setTimeout(paint, 200); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && root.classList.contains('sess-open')) { set(false); btn.focus(); } });
+  new MutationObserver(paint).observe(host, { childList: true });
+  paint();
+})();

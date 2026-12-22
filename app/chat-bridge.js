@@ -10,11 +10,15 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 
-const REMOTE_CALLS = new Set(['say', 'answer', 'interrupt', 'discard', 'sendNow', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'renameSession', 'deleteSession', 'claude', 'stopTask', 'background', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']);
-const ASSETS = { 'chat.html': 'text/html; charset=utf-8', 'chat.css': 'text/css; charset=utf-8', 'chat.js': 'text/javascript; charset=utf-8', 'chat-md.js': 'text/javascript; charset=utf-8', 'chat-boot.js': 'text/javascript; charset=utf-8', 'chat-web.js': 'text/javascript; charset=utf-8' };
+const REMOTE_CALLS = new Set(['say', 'answer', 'interrupt', 'discard', 'sendNow', 'setModel', 'setPermissionMode', 'state', 'newChat', 'sessions', 'resume', 'renameSession', 'deleteSession', 'claude', 'stopTask', 'taskOutput', 'background', 'folders', 'setFolder', 'context', 'usage', 'rewind', 'thinking', 'mcpToggle', 'files']);
+const ASSETS = { 'chat.html': 'text/html; charset=utf-8', 'chat.css': 'text/css; charset=utf-8', 'chat.js': 'text/javascript; charset=utf-8', 'chat-activity.js': 'text/javascript; charset=utf-8', 'chat-md.js': 'text/javascript; charset=utf-8', 'chat-boot.js': 'text/javascript; charset=utf-8', 'chat-web.js': 'text/javascript; charset=utf-8' };
 const MAX_BODY = 40 * 1024 * 1024;
 
-function createBridge({ calls, enabled, assetDir, fleetDir }) {
+// owner-only calls (saved accounts hold tokens): answered only when the dashboard server says the request came from this computer's
+// own dashboard (it sets `desktop` itself; a phone, tunnel or proxied request never gets it) and never through the phone switch
+const DESKTOP_CALLS = new Set(['accounts', 'accountSave', 'accountSwitch', 'accountRemove']);
+
+function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
   const secret = crypto.randomBytes(24).toString('hex');
   const clients = new Set(), buffer = [], pending = new Map(), last = {};
   let server = null, bridgeFile = '';
@@ -42,12 +46,18 @@ function createBridge({ calls, enabled, assetDir, fleetDir }) {
     }).filter(Boolean);
   }
 
-  async function run(call, args) {
+  async function run(call, args, desktop) {
+    if (desktop === true && DESKTOP_CALLS.has(call)) {
+      const fn = ownerCalls && ownerCalls[call];
+      if (!fn) throw Object.assign(new Error('The Workeve app is still starting. Try again in a moment.'), { status: 503 });
+      const r = await fn(args); return r;
+    }
+    if (DESKTOP_CALLS.has(call)) throw Object.assign(new Error('Saved accounts can only be changed from the dashboard on the computer where Workeve is installed.'), { status: 403 });
     if (!enabled()) throw Object.assign(new Error('Chat from the phone link is switched off in the Workeve app (tray menu).'), { status: 403 });
     if (!REMOTE_CALLS.has(call) || !calls[call]) throw Object.assign(new Error('That chat action is not available from the phone.'), { status: 400 });
     if (call === 'say') args = { text: String((args && args.text) || '').slice(0, 100000), files: normalizeFiles(args && args.files) };
     if (call === 'setPermissionMode' && args === 'bypassPermissions') throw Object.assign(new Error('"Allow all" can only be switched on at the computer.'), { status: 403 });
-    if (call === 'setFolder') { const f = await calls.folders(); if (![f.fleet, ...f.worktrees, ...f.recent].includes(String(args))) throw Object.assign(new Error('Pick one of the listed folders.'), { status: 400 }); }
+    if (call === 'setFolder') { const f = await calls.folders(); if (![f.fleet, ...f.worktrees, ...f.recent, ...(f.projects || []).flatMap((x) => [x.root, ...x.worktrees.map((w) => w.path)])].includes(String(args))) throw Object.assign(new Error('Pick one of the listed folders.'), { status: 400 }); }
     return calls[call](args);
   }
 
@@ -75,7 +85,7 @@ function createBridge({ calls, enabled, assetDir, fleetDir }) {
       let size = 0; const parts = [];
       req.on('data', (c) => { size += c.length; if (size > MAX_BODY) req.destroy(); else parts.push(c); });
       req.on('end', async () => {
-        try { const b = JSON.parse(Buffer.concat(parts).toString('utf8')); const result = await run(String(b.call), b.args); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, result: result === undefined ? null : result })); }
+        try { const b = JSON.parse(Buffer.concat(parts).toString('utf8')); const result = await run(String(b.call), b.args, b.desktop === true); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, result: result === undefined ? null : result })); }
         catch (e) { res.writeHead(e.status || 500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: String((e && e.message) || e) })); }
       });
       return;

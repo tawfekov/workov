@@ -145,11 +145,13 @@ function createEngine({ send: out, cwd, claudePath }) {
   return {
     state: () => ({ ...state, running: cur.running, hasLog: cur.log.length > 0 }),
     // the page asks for this when it (re)loads: it gets the visible run's transcript again, so a reload never looks like a stop
-    replay() {
-      send('reset', {});
-      for (const [k, d] of cur.log) send(k, d);
-      send('state', { ...state, running: cur.running });
-      if (cur.meta) send('meta', cur.meta);
+    // `to` = the one page that asked (a reload of the Chat tab must not re-draw the Workspace chat, which shares this engine); no `to` = everyone (the phone link)
+    replay(to) {
+      const out = to ? (k, d) => { try { if (!to.isDestroyed()) to.send('chat:event', k, d); } catch { /* page gone */ } } : send;
+      out('reset', {});
+      for (const [k, d] of cur.log) out(k, d);
+      out('state', { ...state, running: cur.running });
+      if (cur.meta) out('meta', cur.meta);
       return true;
     },
     async say({ text, files }) {
