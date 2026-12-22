@@ -306,3 +306,9 @@ html.dragging,html.dragging *{user-select:none!important;-webkit-user-select:non
 .qo-n{font-weight:600;white-space:nowrap}
 .qo-p{color:var(--text-3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .qo-none{padding:8px;color:var(--text-3)}
+.note.err{color:var(--danger,#e5534b);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tree .sk{list-style:none;padding:6px 10px;display:block}
+.tree .sk i{display:block;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--border,#8884) 25%,var(--text-3,#8888) 50%,var(--border,#8884) 75%);background-size:200% 100%;opacity:.35;animation:wsk 1.2s ease-in-out infinite}
+@keyframes wsk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.tree .sk i{animation:none}}

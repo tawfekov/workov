@@ -69,7 +69,7 @@
   function btn(cls, label, iconName, text, onclick) { var b = el('button', cls); b.type = 'button'; if (label) { b.setAttribute('aria-label', label); b.title = label; } if (iconName) b.append(ic(iconName)); if (text) b.append(document.createTextNode(text)); if (onclick) b.addEventListener('click', onclick); return b; }
 
   // ---------------------------------------------------------------- state and api
-  var S = { project: '', wt: '', sub: '', projects: [], ticketsDirs: {}, status: null, tabs: [], active: -1, pane: 'exp', expanded: new Set(), tree: {}, blame: store('blame') !== '0', wtinfo: null, panelTab: 'term', graph: null, split: false, busy: 0 };
+  var S = { project: '', wt: '', sub: '', projects: [], ticketsDirs: {}, status: null, tabs: [], active: -1, pane: 'exp', expanded: new Set(), tree: {}, treeErrs: {}, blame: store('blame') !== '0', wtinfo: null, panelTab: 'term', graph: null, split: false, busy: 0 };
   var editor = null, editor2 = null, diffEd = null, dirtyBlock = false;
 
   function tok() { try { return localStorage.getItem('worker_fleet_token') || ''; } catch (e) { return ''; } }
@@ -153,7 +153,7 @@
   function setRoot(project, wt, quiet, sub) {
     if (S.tabs.some(function (t) { return t.dirty; }) && !confirm('Some files have unsaved changes. Switch anyway?')) return false;
     S.tabs.slice().forEach(function (t) { disposeTab(t); }); S.tabs = []; S.active = -1; if (editor) editor.setModel(null); showSurface('none');
-    S.project = project; S.wt = wt || ''; S.sub = sub || ''; S.tree = {}; S.expanded = new Set(); S.status = null; S.wtinfo = null; S.graph = null;
+    S.project = project; S.wt = wt || ''; S.sub = sub || ''; S.tree = {}; S.treeErrs = {}; S.expanded = new Set(); S.status = null; S.wtinfo = null; S.graph = null;
     store('project', project); store('wt', S.wt); store('sub', S.sub);
     renderAll(); loadTree(S.sub); loadStatus(); loadWtInfo(); if (S.panelTab === 'graph') loadGraph(); if (S.panelTab === 'term') switchTerminals();
     if (P && !quiet) P.postMessage({ type: 'ws-root', project: S.project, wt: S.wt, sub: S.sub, path: rootPath() }, location.origin);
@@ -357,8 +357,27 @@
   }
   function letterClass(c) { return c === 'M' || c === 'R' || c === 'C' || c === 'T' ? 'm' : c === 'A' || c === 'U' ? 'u' : c === 'D' ? 'd' : ''; }
   async function loadTree(path) {
-    try { var r = await api('tree', { params: { path: path } }); S.tree[path] = r.entries; if (S.pane === 'exp') renderTreeOnly(); }
-    catch (e) { S.tree[path] = []; S.treeErr = e.message; if (S.pane === 'exp') renderTreeOnly(); }
+    var gen = S.treeGen = S.treeGen || 0, proj = S.project, wt = S.wt, sub = S.sub;
+    delete S.treeErrs[path];
+    try { var r = await api('tree', { params: { path: path } }); if (proj !== S.project || wt !== S.wt || sub !== S.sub) return; S.tree[path] = r.entries; if (S.pane === 'exp') renderTreeOnly(); }
+    catch (e) { if (proj !== S.project || wt !== S.wt || sub !== S.sub) return; S.treeErrs[path] = e.message || 'Could not read this folder'; if (S.pane === 'exp') renderTreeOnly(); }
+  }
+  // what the Explorer shows while a folder is still being read, if it cannot be read, and when it really is empty
+  function treeState(path, depth, parent, empty) {
+    var pad = (10 + depth * 14) + 'px';
+    if (S.treeErrs[path]) {
+      var li = el('li', 'note err', null, parent); li.style.paddingLeft = pad; li.setAttribute('role', 'alert');
+      el('span', '', S.treeErrs[path] + ' ', li);
+      var rb = btn('btn sm', 'Try again', '', 'Try again', function () { delete S.treeErrs[path]; loadTree(path); renderTreeOnly(); }); li.append(rb);
+      return;
+    }
+    if (!S.tree[path]) {
+      parent.setAttribute('aria-busy', 'true');
+      for (var i = 0; i < (depth ? 2 : 7); i++) { var sk = el('li', 'sk', null, parent); sk.style.paddingLeft = pad; sk.setAttribute('aria-hidden', 'true'); el('i', '', null, sk).style.width = (40 + ((i * 37) % 45)) + '%'; }
+      var sr = el('li', 'sr-only', 'Loading files…', parent); sr.setAttribute('role', 'status');
+      return;
+    }
+    if (empty && !S.tree[path].length) { var e2 = el('li', 'note', depth ? 'Empty folder' : 'This folder is empty', parent); e2.style.paddingLeft = pad; }
   }
   var treeHost = null;
   function paneExplorer(side) {
@@ -377,7 +396,8 @@
   }
   function renderTreeOnly() {
     if (!treeHost || !treeHost.isConnected) return; computeLetters(); S.rendering = true; treeHost.replaceChildren();
-    if (!S.tree[S.sub]) { el('li', 'note', S.treeErr || 'Loading…', treeHost); return; }
+    if (!S.tree[S.sub]) { treeState(S.sub, 0, treeHost, true); S.rendering = false; return; }
+    if (!S.tree[S.sub].length) { treeState(S.sub, 0, treeHost, true); S.rendering = false; return; }
     (function walk(path, depth, ul) {
       (S.tree[path] || []).forEach(function (e) {
         var rel = path ? path + '/' + e.name : e.name, li = el('li', '', null, ul), open = e.dir && S.expanded.has(rel);
@@ -400,7 +420,7 @@
           else if (ev.key === 'Delete') { ev.preventDefault(); deleteEntry(rel, e.dir); }
         });
         if (S.renaming === rel && S.renameErr) el('div', 'rn-err', S.renameErr, li).setAttribute('role', 'alert');
-        if (open && S.tree[rel]) walk(rel, depth + 1, el('ul', '', null, li));
+        if (open) { var cu = el('ul', '', null, li); if (S.tree[rel] && S.tree[rel].length) walk(rel, depth + 1, cu); else treeState(rel, depth + 1, cu, true); }
       });
     })(S.sub, 0, treeHost);
     S.rendering = false;
