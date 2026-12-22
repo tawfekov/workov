@@ -83,6 +83,19 @@ def row(root, tid):
     return next((r for r in rows(root) if r["id"] == tid), None)
 
 
+def incomplete_note(root, tid):
+    """Review is refused below 100% (completion-check): the text of why, or '' when the ticket is complete or cannot be judged."""
+    import subprocess
+    try:
+        td = tdir(root, tid); cc = Path(root) / ".claude" / "scripts" / "completion-check.cjs"
+        if not td or not cc.is_file():
+            return ""
+        r = subprocess.run(["node", str(cc), str(td)], capture_output=True, text=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+        return r.stdout.strip()[:300] if r.returncode == 1 else ""
+    except Exception:
+        return ""
+
+
 def tdir(root, tid):
     base = Path(root) / "specs" / "tickets"
     try:
@@ -894,7 +907,7 @@ def annotate(root, tickets, ctx=None):
         elif st == "todo":
             acts = [{"op": "dispatch", "label": "Dispatch", "primary": True, "disabled": bool(waits), "why": ("Waits for " + ", ".join(waits)) if waits else ""}]
         elif st == "in-review" and (sf.get("review") or {}).get("state") not in ("running", "queued"):
-            acts = [{"op": "review", "type": "review-menu", "label": "Review", "options": ctx.get("reviewOptions")}]
+            acts = [{"op": "review", "type": "review-menu", "label": "Review", "options": dict(ctx.get("reviewOptions") or {}, incomplete=incomplete_note(root, tid))}]
         elif st == "done":
             acts = [{"op": "note", "type": "note", "label": "Re-open with a note"}]
         is_paused = tid[:3] in paused_set(root)
