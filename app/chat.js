@@ -6,7 +6,7 @@ if ($('brandText')) $('brandText').textContent = window.APP_NAME + ' Chat';
 document.title = window.APP_NAME + ' Chat';
 const log = $('log'), box = $('box'), scroller = $('scroll');
 const ICON = { Read: 'file', Edit: 'edit', MultiEdit: 'edit', Write: 'edit', NotebookEdit: 'edit', Bash: 'term', Grep: 'search', Glob: 'search', WebSearch: 'search', WebFetch: 'search' };
-let files = [], cmds = [], busy = false, stick = true, turn = null, live = {}, tools = {}, streamed = new Set(), todoCard = null, menuIdx = 0, thinkCount = 0;
+let seenMsg = new Set(), files = [], cmds = [], busy = false, stick = true, turn = null, live = {}, tools = {}, streamed = new Set(), todoCard = null, menuIdx = 0, thinkCount = 0;
 
 function svg(name, cls) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); if (cls) s.setAttribute('class', cls); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + name); s.append(u); return s; }
 function h(tag, cls, text, parent) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (parent) parent.append(n); return n; }
@@ -263,6 +263,7 @@ function onMessage(m, fromHistory) {
   if (m.type === 'system' && m.subtype === 'background_tasks_changed') { if (!fromHistory) { bgTasks = m.tasks || []; paintBg(); if (window.Act) Act.sys(m); } return; }
   if (m.type === 'stream_event') { if (m.parent_tool_use_id) return null; return onStream(m.event); } // a subagent's pieces arrive whole, so its stream never mixes with the main one
   if (m.type === 'assistant' || m.type === 'user') {
+    if (m.uuid) { if (seenMsg.has(m.uuid)) return; seenMsg.add(m.uuid); } // the same message arriving twice (a replay racing live events) is drawn once
     const c = m.message && m.message.content;
     if (typeof c === 'string') { if (m.type === 'user' && fromHistory) { const t = cleanUserText(c); if (t) userBlock(t, []); } return; }
     for (const b of c || []) onBlock(b, m, fromHistory);
@@ -390,7 +391,7 @@ async function send() {
   const wasBusy = busy; stick = true; setBusy(true);
   try { await fleetChat.say({ text, files: f }); } catch (e) { setBusy(wasBusy); h('div', 'msg-err', String((e && e.message) || e), log); bottom(); }
 }
-function resetView() { if (window.Act) Act.reset(); bgTasks = []; streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
+function resetView() { if (window.Act) Act.reset(); bgTasks = []; seenMsg = new Set(); streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
 async function newChat() { await fleetChat.newChat(); resetView(); loadSessions(); }
 function grow() { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, document.documentElement.classList.contains('embedded') ? 320 : 200) + 'px'; }
 function closeMenu() { $('menu').classList.remove('show'); }
@@ -712,14 +713,14 @@ function enqueue(kind, d) {
 function handleEvent(kind, d) {
   if (kind === 'theme') followDashboard(d);
   else if (kind === 'attach') { const b = $('box') || document.querySelector('textarea'); if (b && d && typeof d.text === 'string') { b.value = (b.value ? b.value + '\n\n' : '') + d.text; b.dispatchEvent(new Event('input')); b.focus(); } }
-  else if (kind === 'user') { userBlock(d.text, d.files, d.uuid); setBusy(true); }
+  else if (kind === 'user') { if (d.uuid && log.querySelector('.user[data-u="' + d.uuid + '"]')) return; userBlock(d.text, d.files, d.uuid); if (d.uuid) { const u = log.lastElementChild; if (u) u.dataset.u = d.uuid; } setBusy(true); }
   else if (kind === 'queued') queuedBlock(d);
   else if (kind === 'queuedGone') dropQueued(d.uuid);
   else if (kind === 'reset') { if (log.querySelector('.empty') && log.children.length === 1 && !busy) return; resetView(); } // already showing the empty chat: nothing to redraw
   else if (kind === 'hist') onMessage(d, true);
   else if (kind === 'permissionDone') { const c = log.querySelector('.perm[data-id="' + d.id + '"]:not(.done)'); if (c) { c.classList.add('done'); h('div', 'res', 'Answered', c); } }
-  else if (kind === 'message') onMessage(d); else if (kind === 'permission') permission(d); else if (kind === 'meta') meta(d);
-  else if (kind === 'state') paintState(d); else if (kind === 'idle') setBusy(false);
+  else if (kind === 'message') onMessage(d); else if (kind === 'permission') { if (!log.querySelector('.perm[data-id="' + d.id + '"]')) permission(d); } else if (kind === 'meta') meta(d);
+  else if (kind === 'state') paintState(d); else if (kind === 'idle') { setBusy(false); for (const c of log.querySelectorAll('.perm:not(.done)')) { c.classList.add('done'); h('div', 'res', 'Closed', c); } }
   else if (kind === 'error') { setBusy(false); h('div', 'msg-err', String(d), log); bottom(); }
 }
 fleetChat.on(enqueue);
