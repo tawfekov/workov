@@ -20,6 +20,24 @@ import sys
 import time
 from pathlib import Path
 
+
+def _wv_loc(key="root", home=None):
+    """Where the Workov data lives: env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov. key: root | hub | fleets | router
+    (WV_HUB_DIR / WV_FLEETS_DIR / WV_ROUTER_HOME and the optional hub / fleets keys of location.json override just that folder)."""
+    import json as _j
+    env = {} if home else os.environ
+    h = Path(home) if home else Path.home()
+    try:
+        c = _j.loads((h / ".workov" / "location.json").read_text(encoding="utf-8-sig"))
+        c = c if isinstance(c, dict) else {}
+    except Exception:
+        c = {}
+    root = str(env.get("WORKOV_HOME") or c.get("root") or (h / "Workov")).replace("\\", "/").rstrip("/")
+    if key == "root":
+        return root
+    own = env.get({"hub": "WV_HUB_DIR", "fleets": "WV_FLEETS_DIR", "router": "WV_ROUTER_HOME"}[key]) or (c.get(key) if key != "router" and not env.get("WORKOV_HOME") else "")
+    return str(own or (root + "/" + key)).replace("\\", "/").rstrip("/")
+
 AGENTS = ("worker", "teammate", "implementer", "tester", "reviewer", "merger", "checker", "reproducer", "designer", "planner", "watchdog")
 KEEP = ("shell-snapshots", "dashboard-server.py", "workov.exe", "opencode.exe\" serve", "wv-stop.py")
 BROWSER = re.compile(r"chrome-headless-shell|ms-playwright|agent-browser", re.I)
@@ -144,7 +162,7 @@ def stop_routers(dry):
     """The one router keeps its sessions in OpenCode's database: a stop must end them too, or the next start resumes an old router
     that still believes yesterday's dispatches (it relaunches workers). Deletes every router session of the neutral folder."""
     db = os.environ.get("OPENCODE_DB") or str(Path.home() / ".local" / "share" / "opencode" / "opencode.db")
-    neutral = norm(Path.home() / "Workov" / "router")
+    neutral = norm(_wv_loc("router"))
     n = 0
     try:
         con = sqlite3.connect("file:" + db.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)

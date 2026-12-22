@@ -324,15 +324,96 @@ def worktree_of(base, slug):
     return None
 
 
+def tickets_dir(base):
+    """every ticket worktree of a project lives in one folder, <project>-tickets, next to the project (not loose among the projects)"""
+    base = Path(base)
+    return base.parent / (base.name + "-tickets")
+
+
+def ticket_wt(base, slug):
+    return tickets_dir(base) / slug
+
+
+def _registered_worktrees(base):
+    try:
+        out = subprocess.run(["git", "-C", str(base), "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        return []
+    return [m.group(1).strip() for m in re.finditer(r"^worktree (.+)$", out.replace("\r\n", "\n"), re.M)]
+
+
+def _find_node_modules(wt):
+    """every node_modules folder of a worktree (the root one and those of workspace packages), never looking inside one"""
+    found = []
+    for dp, dns, _fs in os.walk(wt):
+        if ".git" in dns:
+            dns.remove(".git")
+        for d in list(dns):
+            if d == "node_modules":
+                found.append(os.path.join(dp, d))
+                dns.remove(d)
+    return found
+
+
+def _rm_tree(p):
+    if os.name == "nt":  # rmdir removes junctions (pnpm) without following them, and copes with long paths
+        subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", "\\\\?\\" + os.path.abspath(p)], capture_output=True, timeout=900)
+    else:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def clean_done_worktrees(root):
+    """A ticket that is `done` has landed: its worktree only keeps files for reference, and its node_modules is hundreds of MB. Delete the
+    node_modules folders (nothing else) of the worktree of every done ticket. At most every 10 minutes per project; never a worktree with a live worker."""
+    base = Path(root)
+    stamp = base / "job" / "node-modules-cleaned.json"
+    try:
+        if time.time() - stamp.stat().st_mtime < 600:
+            return
+    except OSError:
+        pass
+    try:
+        done = {r["id"] for r in stage_mod().rows(root) if r["status"] == "done"}
+        cleaned = json.loads(stamp.read_text(encoding="utf-8")) if stamp.is_file() else {}
+    except Exception:
+        done, cleaned = set(), {}
+    cleaned = {k: v for k, v in cleaned.items() if k in done}  # a ticket that left `done` may install again and is cleaned again when it is done
+    prefix = base.name + "-"
+    for wt in _registered_worktrees(base):
+        p = Path(wt)
+        if p.resolve() == base.resolve():
+            continue
+        name = p.name[len(prefix):] if p.name.startswith(prefix) else p.name
+        m = re.match(r"(\d{3})-", name)
+        if not m or m.group(1) not in done or m.group(1) in cleaned or not p.is_dir():
+            continue
+        try:
+            if time.time() - (p / "job" / "status.json").stat().st_mtime < 900:
+                continue  # a heartbeat in the last 15 minutes: someone may still be working in it
+        except OSError:
+            pass
+        freed = 0
+        for nm in _find_node_modules(wt):
+            _rm_tree(nm)
+            freed += 1
+        cleaned[m.group(1)] = {"worktree": str(p), "folders": freed, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(json.dumps(cleaned, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def make_worktree(base, slug):
     """the ticket has no worktree yet: create one on branch feat/<slug> next to the project folder (a Claude worker is told its worktree exists).
     The start point is the ticket's `Base branch:` (an origin branch) when it names one that exists, else the project's main."""
     base = Path(base)
-    wt = base.parent / (base.name + "-" + slug)
+    wt = ticket_wt(base, slug)
     git = lambda *a: subprocess.run(["git", "-C", str(base)] + list(a), capture_output=True, text=True, timeout=180)
     try:
         if wt.is_dir():
             return str(wt)
+        wt.parent.mkdir(parents=True, exist_ok=True)
         git("fetch", "origin")
         # the project's local main is the owner's working copy and can be many commits behind what was merged since: start from the remote one
         start = "origin/main" if git("rev-parse", "--verify", "--quiet", "origin/main").returncode == 0 else "main"
@@ -367,10 +448,12 @@ def launch_claude(base, num, slug, prompt, env, log, flags, model):
     extra = (" You are Claude Code running this ticket headless. First read `.claude/agents/worker.md` in the project folder and follow its rules, EXCEPT: do not create a worktree. "
              "Your worktree already exists: " + wt.replace("\\", "/") + " on branch " + branch_of(base, slug) + " (it is your current folder): work only there, continue the existing work, never start over and never create another worktree or branch. "
              "The ticket files (rd.md, eval.md, mockup) and `job/` are in the project folder above; write results.md and results.json into the ticket folder there. "
-             "Run the checks (format, lint, tests, build) yourself, fix what fails, commit on the branch, then stop. Never print or store credentials.")
-    # a worker never starts a reviewer (Workov has its own review step) and may only start read-only helpers (Explore, Plan,
-    # tester); the writable and review agents and the review skills are denied
-    deny = ",".join(["Agent(reviewer)", "Agent(wv-reviewer)", "Agent(general-purpose)", "Agent(claude)", "Agent(worker)", "Agent(teammate)",
+             "Run the checks (format, lint, tests, build) yourself, fix what fails, commit on the branch, then stop. Never print or store credentials. "
+             "Never start or summon any agent or subagent (no Agent/Task tool, no tester, no reviewer, no nested claude/opencode/agy run): run the eval.md checks yourself with Bash and only re-read your own git diff as a cheap self-review.")
+    # a worker never starts a reviewer (Workov has its own review step) and, since wv-no-agents, no agent of any kind;
+    # the agent tools and the review skills are denied
+    # wv-no-agents: a worker starts NO agent at all (not even the tester): it runs eval.md itself and only does a cheap manual self-review
+    deny = ",".join(["Agent", "Task", "Skill(simplify)", "Agent(reviewer)", "Agent(wv-reviewer)", "Agent(general-purpose)", "Agent(claude)", "Agent(worker)", "Agent(teammate)",
                      "Agent(router)", "Agent(merger)", "Agent(reproducer)", "Agent(watchdog)", "Agent(wv-planner)", "Agent(wv-designer)",
                      "Agent(impeccable-*)", "Skill(code-review)", "Skill(security-review)"])
     feed = Path(base) / "job" / "inbox"
@@ -405,7 +488,8 @@ def launch_gemini(base, num, slug, prompt, env, log, flags, model):
     extra = (" You are Antigravity CLI running this ticket headless. First read `.claude/agents/worker.md` in the project folder and follow its rules, EXCEPT: do not create a worktree. "
              "Your worktree already exists: " + wt.replace("\\", "/") + " on branch " + branch_of(base, slug) + " (it is your current folder): work only there, continue the existing work, never start over and never create another worktree or branch. "
              "The ticket files (rd.md, eval.md, mockup) and `job/` are in the project folder above; write results.md and results.json into the ticket folder there. "
-             "Run the checks (format, lint, tests, build) yourself, fix what fails, commit on the branch, then stop. Never print or store credentials.")
+             "Run the checks (format, lint, tests, build) yourself, fix what fails, commit on the branch, then stop. Never print or store credentials. "
+             "Never start or summon any agent or subagent (no Agent/Task tool, no tester, no reviewer, no nested claude/opencode/agy run): run the eval.md checks yourself with Bash and only re-read your own git diff as a cheap self-review.")
     cmd = [agy_exe(), "--model", model, "--dangerously-skip-permissions", "--output-format", "stream-json", "--add-dir", str(base), "--print", prompt + extra]
     # agy runs its shell commands in child consoles: with DETACHED_PROCESS it has no console, so every command opens a visible window.
     # A hidden console (CREATE_NO_WINDOW) that the children inherit keeps them all out of sight.
@@ -536,6 +620,19 @@ def launch(root, name, num, slug, dry):
         mark_cooling(prev["model"])
     model = pinned_model(res) or choose_model(res["effective"])
     env = dict(os.environ)
+    # the test account for signed-in browser checks (E2E_EMAIL / E2E_PASSWORD): read from the Windows user environment at every launch, so a
+    # changed account reaches the next worker without restarting the dashboard that started this process
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                for n in ("E2E_EMAIL", "E2E_PASSWORD"):
+                    try:
+                        env[n] = str(winreg.QueryValueEx(k, n)[0])
+                    except OSError:
+                        pass
+        except Exception:
+            pass
     wvbin = str(Path.home() / ".wv-bin")
     env["PATH"] = wvbin + os.pathsep + env.get("PATH", "")
     env["BASH_ENV"] = wvbin.replace("\\", "/") + "/wv-bashenv.sh"
@@ -547,6 +644,13 @@ def launch(root, name, num, slug, dry):
         except ValueError:
             inline = {}
         inline.setdefault("agent", {}).update(over)
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(inline)
+    if runtime == "opencode":  # wv-no-agents: the worker agent may not use the task tool (no subagents), whatever its agent file says
+        try:
+            inline = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}")
+        except ValueError:
+            inline = {}
+        inline.setdefault("agent", {}).setdefault("worker", {}).setdefault("permission", {})["task"] = "deny"
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(inline)
     # a private opencode server (`--standalone`) takes the session directory from PWD, and this process inherits the hub loop shell's
     # PWD: the worker would be recorded under the hub folder, not seen as running by the next cycle, and launched again every few minutes
@@ -649,7 +753,7 @@ def run_started_at(sf):
 def sync_worker_files(base, slug):
     """A worker writes results.md, results.json and evidence/ in its own worktree (and commits them on its branch); the dashboard drawer and the
     delivery gate read the project's ticket folder. Copy what is new or newer, never anything else (rd.md, eval.md, user-decision.md stay as the owner left them)."""
-    src = base.parent / (base.name + "-" + slug) / "specs" / "tickets" / slug
+    src = ticket_wt(base, slug) / "specs" / "tickets" / slug
     dst = base / "specs" / "tickets" / slug
     if not src.is_dir() or not dst.parent.is_dir():
         return
@@ -696,7 +800,7 @@ def worker_finished(root):
             at = started  # the router model wrote a made-up future time into the ledger: it would hold the ticket in building for hours
         if time.time() - at < 180 or not started:
             continue
-        found = [Path(x) for x in glob.glob(str(base.parent / (base.name + "-" + slug) / "specs" / "tickets" / slug / "results.json")) + [str(base / "specs" / "tickets" / slug / "results.json")] if Path(x).is_file()]
+        found = [Path(x) for x in glob.glob(str(ticket_wt(base, slug) / "specs" / "tickets" / slug / "results.json")) + [str(base / "specs" / "tickets" / slug / "results.json")] if Path(x).is_file()]
         if not any(x.stat().st_mtime > started for x in found) and not committed_since(base, slug, started):
             continue
         sync_worker_files(base, slug)  # the drawer reads the project's ticket folder: bring the worker's results and evidence there first
@@ -748,7 +852,7 @@ def claude_worker_ended_early(root):
         if sf.get("ask"):
             continue
         started = run_started_at(sf)
-        found = [Path(x) for x in glob.glob(str(base.parent / (base.name + "-" + slug) / "specs" / "tickets" / slug / "results.json")) + [str(base / "specs" / "tickets" / slug / "results.json")] if Path(x).is_file()]
+        found = [Path(x) for x in glob.glob(str(ticket_wt(base, slug) / "specs" / "tickets" / slug / "results.json")) + [str(base / "specs" / "tickets" / slug / "results.json")] if Path(x).is_file()]
         if any(x.stat().st_mtime > started for x in found) or committed_since(base, slug, started):
             continue  # it wrote results or committed: that is progress, worker_finished moves the ticket on
         last = ""
@@ -784,6 +888,10 @@ def _main():
             worker_finished(root)
         except Exception as ex:
             print("finished check failed: " + str(ex))
+        try:
+            clean_done_worktrees(root)
+        except Exception as ex:
+            print("node_modules cleanup failed: " + str(ex))
         try:
             claude_worker_ended_early(root)
         except Exception as ex:

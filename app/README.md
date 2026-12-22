@@ -52,3 +52,10 @@ Tray menu → **Background processes…**, or the button in the dashboard's Syst
 Dashboard, Router, Agents, Tests and builds, Chat and Network, each with its memory (a test run includes its browser and bundler).
 **Stop…** asks first and explains what could break, then ends that process and the ones it started. Workov itself is never
 listed, and a stop re-reads the live list so a reused process id is never hit by mistake. Windows only.
+
+## Where the data lives
+
+The install folder holds only the program. The data (hub, projects, router, archive, plan queue) is in `~/Workov` by default. To keep it elsewhere, create `~/.workov/location.json`:
+`{"root": "D:/Workov"}` and, if you want just those two folders somewhere else, `"hub": "..."` and/or `"fleets": "..."` (they win over `root`; the router, archive and plan queue follow `root`).
+The installer asks for this on its "Where should Workov keep its data?" page (it only writes the file when you choose a folder). Order everywhere: env `WORKOV_HOME`, then this file, then `~/Workov`.
+To move: quit Workov, move the folders, edit the file, start Workov again (existing folders are never moved for you; `fleets.json` and `hub.json` keep the paths they hold, so update those if the projects moved).

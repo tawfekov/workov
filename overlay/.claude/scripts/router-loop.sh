@@ -77,7 +77,17 @@ PY
 }
 # The router runs from a neutral folder that belongs to no project, so a relative path it writes by mistake can never touch a
 # project's files (it lands here, harmlessly). Its agent files and model settings are copied from this hub every cycle.
-NEUTRAL="${WV_ROUTER_HOME:-$HOME/Workov/router}"
+# Where the Workov DATA lives (hub, projects, router, archive): env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov.
+# location.json may also hold "hub" and/or "fleets" for just those two folders.  Usage: wv_loc root|hub|fleets|router
+wv_loc() {
+  local k="$1" f="$HOME/.workov/location.json" r v=""
+  _wv_j() { sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$f" 2>/dev/null | head -n1 | sed 's#\\#/#g;s#//*#/#g;s#/$##'; }
+  r="${WORKOV_HOME:-}"; [ -n "$r" ] || r="$(_wv_j root)"; [ -n "$r" ] || r="$HOME/Workov"
+  case "$k" in hub|fleets) [ -n "${WORKOV_HOME:-}" ] || v="$(_wv_j "$k")" ;; esac
+  [ "$k" = root ] && { printf '%s' "$r"; return; }
+  printf '%s' "${v:-${r%/}/$k}"
+}
+NEUTRAL="${WV_ROUTER_HOME:-$(wv_loc router)}"
 mkdir -p "$NEUTRAL/.opencode" "$NEUTRAL/job"
 [ -d "$NEUTRAL/.git" ] || git -C "$NEUTRAL" init -q 2>/dev/null
 sync_router() {

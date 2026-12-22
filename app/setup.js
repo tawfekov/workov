@@ -97,7 +97,7 @@ function googleSkip() {
 
 function gitBash() { return ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((p) => fs.existsSync(p)) || null; }
 
-// at least one project is registered (a clone under ~/Workov/fleets; the hub itself is never a project)
+// at least one project is registered (a clone under <data folder>/fleets; the hub itself is never a project)
 function hasProject() {
   try {
     const list = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8'));

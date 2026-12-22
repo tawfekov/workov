@@ -3,7 +3,7 @@
 # permission approvals, mockup tab, Copilot/Kilo/Antigravity implementers) + the /task ejad command.
 #
 #   bash install.sh <target-repo> [--worker-fleet <path-or-git-url>] [--no-command] [--no-setup]
-#   bash install.sh --hub [dir]      the neutral hub (default ~/Workov/hub): dashboard + router, no tickets, not a project
+#   bash install.sh --hub [dir]      the neutral hub (default <data folder>/hub): dashboard + router, no tickets, not a project
 #
 # --worker-fleet defaults to vendor/worker-fleet next to this script (a local checkout kept for exactly this,
 # since worker-fleet has no package registry or public git URL of its own); pass a path or git URL to use another.
@@ -25,10 +25,20 @@ while [ $# -gt 0 ]; do
     *) TARGET="$1"; shift ;;
   esac
 done
-# --hub: the NEUTRAL hub (default ~/Workov/hub): the dashboard, the router loop, the shared config and the auth token live in a folder
+# Where the Workov DATA lives (hub, projects, router, archive): env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov.
+# location.json may also hold "hub" and/or "fleets" for just those two folders.  Usage: wv_loc root|hub|fleets|router
+wv_loc() {
+  local k="$1" f="$HOME/.workov/location.json" r v=""
+  _wv_j() { sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$f" 2>/dev/null | head -n1 | sed 's#\\#/#g;s#//*#/#g;s#/$##'; }
+  r="${WORKOV_HOME:-}"; [ -n "$r" ] || r="$(_wv_j root)"; [ -n "$r" ] || r="$HOME/Workov"
+  case "$k" in hub|fleets) [ -n "${WORKOV_HOME:-}" ] || v="$(_wv_j "$k")" ;; esac
+  [ "$k" = root ] && { printf '%s' "$r"; return; }
+  printf '%s' "${v:-${r%/}/$k}"
+}
+# --hub: the NEUTRAL hub (default <data folder>/hub, ~/Workov/hub unless set): the dashboard, the router loop, the shared config and the auth token live in a folder
 # that belongs to no project and has no tickets. It is a git root (dashboard-server.py needs one) but is never listed in fleets.json.
 if [ "$HUB_MODE" = 1 ]; then
-  [ -n "$TARGET" ] || TARGET="${WV_HUB_DIR:-$HOME/Workov/hub}"
+  [ -n "$TARGET" ] || TARGET="${WV_HUB_DIR:-$(wv_loc hub)}"
   mkdir -p "$TARGET"
   if [ ! -e "$TARGET/.git" ]; then
     git -C "$TARGET" init -q
@@ -55,7 +65,7 @@ TARGET="$(cd "$TARGET" && pwd)"
 # a branch and opens a draft MR. A folder that already holds a fleet (specs/worker-fleet.config.json) is upgraded in place,
 # and --in-place keeps the old behaviour of installing straight into the given repo.
 if [ "$IN_PLACE" = 0 ] && { [ ! -f "$TARGET/specs/worker-fleet.config.json" ] || [ "${WV_ALWAYS_CLONE:-0}" = 1 ]; }; then
-  FLEETS_DIR="${WV_FLEETS_DIR:-$HOME/Workov/fleets}"
+  FLEETS_DIR="${WV_FLEETS_DIR:-$(wv_loc fleets)}"
   NAME="${WV_PROJECT_NAME:-$(basename "$TARGET")}"
   FOLDER="$(printf %s "$NAME" | sed -e "s/[^A-Za-z0-9._-]\{1,\}/-/g")"  # no spaces in the folder name: agents quote such paths badly
   HOME_DIR="$FLEETS_DIR/$FOLDER"
@@ -124,7 +134,7 @@ fi
 
 # 4. the Workov layer: overlay files, then patches (after setup, which regenerates agent files)
 cp -R "$HERE/overlay/." "$TARGET/"
-for p in agents worker dashboard agent-logs agent-roster decision-help dashboard-run dashboard-review dashboard-pause dashboard-overlay dashboard-fixes dashboard-insight dashboard-providers2 dashboard-connect dashboard-providers-page dashboard-providers-tab dashboard-providers-v2 dashboard-keystore dashboard-issue dashboard-answered dashboard-roster dashboard-readonly dashboard-router dashboard-mobile dashboard-theme dashboard-themes2 dashboard-polish named-tunnel tunnel-windows resource-rules ask-before-skip never-discard router-no-heavy delegate windows designer dashboard-claude dashboard-claude-account dashboard-cardfix telemetry-v2 dashboard-agentmodels dispatch-reliable failover dashboard-workers dashboard-workers2 worker-worktree land-branch dashboard-nav-chat dashboard-chat-theme chat-bridge dashboard-chat-web agent-steps dashboard-steps dashboard-processes retry-ticket projects-board project-context board-projects router-drafts-wait one-dashboard router-projects router-gate-skips fleet-stop-clean unique-prefix hub-guard neutral-sessions all-fleet-agents theme-andon-fix mockup-open-fix chat-no-snapshot chat-webview chat-noscroll chat-fixed writer-state autostart-writers timeline-all agents-live stages-v2 steps-other-project one-limit workers-count neutral-hub diff-lines models-list claude-runtime project-stage-actions stage-ui claude-steps telemetry-all-projects all-projects-views question-visible answer-visible plan-queue-label pre-plan-label board-loading timeline-loading writer-question stage-queue design-approval claude-worker-steps agy-worker-steps office-tab dashboard-sound dashboard-settings-layers gemini-runtime dashboard-project-fleet dashboard-agent-used dashboard-agent-roster-lite server-fast server-fast2; do ( cd "$TARGET" && node "$HERE/patches/$p.cjs" ); done
+for p in agents worker dashboard agent-logs agent-roster decision-help dashboard-run dashboard-review dashboard-pause dashboard-overlay dashboard-fixes dashboard-insight dashboard-providers2 dashboard-connect dashboard-providers-page dashboard-providers-tab dashboard-providers-v2 dashboard-keystore dashboard-issue dashboard-answered dashboard-roster dashboard-readonly dashboard-router dashboard-mobile dashboard-theme dashboard-themes2 dashboard-polish named-tunnel tunnel-windows resource-rules ask-before-skip never-discard router-no-heavy delegate windows designer dashboard-claude dashboard-claude-account dashboard-cardfix telemetry-v2 dashboard-agentmodels dispatch-reliable failover dashboard-workers dashboard-workers2 worker-worktree land-branch dashboard-nav-chat dashboard-chat-theme chat-bridge dashboard-chat-web agent-steps dashboard-steps dashboard-processes retry-ticket projects-board project-context board-projects router-drafts-wait one-dashboard router-projects router-gate-skips fleet-stop-clean unique-prefix hub-guard neutral-sessions all-fleet-agents theme-andon-fix mockup-open-fix chat-no-snapshot chat-webview chat-noscroll chat-fixed writer-state autostart-writers timeline-all agents-live stages-v2 steps-other-project one-limit workers-count neutral-hub diff-lines models-list claude-runtime project-stage-actions stage-ui claude-steps telemetry-all-projects all-projects-views question-visible answer-visible plan-queue-label pre-plan-label board-loading timeline-loading writer-question stage-queue design-approval claude-worker-steps agy-worker-steps office-tab dashboard-sound dashboard-settings-layers gemini-runtime dashboard-project-fleet workspace-groups dashboard-agent-used dashboard-agent-roster-lite server-fast server-fast2 tmzm-rebuild tmzm-workspace tmzm-rebuild2 tmzm-boardops tmzm-nav tmzm-nogit tmzm-nosystheme tmzm-projects-notickets tmzm-chat-desktop workov-home worker-no-agents; do ( cd "$TARGET" && node "$HERE/patches/$p.cjs" ); done
 
 # Register this project in the machine-wide fleet list: the one dashboard shows every project's tickets, and only one
 # worker runs at a time across them. WV_PROJECT_NAME overrides the display name (default: the folder name).
