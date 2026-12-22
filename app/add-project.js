@@ -1,7 +1,7 @@
 'use strict';
 // Adds a project from the app: asks for the repository, runs the bundled kit's install.sh (which ALWAYS clones it into a fleet
-// home under ~/Workov/fleets and registers it in fleets.json) and reports the result. The repository itself is never modified.
-// A project is never the hub: the dashboard and router live in the neutral hub (~/Workov/hub, install.sh --hub).
+// home under <data folder>/fleets and registers it in fleets.json) and reports the result. The repository itself is never modified.
+// A project is never the hub: the dashboard and router live in the neutral hub (<data folder>/hub, install.sh --hub).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 function kitDir(app) { return app.isPackaged ? path.join(process.resourcesPath, 'kit') : path.resolve(__dirname, '..'); }
 
 const slash = (p) => p.replace(/\\/g, '/');
+require('./workov-home').apply(); // WORKOV_HOME / WV_HUB_DIR / WV_FLEETS_DIR for install.sh (same answer main.js already exported)
 
 function registered(name) {
   try {

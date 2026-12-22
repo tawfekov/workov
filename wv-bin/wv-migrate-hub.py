@@ -2,15 +2,15 @@
 """Workov: move the fleet from "one project is the hub" to "a neutral hub, every project equal".
 
 Before: the dashboard, the router loop, the shared config/limits/models and the auth token live in ONE project's folder
-(installed in place in the owner's repo). After: they live in a neutral folder (default ~/Workov/hub) that belongs to no
+(installed in place in the owner's repo). After: they live in a neutral folder (default <data folder>/hub, data folder = ~/Workov unless ~/.workov/location.json says otherwise) that belongs to no
 project and has no tickets; that project becomes a normal one (a clone under ~/Workov/fleets/<name>), like every other.
 
   python wv-migrate-hub.py                       # --dry (default): lists exactly what would be done, changes nothing
   python wv-migrate-hub.py --apply               # does it
   python wv-migrate-hub.py --rollback <backup>   # puts hub.json / fleets.json / the app config back from a backup folder
 
-Options: --old-hub <dir> (default: root in ~/.workov/hub.json)   --new-hub <dir> (default ~/Workov/hub)
-         --project-name <name> (default: its name in fleets.json)   --project-clone <dir> (default ~/Workov/fleets/<name>)
+Options: --old-hub <dir> (default: root in ~/.workov/hub.json)   --new-hub <dir> (default <data folder>/hub, data folder = ~/Workov unless ~/.workov/location.json says otherwise)
+         --project-name <name> (default: its name in fleets.json)   --project-clone <dir> (default <data folder>/fleets/<name>)
          --origin <url> (default: origin of the old hub)   --branch <name> (default: the branch checked out in the old hub)
          --app-config <file> (the Workeve app's config.json: its "fleet" is pointed at the new hub; default: untouched)
          --home <dir> (default: the user home; tests use a scratch one)   --no-fetch   --allow-running
@@ -21,6 +21,24 @@ stop / start steps instead. The old hub folder is never modified (it is only rea
 """
 import argparse, datetime, json, os, re, shutil, socket, subprocess, sys
 from pathlib import Path
+
+
+def _wv_loc(key="root", home=None):
+    """Where the Workov data lives: env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov. key: root | hub | fleets | router
+    (WV_HUB_DIR / WV_FLEETS_DIR / WV_ROUTER_HOME and the optional hub / fleets keys of location.json override just that folder)."""
+    import json as _j
+    env = {} if home else os.environ
+    h = Path(home) if home else Path.home()
+    try:
+        c = _j.loads((h / ".workov" / "location.json").read_text(encoding="utf-8-sig"))
+        c = c if isinstance(c, dict) else {}
+    except Exception:
+        c = {}
+    root = str(env.get("WORKOV_HOME") or c.get("root") or (h / "Workov")).replace("\\", "/").rstrip("/")
+    if key == "root":
+        return root
+    own = env.get({"hub": "WV_HUB_DIR", "fleets": "WV_FLEETS_DIR", "router": "WV_ROUTER_HOME"}[key]) or (c.get(key) if key != "router" and not env.get("WORKOV_HOME") else "")
+    return str(own or (root + "/" + key)).replace("\\", "/").rstrip("/")
 
 # what makes a folder a hub / a project's fleet tooling (copied, never tickets / history / ledger / worktrees)
 TOOL_DIRS = [".claude/scripts", ".claude/dashboard", ".claude/agents", ".claude/skills", ".opencode", ".agents/skills"]
@@ -278,19 +296,19 @@ def main():
         return rollback(Path(a.rollback), wdir, a)
 
     hubjson = jread(wdir / "hub.json", {}) or {}
-    if not a.old_hub and norm(hubjson.get("root", "")) == norm(a.new_hub or (home / "Workov" / "hub")):
+    if not a.old_hub and norm(hubjson.get("root", "")) == norm(a.new_hub or _wv_loc("hub", home)):
         print("already migrated: hub.json points at the neutral hub %s. Nothing to do (pass --old-hub <folder> to repeat a step)." % slash(hubjson.get("root", "")))
         return 0
     old = Path(slash(a.old_hub or hubjson.get("root", "")))
     if not str(old) or not (old / "specs" / "worker-fleet.config.json").is_file():
         print("error: the current hub (%s) has no specs/worker-fleet.config.json; pass --old-hub" % old, file=sys.stderr)
         return 2
-    new = Path(slash(a.new_hub or (home / "Workov" / "hub")))
+    new = Path(slash(a.new_hub or _wv_loc("hub", home)))
     fleets = jread(wdir / "fleets.json", [])
     fleets = fleets if isinstance(fleets, list) else []
     entry = next((f for f in fleets if isinstance(f, dict) and norm(f.get("root", "")) == norm(old)), None)
     name = a.project_name or (entry or {}).get("name") or old.name
-    clone = Path(slash(a.project_clone or (home / "Workov" / "fleets" / re.sub(r"[^A-Za-z0-9._-]+", "-", name))))  # no spaces in the folder name
+    clone = Path(slash(a.project_clone or (_wv_loc("fleets", home) + "/" + re.sub(r"[^A-Za-z0-9._-]+", "-", name))))  # no spaces in the folder name
     port = int(hubjson.get("port") or ((jread(old / "specs" / "worker-fleet.config.json", {}).get("dashboard") or {}).get("port")) or 3080)
     if norm(new) == norm(old):
         print("error: the new hub must be a different folder from the old one", file=sys.stderr)

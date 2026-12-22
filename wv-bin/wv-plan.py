@@ -13,6 +13,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+
+def _wv_loc(key="root", home=None):
+    """Where the Workov data lives: env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov. key: root | hub | fleets | router
+    (WV_HUB_DIR / WV_FLEETS_DIR / WV_ROUTER_HOME and the optional hub / fleets keys of location.json override just that folder)."""
+    import json as _j
+    env = {} if home else os.environ
+    h = Path(home) if home else Path.home()
+    try:
+        c = _j.loads((h / ".workov" / "location.json").read_text(encoding="utf-8-sig"))
+        c = c if isinstance(c, dict) else {}
+    except Exception:
+        c = {}
+    root = str(env.get("WORKOV_HOME") or c.get("root") or (h / "Workov")).replace("\\", "/").rstrip("/")
+    if key == "root":
+        return root
+    own = env.get({"hub": "WV_HUB_DIR", "fleets": "WV_FLEETS_DIR", "router": "WV_ROUTER_HOME"}[key]) or (c.get(key) if key != "router" and not env.get("WORKOV_HOME") else "")
+    return str(own or (root + "/" + key)).replace("\\", "/").rstrip("/")
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import importlib.util
@@ -198,7 +216,7 @@ def _wait_visible(num, seconds=40):
 def main():
     """one pass at a time across every caller (router loop, dashboard autostart): a lock file, stale after 3 minutes"""
     import time
-    lock = Path.home() / "Workov" / "wv-plan.lock"
+    lock = Path(_wv_loc("root")) / "wv-plan.lock"
     try:
         if lock.exists() and time.time() - lock.stat().st_mtime > 180:
             lock.unlink()

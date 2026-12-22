@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wv-plan-queue.py   plan the tickets of ~/Workov/plan-queue.json one at a time, each when an agent slot is free.
+"""wv-plan-queue.py   plan the tickets of <data folder>/plan-queue.json (default ~/Workov) one at a time, each when an agent slot is free.
 
 The queue is a JSON list of {"root": <fleet folder>, "ticket": "NNN-slug", "brief": "job/briefs/NNN.md"}. A writer (plan.cjs) takes an
 agent slot like a worker, so this waits until the hub's slots (wv-sessions.py: pool_cap - slots_used) leave room, runs plan.cjs for the
@@ -14,11 +14,29 @@ import sys
 import time
 from pathlib import Path
 
+
+def _wv_loc(key="root", home=None):
+    """Where the Workov data lives: env WORKOV_HOME, else "root" in ~/.workov/location.json, else ~/Workov. key: root | hub | fleets | router
+    (WV_HUB_DIR / WV_FLEETS_DIR / WV_ROUTER_HOME and the optional hub / fleets keys of location.json override just that folder)."""
+    import json as _j
+    env = {} if home else os.environ
+    h = Path(home) if home else Path.home()
+    try:
+        c = _j.loads((h / ".workov" / "location.json").read_text(encoding="utf-8-sig"))
+        c = c if isinstance(c, dict) else {}
+    except Exception:
+        c = {}
+    root = str(env.get("WORKOV_HOME") or c.get("root") or (h / "Workov")).replace("\\", "/").rstrip("/")
+    if key == "root":
+        return root
+    own = env.get({"hub": "WV_HUB_DIR", "fleets": "WV_FLEETS_DIR", "router": "WV_ROUTER_HOME"}[key]) or (c.get(key) if key != "router" and not env.get("WORKOV_HOME") else "")
+    return str(own or (root + "/" + key)).replace("\\", "/").rstrip("/")
+
 HOME = Path.home()
 HERE = Path(__file__).resolve().parent
-QUEUE = HOME / "Workov" / "plan-queue.json"
-DONE = HOME / "Workov" / "plan-queue.done.json"
-LOCK = HOME / "Workov" / "plan-queue.lock"
+QUEUE = Path(_wv_loc("root")) / "plan-queue.json"
+DONE = Path(_wv_loc("root")) / "plan-queue.done.json"
+LOCK = Path(_wv_loc("root")) / "plan-queue.lock"
 
 _spec = importlib.util.spec_from_file_location("wv_sessions", HERE / "wv-sessions.py")
 ss = importlib.util.module_from_spec(_spec)
