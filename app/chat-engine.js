@@ -8,13 +8,26 @@ const path = require('node:path');
 let sdkPromise = null;
 const sdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
 
-// Sessions the fleet started itself (a worker, planner, designer or reviewer runs `claude -p`, which records entrypoint "sdk-cli") are not chats.
+// Sessions the fleet started itself (a worker, planner, designer or reviewer runs `claude -p`) are not chats. The entrypoint cannot tell them apart
+// from a chat (the app's own chat records "sdk-cli" or "sdk-ts" too), but a fleet run always starts with its ticket prompt.
 // The chat list of a project folder hides them; the list of a ticket worktree (a linked git worktree) shows them, so a ticket's agent sessions live there.
+const FLEET_PROMPT = /^\s*(Review ticket\b|Write the ticket\b|Build ticket \d{3}\b|Design the\b[^\n]*\bticket\b)|specs\/tickets\/\d{3}-[^\s`]*[\s\S]{0,200}job\/briefs\//;
 function fleetSession(dir, id) {
   try {
     const f = path.join(require('node:os').homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), String(id) + '.jsonl');
     const fd = fs.openSync(f, 'r');
-    try { const b = Buffer.alloc(32768), n = fs.readSync(fd, b, 0, b.length, 0); return /"entrypoint"\s*:\s*"sdk-cli"/.test(b.toString('utf8', 0, n)); } finally { fs.closeSync(fd); }
+    try {
+      const b = Buffer.alloc(65536), n = fs.readSync(fd, b, 0, b.length, 0);
+      for (const line of b.toString('utf8', 0, n).split('\n')) {
+        if (!line.includes('"type":"user"')) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        if (o.isMeta) continue;
+        const c = o.message && o.message.content;
+        const t = typeof c === 'string' ? c : (Array.isArray(c) ? c.filter((x) => x && x.type === 'text').map((x) => x.text).join(' ') : '');
+        return FLEET_PROMPT.test(t.slice(0, 600));
+      }
+      return false;
+    } finally { fs.closeSync(fd); }
   } catch { return false; }
 }
 function linkedWorktree(dir) { try { return fs.statSync(path.join(dir, '.git')).isFile(); } catch { return false; } }
