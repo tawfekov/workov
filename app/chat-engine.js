@@ -181,7 +181,8 @@ function createEngine({ send: out, cwd, claudePath }) {
     },
     async say({ text, files }) {
       const run = cur;
-      if (!run.running) await start(run, state.sessionId || undefined);
+      // starting takes a moment (the SDK loads first): a second send in that gap must wait for the same start, not start a second process that would stream every message twice
+      if (!run.running) await (run.starting || (run.starting = start(run, state.sessionId || undefined).finally(() => { run.starting = null; })));
       const uuid = require('node:crypto').randomUUID();
       const it = { uuid, text, files: files || [] };
       if (run.turnActive) { run.held.push(it); emit(run, 'queued', { uuid, text, files: it.files.map((f) => String(f).split(/[\/]/).pop()) }); return uuid; }
