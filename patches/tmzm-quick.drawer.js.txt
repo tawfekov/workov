@@ -1,0 +1,14 @@
+(function () {
+  var top = document.getElementById('z-ds-top'), row = top && top.querySelector('.z-row'), close = document.getElementById('drawer-close');
+  if (!row || !close || document.getElementById('wv-dr-min')) return;
+  var key = 'wv-dr-details', on = false;
+  try { on = localStorage.getItem(key) === '1'; } catch (e) { /* default: compact */ }
+  var b = document.createElement('button');
+  b.type = 'button'; b.id = 'wv-dr-min'; b.className = 'z-btn z-ghost z-sm';
+  b.title = 'Show or hide the progress steps and status text';
+  b.innerHTML = '<svg class="z-i" aria-hidden="true"><use href="#zi-chev"/></svg>';
+  function apply() { top.classList.toggle('wv-min', !on); b.setAttribute('aria-expanded', on ? 'true' : 'false'); b.setAttribute('aria-label', on ? 'Hide ticket details' : 'Show ticket details'); }
+  b.addEventListener('click', function () { on = !on; try { localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* not saved */ } apply(); });
+  row.insertBefore(b, close);
+  apply();
+})();
