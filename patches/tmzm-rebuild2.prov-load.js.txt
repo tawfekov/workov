@@ -1,0 +1,151 @@
+        // tmzm-rebuild2: explicit loading, empty and error states; the three requests run together with a time limit
+        function statusLine(kind, text) {
+          var s = $('pvp-status');
+          if (!s) return;
+          s.hidden = !text;
+          s.className = 'z-pvstatus' + (kind ? ' z-' + kind : '');
+          s.textContent = text || '';
+        }
+        function skeleton() {
+          var g = $('pvp-grid');
+          g.textContent = '';
+          g.setAttribute('aria-busy', 'true');
+          for (var i = 0; i < 6; i++) {
+            var c = el('div', 'pvp-card pvp-skel');
+            c.append(el('div', 'pvp-sk a'), el('div', 'pvp-sk b'), el('div', 'pvp-sk c'));
+            g.append(c);
+          }
+        }
+        function apiT(path, ms) {
+          var ctl = new AbortController();
+          var timer = setTimeout(function () {
+            ctl.abort();
+          }, ms);
+          return fetch(path, { headers: getAuthHeaders(), signal: ctl.signal })
+            .then(function (res) {
+              if (res.status === 401) {
+                openAuthModal();
+                throw new Error('Not signed in');
+              }
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              return res.json();
+            })
+            .finally(function () {
+              clearTimeout(timer);
+            });
+        }
+        function problem(title, text, label, fn) {
+          var g = $('pvp-grid');
+          g.textContent = '';
+          g.removeAttribute('aria-busy');
+          var box = el('div', 'pvp-empty z-state z-error');
+          box.append(el('p', 'pvp-empty-t', title), el('p', '', text));
+          if (fn) {
+            var r = el('button', 'btn btn-sm z-btn z-pri', label);
+            r.type = 'button';
+            r.onclick = fn;
+            box.append(r);
+          }
+          g.append(box);
+          $('pvp-more').hidden = true;
+        }
+        var loadSeq = 0;
+        async function load(force) {
+          var seq = ++loadSeq;
+          var t0 = Date.now();
+          if (!state.loaded) skeleton();
+          statusLine('loading', 'Loading providers\u2026');
+          var tick = setInterval(function () {
+            var s = Math.round((Date.now() - t0) / 1000);
+            statusLine('loading', 'Loading providers\u2026 ' + s + ' s. The first load asks the model catalogue and can take up to a minute.');
+          }, 1000);
+          try {
+            var res = await Promise.all([
+              apiT('/api/wv/catalog' + (force ? '?refresh=1' : ''), 90000),
+              apiT('/api/wv/providers', 90000),
+              apiT('/api/wv/claude', 30000).catch(function () {
+                return null;
+              }),
+              apiT('/api/telemetry?window=today', 30000).catch(function () {
+                return null;
+              }),
+            ]);
+            if (seq !== loadSeq) return;
+            var c = res[0],
+              p = res[1];
+            state.claude = res[2];
+            state.today = res[3];
+            state.cat = c.providers || [];
+            state.connected = c.connected || [];
+            state.models = p.models || [];
+            state.roles = p.roles || [];
+            state.planner = p.planner || { runtime: 'claude', claude: 'sonnet' };
+            state.loaded = true;
+            $('pvp-sub').textContent = state.connected.length + ' connected' + (c.stale ? ' \u00b7 offline list (the catalogue could not be refreshed)' : '');
+            $('pvp-count').textContent = state.cat.length;
+            statusLine(c.stale ? 'warn' : '', c.stale ? 'Showing the saved provider list: the live catalogue could not be reached.' : '');
+            renderPlanner();
+            renderGrid();
+            renderRoles();
+          } catch (e) {
+            if (seq !== loadSeq) return;
+            statusLine('', '');
+            var timeout = e && e.name === 'AbortError';
+            problem(
+              timeout ? 'The provider list did not answer in time.' : e.message === 'Not signed in' ? 'Sign in to see the providers.' : 'Could not load the providers.',
+              timeout ? 'The hub did not reply within 90 seconds. It may be busy or offline.' : e.message === 'Not signed in' ? 'The provider list needs the dashboard PIN.' : String(e && e.message ? e.message : e) + '.',
+              e.message === 'Not signed in' ? 'Sign in' : 'Try again',
+              e.message === 'Not signed in'
+                ? function () {
+                    openAuthModal();
+                  }
+                : function () {
+                    load(true);
+                  },
+            );
+          } finally {
+            clearInterval(tick);
+          }
+        }
+        function renderRoles() {
+          var box = $('pvp-roles-body');
+          if (!box) return;
+          box.textContent = '';
+          var rows = state.roles || [];
+          if (!rows.length) {
+            box.append(el('p', 'z-muted', 'No roles are configured yet.'));
+            return;
+          }
+          var cost = (state.today && state.today.byRole) || {};
+          var t = el('table', 'z-tb');
+          var hd = t.createTHead().insertRow();
+          ['Role', 'Runs on', 'Model', 'Cost today'].forEach(function (x, i) {
+            var th = document.createElement('th');
+            th.scope = 'col';
+            th.textContent = x;
+            if (i === 3) th.className = 'r';
+            hd.append(th);
+          });
+          var tb = t.createTBody();
+          rows.forEach(function (r) {
+            var tr = tb.insertRow();
+            var rt = r.runtime || state.harness || 'claude';
+            var prov = rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : String(r.model || '').split('/')[0] || rt;
+            var mod = rt === 'claude' ? 'Claude ' + (r.claude || '') : rt === 'gemini' ? r.gemini || '' : String(r.model || '').slice(String(r.model || '').split('/')[0].length + 1);
+            var name = String(r.role || '');
+            tr.insertCell().textContent = name.charAt(0).toUpperCase() + name.slice(1);
+            tr.insertCell().textContent = prov;
+            var mc = tr.insertCell();
+            mc.textContent = mod;
+            mc.className = 'z-mono';
+            var cc = tr.insertCell();
+            cc.className = 'r z-mono';
+            cc.textContent = cost[name] && typeof cost[name].cost === 'number' ? '$' + cost[name].cost.toFixed(2) : '\u2013';
+          });
+          var w = el('div', 'z-tw');
+          w.append(t);
+          box.append(w);
+          var note = el('p', 'z-muted z-note', 'To change a role, open the Agents & planner tab.');
+          box.append(note);
+        }
+

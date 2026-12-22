@@ -1,0 +1,286 @@
+<script id="tmzm-ws-js">
+(function () {
+  'use strict';
+  var tab = document.getElementById('tab-workspace'), frame = document.getElementById('wsx-frame'), wsx = document.getElementById('wsx');
+  if (!tab || !frame) return;
+  var shell = window.fleetShell, pending = null, ready = false, ctx = {}, root = { project: '', wt: '', path: '' };
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem('wvws.' + k); if (v === null) localStorage.removeItem('wvws.' + k); else localStorage.setItem('wvws.' + k, v); } catch (e) { return null; } }
+  function tok() { try { return localStorage.getItem('worker_fleet_token') || ''; } catch (e) { return ''; } }
+  function el(tag, cls, text, parent) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (parent) parent.append(n); return n; }
+  try { if (typeof VIEW_HASH !== 'undefined') { VIEW_HASH.workspace = 'workspace'; HASH_VIEW.workspace = 'workspace'; } } catch (e) { /* hash only */ }
+
+  // ---- layout: the dashboard bar above, the page fills the rest. The page itself never scrolls while this tab is open.
+  function isOn() { return tab.classList.contains('active'); }
+  function fit() {
+    if (!isOn()) return;
+    window.scrollTo(0, 0);
+    var top = tab.getBoundingClientRect().top, nav = document.getElementById('views'), bottom = nav && getComputedStyle(nav).position === 'fixed' ? nav.offsetHeight : 0;
+    wsx.style.height = Math.max(360, innerHeight - Math.max(0, top) - bottom) + 'px';
+    wsx.classList.toggle('no-chat', !chatOn || innerWidth <= 1100);
+  }
+  function syncTab() {
+    var on = isOn(); document.documentElement.classList.toggle('wvws-tab', on);
+    if (on) { fit(); startChatView(); }
+  }
+  ['resize', 'scroll', 'hashchange', 'visibilitychange', 'blur'].forEach(function (ev) { window.addEventListener(ev, function () { clearTimeout(syncTab.t); syncTab.t = setTimeout(syncTab, ev === 'scroll' ? 0 : 60); }); });
+  new MutationObserver(function () { syncTab(); }).observe(tab, { attributes: true, attributeFilter: ['class'] });
+
+  // ---- frame
+  var msg = document.getElementById('wsx-msg');
+  function showMsg(h, p) { document.getElementById('wsx-msg-h').textContent = h; document.getElementById('wsx-msg-p').textContent = p; msg.hidden = false; frame.hidden = true; }
+  function probe() {
+    return fetch('/api/ws/projects', { headers: tok() ? { Authorization: 'Bearer ' + tok() } : {} }).then(function (r) {
+      if (r.status === 404 || r.status === 405) return 'restart';
+      if (r.status === 401 || r.status === 403) return 'auth';
+      return r.ok ? 'ok' : 'err';
+    }).catch(function () { return 'down'; });
+  }
+  function ensureFrame(spec) {
+    probe().then(function (st) {
+      if (st === 'restart') { showMsg('Restart the dashboard server', 'This dashboard server was started before the Workspace was installed, so it does not know the /api/ws routes yet (that is the 404). Close and reopen Workov, or restart the dashboard server, then press Try again.'); return; }
+      if (st === 'down') { showMsg('Cannot reach the dashboard server', 'Check that Workov is running, then press Try again.'); return; }
+      if (st === 'auth') { showMsg('Sign in first', 'The workspace needs the dashboard token. Use the Sign in button of the dashboard, then press Try again.'); try { if (typeof openAuthModal === 'function') openAuthModal(); } catch (x) { /* none */ } return; }
+      if (st === 'err') { showMsg('The workspace could not start', 'The server answered with an error. Press Try again, or check the dashboard server log.'); return; }
+      msg.hidden = true; frame.hidden = false; loadFrame(spec);
+    });
+  }
+  document.getElementById('wsx-retry').addEventListener('click', function () { ensureFrame(pending); });
+  function loadFrame(spec) {
+    var q = new URLSearchParams(); if (spec && spec.project) { q.set('project', spec.project); q.set('wt', spec.wt || ''); if (spec.file) { q.set('file', spec.file); if (spec.line) q.set('line', spec.line); } }
+    if (frame.getAttribute('src') === 'about:blank') { ready = false; frame.src = '/api/ws/app/index.html' + (q.toString() ? '?' + q : ''); }
+    else if (spec && spec.project) { if (ready) frame.contentWindow.postMessage({ type: 'ws-open', project: spec.project, wt: spec.wt || '', file: spec.file || '', line: spec.line || 0 }, location.origin); else pending = spec; }
+  }
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data) return; var d = e.data;
+    if (d.type === 'ws-ready') { ready = true; if (pending) { frame.contentWindow.postMessage({ type: 'ws-open', project: pending.project, wt: pending.wt || '', file: pending.file || '', line: pending.line || 0 }, location.origin); pending = null; } }
+    else if (d.type === 'ws-root') { root = { project: d.project, wt: d.wt, path: d.path }; setFolder(); }
+    else if (d.type === 'ws-context') { ctx = d; paintCtx(); }
+    else if (d.type === 'ws-clipboard' && typeof d.text === 'string' && d.text.length < 2000000) {
+      // the iframe could not write the clipboard itself: use the desktop app's bridge when it has one, else this page's own permission
+      try { if (window.fleetShell && typeof window.fleetShell.clipboardWrite === 'function') window.fleetShell.clipboardWrite(d.text); else navigator.clipboard.writeText(d.text); } catch (x) { /* no clipboard */ }
+    }
+    else if (d.type === 'ws-need-auth') { try { if (typeof openAuthModal === 'function') openAuthModal(); } catch (x) { /* no modal */ } }
+    else if (d.type === 'ws-chat-toggle') toggleChat();
+    else if (d.type === 'ws-open-ticket') { try { if (window.wvOpenForeign) window.wvOpenForeign(String(d.project || ''), String(d.id || '')); else location.hash = '#ticket/' + encodeURIComponent(String(d.id || '')); } catch (x) { location.hash = '#ticket/' + encodeURIComponent(String(d.id || '')); } }
+  });
+  window.wvWorkspace = {
+    open: function (project, wt, file, line) { var spec = { project: project, wt: wt || '', file: file || '', line: line || 0 }; pending = spec; if (window.switchMainTab) switchMainTab('workspace'); if (frame.getAttribute('src') !== 'about:blank' && ready) { frame.contentWindow.postMessage({ type: 'ws-open', project: spec.project, wt: spec.wt, file: spec.file, line: spec.line }, location.origin); pending = null; } },
+    editor: openEditor
+  };
+
+  // ---- chat column: in the desktop app the chat is a <webview> element INSIDE this page's column (a real part of the page, like the Chat tab's),
+  // so normal CSS stacking lets every menu, popover and dialog draw above it and the chat never has to hide. It is created once, on the first visit,
+  // and then only kept: collapsing the column or leaving the tab hides the column with CSS, the webview keeps running (never reloaded).
+  // A browser gets the chat iframe when the link allows it. (The webview must live here, in the parent page: an iframe cannot host one.)
+  var host = document.getElementById('wsx-chat-host'), chatOn = store('chat') !== '0', webFrame = null, wv = null, ph = null, er = null;
+  function skeleton() {
+    ph = el('div', 'wsx-chat-ph', null, host); ph.setAttribute('role', 'status'); ph.setAttribute('aria-label', 'Loading the chat');
+    ['wsx-ph-t', 'wsx-ph-b', 'wsx-ph-b wsx-ph-s', 'wsx-ph-b', 'wsx-ph-c'].forEach(function (c) { el('i', c, null, ph); });
+    er = el('div', 'wsx-chat-err', null, host); er.hidden = true; er.setAttribute('role', 'alert'); el('b', '', 'The chat could not be loaded.', er); el('span', '', '', er);
+    var rt = el('button', 'z-btn', 'Try again', er); rt.type = 'button'; rt.addEventListener('click', function () { er.hidden = true; ph.hidden = false; booted = false; try { wv.reload(); } catch (x) { /* gone */ } armPh(); });
+  }
+  var phT = 0, booted = false, themeSent = false, sentFolder = '';
+  function armPh() { clearTimeout(phT); phT = setTimeout(donePh, 3500); }   // fail-safe: the cover never outlives 3.5 s, whatever the guest does
+  function donePh(fail) { clearTimeout(phT); if (ph) ph.hidden = true; if (er) { er.hidden = !fail; if (fail) er.querySelector('span').textContent = fail; } }
+  function pushTheme() { try { if (window.wvPushChatTheme) window.wvPushChatTheme(); } catch (x) { /* no theme bridge */ } }
+  function startChatView() {
+    if (wv || !shell || !shell.chatFolder || !host) return;
+    skeleton();
+    wv = document.createElement('webview'); wv.id = 'wsx-chat-webview'; wv.setAttribute('src', 'about:blank'); wv.setAttribute('aria-label', 'Chat');   // the app decides what it loads (its own chat page, its own preload)
+    // the view itself is never hidden or collapsed while it loads (a hidden webview does not finish loading): the themed cover sits on top of it
+    host.insertBefore(wv, host.firstChild);
+    // Nothing here re-renders the chat: the theme is handed over once (the app also sends it itself after every load), the folder is sent only when
+    // it changed, and the loading cover only belongs to the FIRST load (a later loading event never flashes the skeleton over a working chat).
+    wv.addEventListener('dom-ready', function () { if (!themeSent) { themeSent = true; pushTheme(); } donePh(); setFolder(); });
+    ['did-finish-load', 'did-stop-loading'].forEach(function (k) { wv.addEventListener(k, function () { booted = true; donePh(); }); });
+    wv.addEventListener('did-start-loading', function () { if (ph && !booted) { ph.hidden = false; er.hidden = true; armPh(); } });
+    wv.addEventListener('did-fail-load', function (e) { if (e && e.isMainFrame !== false && e.errorCode !== -3) donePh((e.errorDescription || 'Load error') + (e.errorCode ? ' (' + e.errorCode + ')' : '')); });
+    wv.addEventListener('render-process-gone', function () { donePh('The chat view stopped. '); });
+    armPh();
+  }
+  // ---- chat column width: drag the thin handle on its left edge (the bottom panel's handle, turned 90 degrees).
+  // 300-720 px, never so wide that the editor (what is left of the page) drops under 360 px; saved as 'cw'; the saved width is also applied before first paint
+  // (a tiny script in the markup). The webview and the workspace frame both swallow pointer events, so a transparent shield covers the page while dragging.
+  var CW = { min: 300, max: 720, def: 372, editorMin: 360, rail: 44 };
+  function leftW() { var v = parseInt(store('sw'), 10); return v >= 200 && v <= 600 ? v : 288; }
+  function cwLimit() { return Math.max(CW.min, Math.min(CW.max, (wsx.clientWidth || innerWidth) - CW.rail - leftW() - CW.editorMin)); }
+  function cwPref() { var v = parseInt(store('cw'), 10); return v >= CW.min && v <= CW.max ? v : CW.def; }
+  function curCW() { var v = parseInt(wsx.style.getPropertyValue('--wsx-cw'), 10); return v > 0 ? v : CW.def; }
+  function applyCW(px, save) {
+    var w = Math.round(Math.max(CW.min, Math.min(cwLimit(), px)));
+    wsx.style.setProperty('--wsx-cw', w + 'px');
+    var g = document.getElementById('wsx-grip'); if (g) { g.setAttribute('aria-valuenow', String(w)); g.setAttribute('aria-valuemax', String(cwLimit())); g.setAttribute('aria-valuetext', w + ' pixels'); }
+    if (save) store('cw', w === CW.def ? null : String(w));
+    return w;
+  }
+  (function initGrip() {
+    var g = document.getElementById('wsx-grip'), sh = document.getElementById('wsx-shield'); if (!g || !sh) return;
+    g.setAttribute('aria-valuemin', String(CW.min)); applyCW(cwPref(), false);
+    var drag = null, lastX = null, html = document.documentElement;
+    function end() {
+      if (!drag) return; var id = drag.id; if (drag.raf) cancelAnimationFrame(drag.raf); if (lastX != null) applyCW(wsx.getBoundingClientRect().right - lastX, false); drag = null; lastX = null;
+      g.classList.remove('drag'); sh.hidden = true; html.classList.remove('wvws-drag');
+      try { if (g.hasPointerCapture(id)) g.releasePointerCapture(id); } catch (x) { /* gone */ }
+      store('cw', curCW() === CW.def ? null : String(curCW()));
+    }
+    g.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault(); drag = { id: e.pointerId, raf: 0 }; try { g.setPointerCapture(e.pointerId); } catch (x) { /* not capturable */ }
+      g.classList.add('drag'); sh.hidden = false; html.classList.add('wvws-drag'); g.focus({ preventScroll: true });
+    });
+    // the shield sits above the frame and the webview, so the moves arrive here whatever is under the pointer
+    function move(e) {
+      if (!drag) return; lastX = e.clientX;
+      if (drag.raf) return; drag.raf = requestAnimationFrame(function () { if (!drag) return; drag.raf = 0; if (lastX != null) applyCW(wsx.getBoundingClientRect().right - lastX, true); });
+    }
+    g.addEventListener('pointermove', move); sh.addEventListener('pointermove', move);
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (k) { g.addEventListener(k, end); });
+    sh.addEventListener('pointerup', end); sh.addEventListener('pointercancel', end);
+    // the workspace frame is dragging ITS handle: this shield (above the chat webview) forwards the pointer to it, so the drag never sticks over the chat
+    var proxy = false;
+    function pend2() { if (!proxy) return; proxy = false; sh.hidden = true; html.classList.remove('wvws-drag'); try { frame.contentWindow.postMessage({ type: 'ws-drag-end' }, location.origin); } catch (x) { /* gone */ } }
+    sh.addEventListener('pointermove', function (e) { if (proxy) frame.contentWindow.postMessage({ type: 'ws-drag-move', x: e.clientX - frame.getBoundingClientRect().left }, location.origin); });
+    sh.addEventListener('pointerup', pend2); sh.addEventListener('pointercancel', pend2);
+    window.addEventListener('message', function (e) { if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data || e.data.type !== 'ws-drag') return; if (e.data.on) { proxy = true; sh.hidden = false; html.classList.add('wvws-drag'); } else if (proxy) { proxy = false; sh.hidden = true; html.classList.remove('wvws-drag'); } });
+    window.addEventListener('blur', end);
+    g.addEventListener('dblclick', function () { applyCW(CW.def, true); });
+    g.addEventListener('keydown', function (e) {
+      var c = curCW();
+      if (e.key === 'ArrowLeft') c += 16; else if (e.key === 'ArrowRight') c -= 16; else if (e.key === 'Home' || e.key === 'End' || e.key === 'Enter') c = CW.def; else return;
+      e.preventDefault(); applyCW(c, true);
+    });
+    window.addEventListener('resize', function () { clearTimeout(applyCW.t); applyCW.t = setTimeout(function () { applyCW(cwPref(), false); }, 30); });
+    // the workspace frame saves its own side bar width: re-check the room whenever it may have changed
+    window.addEventListener('storage', function (e) { if (e.key === 'wvws.sw') applyCW(cwPref(), false); });
+  })();
+  function toggleChat() {
+    chatOn = !chatOn; store('chat', chatOn ? '1' : '0');
+    var c = document.getElementById('wsx-chat-collapse'), o = document.getElementById('wsx-chat-open'); if (c) c.setAttribute('aria-expanded', chatOn ? 'true' : 'false'); if (o) o.setAttribute('aria-expanded', chatOn ? 'true' : 'false');
+    fit();
+    requestAnimationFrame(function () { fit(); if (chatOn) { var f = wv || host.querySelector('iframe'); if (f && f.focus) f.focus(); } else if (o) o.focus(); });
+  }
+  (function () { var c = document.getElementById('wsx-chat-collapse'), o = document.getElementById('wsx-chat-open'); if (c) c.addEventListener('click', toggleChat); if (o) o.addEventListener('click', toggleChat); if (c) c.setAttribute('aria-expanded', chatOn ? 'true' : 'false'); if (o) o.setAttribute('aria-expanded', chatOn ? 'true' : 'false'); })();
+  function setFolder() {
+    var t = document.getElementById('wsx-folder-txt'), box = document.getElementById('wsx-folder'), name = root.project ? root.project + (root.wt ? ' / ' + root.wt : '') : 'no folder yet';
+    t.textContent = name; box.title = (root.path || '') + (stText ? '\n' + stText : '');
+    if (shell && shell.chatFolder && root.path) {
+      if (root.path === sentFolder) return;   // already told the app: asking again can only restart the conversation for nothing
+      sentFolder = root.path; var asked = root.path;
+      shell.chatFolder(asked).then(function (r) { st(r ? 'follows the project' : 'folder not changed'); }).catch(function () { if (sentFolder === asked) sentFolder = ''; st('folder not changed'); });
+    }
+    else if (shell && root.path) st('rebuild the app to follow the folder');
+  }
+  var stText = '';
+  function st(msg) { stText = msg; var s = document.getElementById('wsx-chat-st'), b = document.getElementById('wsx-folder'); if (s) s.textContent = msg; if (b) b.title = (root.path || '') + (msg ? '\n' + msg : ''); }
+  var dismissed = {};
+  var ctxSig = null;
+  function paintCtx(force) {
+    var sig = JSON.stringify([ctx.file || '', ctx.line || 0, ctx.selection || '', ctx.changed || 0, Object.keys(dismissed).sort()]);
+    if (!force && sig === ctxSig) return;   // same chips as now: keep the nodes (the 8 s status poll must not rebuild them)
+    ctxSig = sig;
+    var c = document.getElementById('wsx-ctx'); c.replaceChildren();
+    function chip(key, label, text, title) {
+      if (dismissed[key]) return;
+      var w = el('span', 'wsx-cc', null, c), a = el('button', 'wsx-cc-a', null, w); a.type = 'button'; a.title = title || 'Add to the message'; el('span', '', label, a);
+      a.addEventListener('click', function () { attach(text); w.classList.add('on'); });
+      var x = el('button', 'wsx-cc-x', null, w); x.type = 'button'; x.setAttribute('aria-label', 'Remove ' + label); x.title = 'Remove';
+      var u = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); u.setAttribute('class', 'z-i'); u.setAttribute('aria-hidden', 'true'); var us = document.createElementNS('http://www.w3.org/2000/svg', 'use'); us.setAttribute('href', '#zi-x'); u.append(us); x.append(u);
+      x.addEventListener('click', function () { dismissed[key] = true; paintCtx(true); });
+    }
+    if (ctx.file) {
+      var where = ctx.file + (ctx.line ? ':' + ctx.line : '');
+      if (ctx.selection) chip('sel:' + ctx.file + ':' + ctx.selection.length, 'Selection in ' + ctx.file.split('/').pop(), 'About ' + where + ':\n```\n' + ctx.selection + '\n```\n', 'Add the selected code to the message');
+      chip('file:' + ctx.file, ctx.file.split('/').pop() + (ctx.line ? ':' + ctx.line : ''), 'About ' + where + '. ', 'Add this file and line to the message');
+    }
+    if (ctx.changed) chip('chg', ctx.changed + ' changed', 'Review my uncommitted changes in this folder. ', 'Ask for a review of the uncommitted changes');
+    var ask = el('button', 'wsx-cc ask', 'Ask...', c); ask.type = 'button'; ask.dataset.wsxBtn = '1'; ask.title = 'Ready-made prompts';
+    ask.addEventListener('click', function (e) {
+      e.stopPropagation(); closeMenu(); menu = el('div', 'wsx-menu', null, document.body); menu.setAttribute('role', 'menu'); el('div', 'grp', 'Ask the chat to', menu);
+      [['Commit the staged files', 'Commit the staged files as one commit with a single-line conventional message. '], ['Write a commit message', 'Write the commit message for the staged files only. '], ['Review my changes', 'Review my uncommitted changes in this folder. ']].forEach(function (o) { var b = el('button', '', o[0], menu); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.addEventListener('click', function () { closeMenu(); attach(o[1]); }); });
+      var r = ask.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+      var f = menu.querySelector('button'); if (f) f.focus();
+    });
+  }
+  function attach(text) {
+    if (shell && shell.chatAttach) shell.chatAttach(text);
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { st('copied: paste it into the chat'); });
+  }
+  function initChat() {
+    var page = document.getElementById('wsx-chat-page'); if (page) page.addEventListener('click', function () { if (window.switchMainTab) switchMainTab('chat'); });
+    if (shell) { st(shell.chatFolder ? 'connected' : 'connected (old app)'); return; }
+    fetch('/api/chat/status', { headers: tok() ? { Authorization: 'Bearer ' + tok() } : {} }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
+      if (!s || !s.available) { st('desktop app only'); el('p', 'wsx-note', 'The chat runs inside the Workov desktop app. Open the workspace there to chat next to your code.', host); return; }
+      st('connected'); webFrame = document.createElement('iframe'); webFrame.title = 'Chat'; webFrame.src = '/chat/chat.html?web=1&embedded=1'; host.append(webFrame);
+    }).catch(function () { st('desktop app only'); el('p', 'wsx-note', 'The chat runs inside the Workov desktop app.', host); });
+  }
+
+  // ---- menus: pick a project folder or a ticket worktree
+  var cache = { t: 0, rows: [] };
+  function projects() {
+    if (Date.now() - cache.t < 8000 && cache.rows.length) return Promise.resolve(cache.rows);
+    return fetch('/api/ws/projects', { headers: tok() ? { Authorization: 'Bearer ' + tok() } : {} }).then(function (r) { return r.ok ? r.json() : { projects: [] }; }).then(function (j) { cache = { t: Date.now(), rows: j.projects || [] }; return cache.rows; }).catch(function () { return []; });
+  }
+  var menu = null;
+  function closeMenu() { if (menu) { menu.remove(); menu = null; } }
+  document.addEventListener('click', function (e) { if (menu && !menu.contains(e.target) && !e.target.closest('[data-wsx-btn]')) closeMenu(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+  function pickMenu(anchor, name, title, go) {
+    projects().then(function (rows) {
+      var p = rows.filter(function (x) { return x.name === name; })[0]; if (!p) { go(name, ''); return; }
+      if (!p.worktrees.length) { go(name, ''); return; }
+      closeMenu(); menu = el('div', 'wsx-menu', null, document.body); menu.setAttribute('role', 'menu'); el('div', 'grp', title, menu);
+      function item(label, sub, wt) { var b = el('button', '', label, menu); b.type = 'button'; b.setAttribute('role', 'menuitem'); if (sub) el('small', '', sub, b); b.addEventListener('click', function () { closeMenu(); go(name, wt); }); }
+      item('Project folder', name, ''); p.worktrees.forEach(function (w) { item(w, 'ticket worktree', w); });
+      var r = anchor.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+      var f = menu.querySelector('button'); if (f) f.focus();
+    });
+  }
+  function openEditor(project, wt, msgEl) {
+    var h = { 'Content-Type': 'application/json' }; if (tok()) h.Authorization = 'Bearer ' + tok();
+    return fetch('/api/ws/editor', { method: 'POST', headers: h, body: JSON.stringify({ project: project, wt: wt || '' }) }).then(function (r) { return r.json().then(function (j) { if (r.status === 401) { try { if (typeof openAuthModal === 'function') openAuthModal(); } catch (x) { /* none */ } } var m = r.ok ? 'Opened in ' + j.editor : (j.error || 'Could not open the editor'); if (msgEl) msgEl.textContent = m; return r.ok; }); }).catch(function () { if (msgEl) msgEl.textContent = 'Could not reach the dashboard.'; return false; });
+  }
+  function decorate() {
+    var board = document.getElementById('projects-board'); if (!board) return;
+    board.querySelectorAll('.z-card').forEach(function (card) {
+      var f = card.querySelector('.z-card-f'), h = card.querySelector('h3'); if (!f || !h || f.dataset.wsx) return; f.dataset.wsx = '1'; var name = h.textContent;
+      var w = el('button', 'z-btn', null, f); w.type = 'button'; w.dataset.wsxBtn = '1'; w.title = 'Open the workspace of ' + name; w.innerHTML = ''; var u = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); u.setAttribute('class', 'z-i'); u.setAttribute('aria-hidden', 'true'); var us = document.createElementNS('http://www.w3.org/2000/svg', 'use'); us.setAttribute('href', '#zi-files'); u.append(us); w.append(u, document.createTextNode('Workspace'));
+      w.addEventListener('click', function (e) { e.stopPropagation(); pickMenu(w, name, 'Open workspace in', function (n, wt) { window.wvWorkspace.open(n, wt); }); });
+      var ed = el('button', 'z-btn', null, f); ed.type = 'button'; ed.dataset.wsxBtn = '1'; ed.title = 'Open the folder in VS Code / VSCodium (set which one in the workspace settings)'; var u2 = u.cloneNode(true); u2.querySelector('use').setAttribute('href', '#zi-code'); ed.append(u2, document.createTextNode('Editor'));
+      ed.addEventListener('click', function (e) { e.stopPropagation(); var msg = document.getElementById('projects-msg'); pickMenu(ed, name, 'Open in editor', function (n, wt) { openEditor(n, wt, msg); }); });
+    });
+  }
+  // ---- ticket drawer: "Open workspace" opens the project's worktree of this ticket (or the project when it has none)
+  function decorateDrawer() {
+    var row = document.querySelector('#z-ds-top .z-row'), close = document.getElementById('drawer-close'); if (!row || !close || document.getElementById('wsx-drawer-btn')) return;
+    var b = el('button', 'z-btn z-sm', null); b.type = 'button'; b.id = 'wsx-drawer-btn'; b.title = 'Open the workspace of this ticket';
+    var u = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); u.setAttribute('class', 'z-i'); u.setAttribute('aria-hidden', 'true'); var us = document.createElementNS('http://www.w3.org/2000/svg', 'use'); us.setAttribute('href', '#zi-files'); u.append(us); b.append(u, document.createTextNode('Open workspace'));
+    b.addEventListener('click', function () {
+      var tid = (document.getElementById('drawer-tid') || {}).textContent || '', proj = ((document.getElementById('z-dr-proj') || {}).textContent || '').trim(), num = (tid.match(/\d{3}/) || [''])[0];
+      projects().then(function (rows) {
+        var p = rows.filter(function (x) { return x.name === proj; })[0] || (rows.length === 1 ? rows[0] : null);
+        if (!p) { var m = document.getElementById('projects-msg'); if (m) m.textContent = 'Could not tell which project this ticket belongs to.'; return; }
+        var wt = num ? (p.worktrees.filter(function (w) { return w.indexOf(num) === 0; })[0] || '') : '';
+        var back = document.getElementById('drawer-close'); if (back) back.click();
+        window.wvWorkspace.open(p.name, wt);
+      });
+    });
+    row.insertBefore(b, close);
+  }
+  var dobs = new MutationObserver(function () { decorateDrawer(); }); dobs.observe(document.body, { childList: true, subtree: true }); decorateDrawer();
+  var obs = null;
+  function watchBoard() { var board = document.getElementById('projects-board'); if (!board || obs) return; obs = new MutationObserver(function () { clearTimeout(watchBoard.t); watchBoard.t = setTimeout(decorate, 50); }); obs.observe(board, { childList: true, subtree: true }); decorate(); }
+
+  // ---- hook the dashboard's tab switch (chained like the other tab hooks)
+  var prev = window.wvNavSync;
+  window.wvNavSync = function (t) {
+    if (prev) prev(t);
+    if (t === 'workspace') { ensureFrame(pending); startChatView(); sentFolder = ''; setFolder(); requestAnimationFrame(function () { syncTab(); setTimeout(syncTab, 150); setTimeout(syncTab, 500); }); }
+    else { syncTab(); if (t === 'projects') watchBoard(); }
+  };
+  var origSwitch = window.switchMainTab;
+  initChat(); paintCtx(); watchBoard(); setTimeout(watchBoard, 1500);
+  if (location.hash === '#workspace' && window.switchMainTab) switchMainTab('workspace');
+  new MutationObserver(function () { if (frame.contentWindow && ready) frame.contentWindow.postMessage({ type: 'ws-theme' }, location.origin); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode', 'class', 'style'] });
+  window.addEventListener('beforeunload', function (e) { /* the frame warns about unsaved files itself */ });
+})();
+</script>

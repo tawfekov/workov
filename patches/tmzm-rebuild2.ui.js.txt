@@ -1,0 +1,372 @@
+// tmzm-rebuild2 ui: (1) window.zSelect, one custom select / popover used wherever a native select looked off (project card group, models dialog);
+// (2) the Models dialog and the drawer's Models tab, rebuilt on the same /api/wv/settings and wv_settings_layer calls as before.
+(function () {
+  if (window.zSelect) return;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function hdr(extra) { var h = Object.assign({}, extra || {}); try { var t = localStorage.getItem('worker_fleet_token'); if (t) h.Authorization = 'Bearer ' + t; } catch (e) { /* none */ } return h; }
+  function svg(id, cls) {
+    var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', cls || 'z-i'); s.setAttribute('aria-hidden', 'true');
+    var u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#zi-' + id); s.append(u); return s;
+  }
+  var uid = 0;
+
+  // ------------------------------------------------------------------ the select
+  var pop = null, popFor = null;
+  function closePop(refocus) {
+    if (!pop) return; var f = popFor; pop.remove(); pop = null; popFor = null;
+    if (f) { f.btn.setAttribute('aria-expanded', 'false'); if (refocus) f.btn.focus(); }
+  }
+  window.zSelectOpen = function () { return !!pop; };
+  document.addEventListener('mousedown', function (e) { if (pop && !pop.contains(e.target) && !(popFor && popFor.root.contains(e.target))) closePop(false); }, true);
+  window.addEventListener('resize', function () { if (pop && popFor.place) popFor.place(); });
+  document.addEventListener('scroll', function (e) {
+    if (!pop || pop.contains(e.target)) return; var r = popFor.btn.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) closePop(false); else if (popFor.place) popFor.place();
+  }, true);
+  document.addEventListener('keydown', function (e) { if (pop && e.key === 'Escape' && !pop.contains(document.activeElement) && !(popFor && popFor.root.contains(document.activeElement))) closePop(false); }, true);
+
+  var logoOk = {};
+  function badge(o, big) {
+    var b = el('span', 'z-sel-b' + (big ? ' z-sel-bl' : ''));
+    var name = o.badge; if (!name) return null;
+    var ini = el('span', '', String(name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'); b.append(ini);
+    if (logoOk[name] !== false) {
+      var im = new Image(); im.alt = ''; im.decoding = 'async';
+      im.onload = function () { logoOk[name] = true; b.classList.add('has-logo'); };
+      im.onerror = function () { logoOk[name] = false; im.remove(); };
+      im.src = '/api/wv/logo?id=' + encodeURIComponent(name); b.append(im);
+    }
+    return b;
+  }
+
+  window.zSelect = function (cfg) {
+    var st = { value: cfg.value == null ? '' : String(cfg.value), options: cfg.options || [], disabled: !!cfg.disabled, q: '', act: 0, shown: [] };
+    var id = 'zsel' + (++uid);
+    var root = el('div', 'z-sel' + (cfg.className ? ' ' + cfg.className : ''));
+    var btn = el('button', 'z-sel-btn'); btn.type = 'button'; btn.id = id; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+    if (cfg.ariaLabel) btn.setAttribute('aria-label', cfg.ariaLabel + ': ' + '');
+    if (cfg.title) btn.title = cfg.title;
+    var lab = cfg.label ? el('span', 'z-sel-l', cfg.label) : null;
+    var val = el('span', 'z-sel-v'), chev = svg('chev');
+    btn.append.apply(btn, [lab, val, chev].filter(Boolean));
+    root.append(btn);
+    function cur() { for (var i = 0; i < st.options.length; i++) if (String(st.options[i].value) === st.value) return st.options[i]; return null; }
+    function paintBtn() {
+      var o = cur(); val.textContent = ''; var bd = o && badge(o); if (bd) val.append(bd);
+      var t = el('span', 'z-sel-t' + (o ? '' : ' z-sel-ph'), o ? o.label : (cfg.placeholder || 'Choose\u2026')); val.append(t);
+      if (cfg.ariaLabel) btn.setAttribute('aria-label', cfg.ariaLabel + ': ' + (o ? o.label : 'none'));
+      btn.disabled = st.disabled; root.classList.toggle('is-dis', st.disabled);
+    }
+    function filtered() {
+      var q = st.q.trim().toLowerCase(), out = [];
+      st.options.forEach(function (o) { if (!q || String(o.label).toLowerCase().indexOf(q) >= 0 || String(o.group || '').toLowerCase().indexOf(q) >= 0 || String(o.sub || '').toLowerCase().indexOf(q) >= 0) out.push(o); });
+      return out;
+    }
+    var list, search, more;
+    function paintList() {
+      var all = filtered(), cap = 300, shown = all.slice(0, cap); st.shown = shown; list.textContent = '';
+      if (!shown.length) { list.append(el('div', 'z-sel-empty', 'Nothing matches \u201c' + st.q + '\u201d')); }
+      var lastG = null;
+      shown.forEach(function (o, i) {
+        if (o.group && o.group !== lastG) { list.append(el('div', 'z-sel-g', o.group)); lastG = o.group; } else if (!o.group) lastG = null;
+        var r = el('div', 'z-sel-o' + (String(o.value) === st.value ? ' is-sel' : '') + (i === st.act ? ' is-act' : '')); r.id = id + '-o' + i; r.setAttribute('role', 'option'); r.setAttribute('aria-selected', String(String(o.value) === st.value));
+        var bd = badge(o); if (bd) r.append(bd);
+        var tx = el('span', 'z-sel-ot'); tx.append(el('b', '', o.label)); if (o.sub) tx.append(el('small', '', o.sub)); r.append(tx);
+        if (String(o.value) === st.value) r.append(svg('check', 'z-i z-sel-ck'));
+        r.onmousedown = function (e) { e.preventDefault(); };
+        r.onclick = function () { choose(o); };
+        r.onmousemove = function () { if (st.act !== i) { st.act = i; markAct(false); } };
+        list.append(r);
+      });
+      if (all.length > cap) list.append(el('div', 'z-sel-empty', (all.length - cap) + ' more. Type to narrow the list.'));
+      if (cfg.action) {
+        var a = el('div', 'z-sel-o z-sel-act'); a.setAttribute('role', 'option'); a.append(svg('plus'), el('span', 'z-sel-ot', cfg.action.label));
+        a.onmousedown = function (e) { e.preventDefault(); }; a.onclick = function () { closePop(true); cfg.action.run(); };
+        list.append(a);
+      }
+    }
+    function markAct(scroll) {
+      var rows = list.querySelectorAll('.z-sel-o:not(.z-sel-act)'); rows.forEach(function (r, i) { r.classList.toggle('is-act', i === st.act); });
+      var r = rows[st.act]; if (r) { if (search) search.setAttribute('aria-activedescendant', r.id); else pop.setAttribute('aria-activedescendant', r.id); if (scroll !== false) r.scrollIntoView({ block: 'nearest' }); }
+    }
+    function choose(o) { var ch = String(o.value) !== st.value; st.value = String(o.value); paintBtn(); closePop(true); if (ch && cfg.onChange) cfg.onChange(st.value, o); }
+    function place() {
+      var r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+      var w = Math.max(r.width, cfg.minWidth || 240); w = Math.min(w, vw - 16);
+      var below = vh - r.bottom - 12, above = r.top - 12, up = below < 240 && above > below;
+      pop.style.width = w + 'px'; pop.style.left = Math.max(8, Math.min(vw - w - 8, r.left)) + 'px';
+      var mh = Math.max(160, Math.min(380, up ? above : below)); pop.style.maxHeight = mh + 'px';
+      if (up) { pop.style.top = ''; pop.style.bottom = (vh - r.top + 6) + 'px'; } else { pop.style.bottom = ''; pop.style.top = (r.bottom + 6) + 'px'; }
+    }
+    function open() {
+      if (st.disabled) return; if (pop) { var same = popFor && popFor.root === root; closePop(false); if (same) return; }
+      st.q = ''; var all = st.options, ix = 0; for (var i = 0; i < all.length; i++) if (String(all[i].value) === st.value) ix = i; st.act = ix;
+      pop = el('div', 'z-sel-pop'); popFor = { root: root, btn: btn, place: place };
+      var searchable = cfg.searchable != null ? cfg.searchable : st.options.length > 8;
+      pop.setAttribute('role', 'presentation');
+      list = el('div', 'z-sel-list'); list.setAttribute('role', 'listbox'); list.id = id + '-l'; if (cfg.ariaLabel || cfg.label) list.setAttribute('aria-label', cfg.ariaLabel || cfg.label);
+      search = null;
+      if (searchable) {
+        var qw = el('label', 'z-sel-q'); qw.append(svg('search')); search = el('input'); search.type = 'text'; search.placeholder = cfg.searchPlaceholder || 'Search\u2026'; search.autocomplete = 'off'; search.spellcheck = false;
+        search.setAttribute('role', 'combobox'); search.setAttribute('aria-controls', list.id); search.setAttribute('aria-expanded', 'true'); search.setAttribute('aria-label', 'Search options');
+        search.oninput = function () { st.q = search.value; st.act = 0; paintList(); markAct(false); };
+        qw.append(search); pop.append(qw);
+      } else { pop.tabIndex = -1; }
+      pop.append(list);
+      pop.onkeydown = function (e) {
+        var n = st.shown.length;
+        if (e.key === 'ArrowDown') { e.preventDefault(); st.act = Math.min(n - 1, st.act + 1); markAct(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); st.act = Math.max(0, st.act - 1); markAct(); }
+        else if (e.key === 'Home') { e.preventDefault(); st.act = 0; markAct(); }
+        else if (e.key === 'End') { e.preventDefault(); st.act = Math.max(0, n - 1); markAct(); }
+        else if (e.key === 'PageDown') { e.preventDefault(); st.act = Math.min(n - 1, st.act + 8); markAct(); }
+        else if (e.key === 'PageUp') { e.preventDefault(); st.act = Math.max(0, st.act - 8); markAct(); }
+        else if (e.key === 'Enter') { e.preventDefault(); if (st.shown[st.act]) choose(st.shown[st.act]); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(true); }
+        else if (e.key === 'Tab') { closePop(false); }
+        else if (!search && e.key.length === 1 && !e.ctrlKey && !e.metaKey) { // type-ahead on a short list
+          var ch = e.key.toLowerCase(); for (var k = 1; k <= n; k++) { var j = (st.act + k) % n; if (String(st.shown[j].label).toLowerCase().indexOf(ch) === 0) { st.act = j; markAct(); break; } }
+        }
+      };
+      var host = btn.closest('dialog[open]') || document.body; host.appendChild(pop);
+      btn.setAttribute('aria-expanded', 'true'); btn.setAttribute('aria-controls', list.id);
+      paintList(); place(); markAct(); (search || pop).focus({ preventScroll: true });
+    }
+    btn.onclick = function () { open(); };
+    btn.onkeydown = function (e) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } };
+    root.zValue = function () { return st.value; };
+    root.zSet = function (v) { st.value = v == null ? '' : String(v); paintBtn(); };
+    root.zOptions = function (o) { st.options = o || []; paintBtn(); };
+    root.zDisable = function (b) { st.disabled = !!b; paintBtn(); };
+    root.zButton = btn;
+    paintBtn(); return root;
+  };
+
+  // close a select popover when its dialog is cancelled with Esc
+  document.addEventListener('cancel', function (e) { if (pop) { e.preventDefault(); closePop(true); } }, true);
+
+  // ------------------------------------------------------------------ the Models editor
+  var SCOPE_LABEL = { global: 'Global', project: 'Project', ticket: 'Ticket' };
+  var SWITCH = {
+    project: ['Use custom models for this project', 'Off: the project follows the global models.', 'On: the models below apply to every ticket of this project.'],
+    ticket: ['Use custom models for this ticket', 'Off: the ticket follows its project and the global models.', 'On: the models below apply to this ticket only.']
+  };
+  var HINT = {
+    global: 'The default for every project. The Providers tab edits the same values.',
+    project: 'These override the global models for every ticket of this project.',
+    ticket: 'These override the project and global models for this one ticket.'
+  };
+  var get = function (o, path) { return path.reduce(function (a, k) { return a && typeof a === 'object' ? a[k] : undefined; }, o); };
+  var cache = {}; // last good answer per query: reopening the dialog paints at once, then refreshes quietly
+
+  function skeleton(msgBox) {
+    var w = el('div', 'z-md-skel'); w.setAttribute('role', 'status'); w.setAttribute('aria-label', 'Loading models');
+    for (var i = 0; i < 5; i++) {
+      var r = el('div', 'z-md-sk-role');
+      r.append(el('div', 'z-sk z-sk-name'));
+      var g = el('div', 'z-md-sk-fields'); for (var k = 0; k < 3; k++) g.append(el('div', 'z-sk z-sk-field')); r.append(g); w.append(r);
+    }
+    return w;
+  }
+
+  function editor(box, opts) {
+    var st = { scope: opts.scope || 'project', project: opts.project || '', ticket: opts.ticket || '', q: '', changedOnly: false };
+    var scopes = opts.scopes || ['global', 'project', 'ticket'];
+    var dlg = box.closest('dialog');
+    var seq = 0, timer = null, ctl = null, dead = false;
+    box.className = 'z-md'; box.textContent = '';
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+    function abort() { seq++; stop(); if (ctl) { try { ctl.abort(); } catch (e) { /* done */ } ctl = null; } }
+    function key() { return st.scope + '|' + st.project + '|' + st.ticket; }
+    function url() { return '/api/wv/settings?scope=' + encodeURIComponent(st.scope) + '&project=' + encodeURIComponent(st.project) + '&ticket=' + encodeURIComponent(st.ticket); }
+
+    function topBar(d) {
+      var bar = el('div', 'z-md-bar'), seg = el('div', 'z-md-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Scope');
+      scopes.forEach(function (k) { var b = el('button', '', SCOPE_LABEL[k]); b.type = 'button'; b.setAttribute('aria-pressed', String(st.scope === k)); b.onclick = function () { if (st.scope === k) return; st.scope = k; load(); }; seg.append(b); });
+      bar.append(seg);
+      if (d && st.scope !== 'global' && !opts.fixedProject && d.projects.length) bar.append(window.zSelect({ label: 'Project', ariaLabel: 'Project', value: st.project, options: d.projects.map(function (v) { return { value: v, label: v }; }), onChange: function (v) { st.project = v; st.ticket = ''; load(); } }));
+      if (d && st.scope === 'ticket' && !opts.fixedTicket && d.tickets.length) bar.append(window.zSelect({ label: 'Ticket', ariaLabel: 'Ticket', value: (d.tickets.filter(function (t) { return t.indexOf(st.ticket) === 0; })[0]) || '', options: d.tickets.map(function (v) { return { value: v, label: v }; }), onChange: function (v) { st.ticket = v.split('-')[0]; load(); } }));
+      return bar;
+    }
+    function frame() { // the part that never changes while loading: scope bar on top, sticky footer at the bottom
+      box.textContent = '';
+    }
+    function showLoading(d) {
+      abort(); var my = ++seq; box.textContent = '';
+      var top = el('div', 'z-md-top'); top.append(topBar(d)); box.append(top);
+      var sc = el('div', 'z-md-scroll'); sc.append(skeleton());
+      var hint = el('p', 'z-md-wait', 'Loading models\u2026'); hint.setAttribute('role', 'status'); hint.setAttribute('aria-live', 'polite'); sc.prepend(hint); box.append(sc);
+      var foot = el('div', 'z-md-foot'); var cancel = el('button', 'z-btn', 'Cancel'); cancel.type = 'button'; cancel.onclick = function () { if (dlg) dlg.close(); }; if (!dlg) cancel.hidden = true;
+      var save = el('button', 'z-btn z-pri', 'Save changes'); save.type = 'button'; save.disabled = true; foot.append(el('span', 'z-md-msg', ''), cancel, save); box.append(foot);
+      var t0 = Date.now(); stop();
+      timer = setInterval(function () {
+        if (my !== seq) { stop(); return; } var s = Math.round((Date.now() - t0) / 1000);
+        hint.textContent = s < 4 ? 'Loading models\u2026' : 'Loading models\u2026 ' + s + ' s. The first load asks the model catalogue and can take up to a minute. You can keep using the dashboard.';
+      }, 1000);
+      return my;
+    }
+    function showError(msg, d) {
+      abort(); box.textContent = '';
+      var top = el('div', 'z-md-top'); top.append(topBar(d)); box.append(top);
+      var sc = el('div', 'z-md-scroll'), c = el('div', 'z-md-state z-md-err'); c.setAttribute('role', 'alert');
+      c.append(el('b', '', 'The models could not be loaded'), el('p', '', msg));
+      var rb = el('button', 'z-btn z-pri', 'Try again'); rb.type = 'button'; rb.onclick = function () { load(); }; c.append(rb); sc.append(c); box.append(sc);
+      var foot = el('div', 'z-md-foot'); var cancel = el('button', 'z-btn', 'Close'); cancel.type = 'button'; cancel.onclick = function () { if (dlg) dlg.close(); }; if (!dlg) cancel.hidden = true; foot.append(el('span', 'z-md-msg'), cancel); box.append(foot);
+      rb.focus();
+    }
+    async function load(message) {
+      var k = key(), c = cache[k];
+      if (c) { render(c, message, true); } else showLoading(null);
+      var my = seq;
+      ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var to = setTimeout(function () { if (ctl) ctl.abort(); }, 100000);
+      var res, d;
+      try { res = await fetch(url(), { headers: hdr(), signal: ctl ? ctl.signal : undefined }); d = await res.json(); }
+      catch (e) { clearTimeout(to); if (my !== seq || dead) return; if (c) { note('Could not refresh the list: showing the last one.'); return; } showError(e && e.name === 'AbortError' ? 'The catalogue took too long to answer (over 100 s). Try again in a moment.' : 'The dashboard did not answer. Check that it is running.'); return; }
+      clearTimeout(to); if (my !== seq || dead) return; stop();
+      if (!res.ok) { if (!c) showError(d && d.error ? d.error : 'Settings are not available.'); return; }
+      if (st.scope !== 'global' && !st.project && d.projects.length) { st.project = d.projects[0]; return load(message); }
+      if (st.scope === 'ticket' && !st.ticket && d.tickets.length) { st.ticket = d.tickets[0].split('-')[0]; return load(message); }
+      cache[k] = d; render(d, message, false);
+    }
+    function note(t) { var m = box.querySelector('.z-md-msg'); if (m) m.textContent = t; }
+
+    function render(d, message, stale) {
+      abort(); seq++; var scrollTop = 0; var oldSc = box.querySelector('.z-md-scroll'); if (oldSc && oldSc.dataset.ready) scrollTop = oldSc.scrollTop;
+      box.textContent = '';
+      var isGlobal = st.scope === 'global', fields = [], rows = [], sw = null;
+      var top = el('div', 'z-md-top'); top.append(topBar(d));
+      if (!isGlobal) {
+        var card = el('div', 'z-md-card'), txt = el('div', 'z-md-ct'), lab = el('label', 'wv-switch'), cb = el('input'), track = el('span', 'track');
+        var sub = el('span', '', SWITCH[st.scope][d.layer.enabled ? 2 : 1]); txt.append(el('b', '', SWITCH[st.scope][0]), sub);
+        cb.type = 'checkbox'; cb.setAttribute('role', 'switch'); cb.checked = !!d.layer.enabled; cb.setAttribute('aria-label', SWITCH[st.scope][0]);
+        lab.append(cb, track); card.append(txt, lab); top.append(card); sw = cb;
+        cb.onchange = function () { sub.textContent = SWITCH[st.scope][cb.checked ? 2 : 1]; show(); dirty(); };
+      }
+      box.append(top);
+      var tools = el('div', 'z-md-tools'), qw = el('label', 'z-search z-md-q'); qw.append(svg('search'), el('span', 'z-sr', 'Filter roles'));
+      var q = el('input'); q.type = 'search'; q.placeholder = 'Filter roles or models\u2026'; q.autocomplete = 'off'; q.value = st.q; q.setAttribute('aria-label', 'Filter roles or models'); qw.append(q);
+      var chg = el('button', 'z-md-chip', 'Changed only'); chg.type = 'button'; chg.setAttribute('aria-pressed', String(st.changedOnly));
+      var cnt = el('span', 'z-md-count', ''); cnt.setAttribute('aria-live', 'polite');
+      tools.append(qw, chg, cnt); box.append(tools);
+      var sc = el('div', 'z-md-scroll'); sc.dataset.ready = '1';
+      var hint = el('p', 'z-md-hint', (st.scope === 'ticket' ? 'Ticket ' + d.ticket + ' of ' + d.project + '. ' : st.scope === 'project' ? d.project + '. ' : '') + HINT[st.scope] + ' ' + (d.note || ''));
+      var off = el('div', 'z-md-state', 'This ' + st.scope + ' follows the models above it. Switch custom models on to change them here.');
+      var list = el('div', 'z-md-roles'), empty = el('div', 'z-md-state', 'No role matches your filter.'); empty.hidden = true;
+      if (stale) { var sn = el('p', 'z-md-wait z-md-stale', 'Showing the last loaded list. Refreshing\u2026'); sn.setAttribute('role', 'status'); sc.append(sn); }
+      sc.append(hint, off, list, empty); box.append(sc);
+      if (!d.roles.length) { list.hidden = true; off.hidden = true; empty.hidden = false; empty.textContent = 'This scope has no agent roles to configure.'; }
+
+      d.roles.forEach(function (r) {
+        var locked = r.globalOnly && !isGlobal, eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner';
+        var rt = hasRt ? get(eff, ['runtime']) || (r.name === 'planner' ? 'claude' : 'opencode') : null;
+        var ocm = get(eff, ['opencode', 'model']), clm = get(eff, ['claude', 'model']);
+        var nowTxt = rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default'));
+        var key = rt === 'gemini' ? 'models.' + r.name + '.gemini.model' : rt === 'claude' ? 'models.' + r.name + '.claude.model' : 'models.' + r.name + '.opencode.model';
+        var src = d.sources[key] || d.sources['models.' + r.name + '.claude.model'];
+        var row = el('section', 'z-md-role' + (locked ? ' is-locked' : '')); row.setAttribute('aria-label', r.name);
+        var hd = el('div', 'z-md-rh'); var nm = el('h3', '', r.name); hd.append(nm);
+        if (locked) { var lk = el('span', 'z-chip', 'global only'); lk.title = 'Runs once for the whole fleet: set it in the Global scope.'; hd.append(lk); }
+        var now = el('span', 'z-md-now'); now.append(el('small', '', 'Runs with'), el('code', '', nowTxt)); if (src) now.append(el('span', 'z-chip', src)); hd.append(now);
+        var fg = el('div', 'z-md-fields'); row.append(hd, fg);
+        var rec = { row: row, name: r.name, fields: [], hay: (r.name + ' ' + nowTxt).toLowerCase() }; rows.push(rec);
+        function addField(path, label, kind, ph, optsList) {
+          var cur = get(d.layer.models[r.name] || {}, path) || '', f = { role: r.name, path: path, initial: cur, value: cur };
+          var o = (optsList || []).slice(); if (cur && !o.some(function (x) { return x.value === cur; })) o.unshift({ value: cur, label: cur, badge: kind === 'model' ? cur.split('/')[0] : '' });
+          var inherit = { value: '', label: 'Inherit' + (ph ? ' (' + ph + ')' : ''), sub: ph ? '' : '' };
+          var s = window.zSelect({ ariaLabel: r.name + ' ' + label, value: cur, options: [inherit].concat(o), disabled: locked, searchable: kind === 'model' ? true : false, searchPlaceholder: 'Search ' + label.toLowerCase() + '\u2026', minWidth: kind === 'model' ? 320 : 200, onChange: function (v) { f.value = v; paintField(); dirty(); } });
+          function paintField() { s.classList.toggle('is-changed', f.value !== f.initial); }
+          f.el = s; f.paint = paintField; rec.fields.push(f); fields.push(f); var wf = el('div', 'z-md-f'); wf.append(el('span', 'z-md-fl', label), s); fg.append(wf); rec.hay += ' ' + cur.toLowerCase();
+        }
+        function modelOpts(list, withGroup) { return (list || []).map(function (m) { var i = String(m).indexOf('/'); return withGroup && i > 0 ? { value: m, label: m.slice(i + 1), group: m.slice(0, i), badge: m.slice(0, i), sub: '' } : { value: m, label: m }; }); }
+        if (hasRt) {
+          var rtOpts = [{ value: 'opencode', label: 'OpenCode' }, { value: 'claude', label: 'Claude' }].concat(r.name === 'worker' ? [{ value: 'gemini', label: 'Gemini' }] : []);
+          addField(['runtime'], 'Runtime', 'enum', rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : 'OpenCode', rtOpts);
+        }
+        var mo = d.modelOptions || {};
+        addField(['opencode', 'model'], 'OpenCode model', 'model', get(eff, ['opencode', 'model']) || 'provider/model', modelOpts(mo.opencode, true));
+        addField(['claude', 'model'], 'Claude model', 'model', get(eff, ['claude', 'model']) || 'sonnet', modelOpts(mo.claude, false));
+        addField(['claude', 'effort'], 'Effort', 'enum', '', (d.efforts || []).map(function (v) { return { value: v, label: v }; }));
+        if (r.name === 'worker') addField(['gemini', 'model'], 'Gemini model', 'model', get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high', modelOpts(mo.gemini, false));
+        list.append(row);
+      });
+      // a model of a provider is told apart by its logo or initial; Claude and Gemini names have none
+      var foot = el('div', 'z-md-foot'), msg = el('span', 'z-md-msg', message || ''); msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
+      var cancel = el('button', 'z-btn', dlg ? 'Cancel' : 'Reset'); cancel.type = 'button';
+      var save = el('button', 'z-btn z-pri', 'Save changes'); save.type = 'button'; save.disabled = true;
+      var kh = el('span', 'z-md-kh'); kh.append(el('span', 'z-kbd', 'Ctrl'), document.createTextNode('+'), el('span', 'z-kbd', 'Enter'), document.createTextNode(' to save'));
+      foot.append(msg, kh, cancel, save); box.append(foot);
+
+      function changedFields() { return fields.filter(function (f) { return f.value !== f.initial && !f.el.querySelector('button').disabled; }); }
+      function dirty() {
+        var n = changedFields().length, en = sw && sw.checked !== !!d.layer.enabled;
+        var tot = n + (en ? 1 : 0); save.disabled = !tot; save.textContent = tot ? 'Save ' + tot + (tot === 1 ? ' change' : ' changes') : 'Save changes';
+        chg.textContent = n ? 'Changed only (' + n + ')' : 'Changed only'; if (!tot && msg.textContent === 'Nothing changed.') msg.textContent = '';
+        applyFilter();
+      }
+      function applyFilter() {
+        var s = q.value.trim().toLowerCase(), vis = 0;
+        rows.forEach(function (rc) {
+          var ok = (!s || rc.hay.indexOf(s) >= 0) && (!st.changedOnly || rc.fields.some(function (f) { return f.value !== f.initial; }));
+          rc.row.hidden = !ok; if (ok) vis++;
+        });
+        cnt.textContent = vis === rows.length ? rows.length + ' roles' : vis + ' of ' + rows.length + ' roles';
+        var on = isGlobal || (sw && sw.checked); empty.hidden = !(on && d.roles.length && !vis); if (empty.hidden === false) empty.textContent = st.changedOnly && !s ? 'No role has unsaved changes.' : 'No role matches your filter.';
+      }
+      function show() { var on = isGlobal || sw.checked; list.hidden = !on || !d.roles.length; hint.hidden = !on; off.hidden = on; tools.classList.toggle('is-off', !on); q.disabled = !on; chg.disabled = !on; applyFilter(); }
+      q.oninput = function () { st.q = q.value; applyFilter(); };
+      chg.onclick = function () { st.changedOnly = !st.changedOnly; chg.setAttribute('aria-pressed', String(st.changedOnly)); applyFilter(); };
+      cancel.onclick = function () { if (dlg) { dlg.close(); return; } fields.forEach(function (f) { f.value = f.initial; f.el.zSet(f.initial); f.paint(); }); if (sw) { sw.checked = !!d.layer.enabled; sw.onchange(); } dirty(); msg.textContent = ''; };
+      async function doSave() {
+        if (save.disabled) return;
+        var models = {}; changedFields().forEach(function (f) { var m = models[f.role] = models[f.role] || {}; var v = String(f.value).trim(); if (f.path.length === 1) m[f.path[0]] = v; else (m[f.path[0]] = m[f.path[0]] || {})[f.path[1]] = v; });
+        var changed = Object.keys(models).length > 0, enabledChanged = !isGlobal && sw.checked !== !!d.layer.enabled;
+        if (!changed && !enabledChanged) { msg.textContent = 'Nothing changed.'; return; }
+        save.disabled = true; save.classList.add('is-busy'); msg.textContent = 'Saving\u2026';
+        try {
+          var r = await fetch('/api/action', { method: 'POST', headers: hdr({ 'Content-Type': 'application/json' }), body: JSON.stringify({ action: 'wv_settings_layer', scope: st.scope, project: st.project, ticket: st.ticket, enabled: isGlobal ? undefined : (changed && !d.layer.exists && sw.checked === false ? true : sw.checked), models: models }) });
+          var j = await r.json().catch(function () { return {}; });
+          if (!r.ok) { msg.textContent = j.error || 'Could not save.'; save.classList.remove('is-busy'); save.disabled = false; return; }
+          cache[key()] = null; delete cache[key()]; save.classList.remove('is-busy');
+          if (j && j.scope && j.roles) { cache[key()] = j; render(j, 'Saved. Applies from the next agent start.', false); } else load('Saved. Applies from the next agent start.');
+        } catch (e) { msg.textContent = 'Could not save. Check that the dashboard is running.'; save.classList.remove('is-busy'); save.disabled = false; }
+      }
+      save.onclick = doSave;
+      box.onkeydown = function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doSave(); } };
+      show(); dirty(); if (scrollTop) sc.scrollTop = scrollTop;
+    }
+    box.zStop = function () { dead = true; abort(); };
+    load();
+  }
+
+  // ---- wiring: replace the original dialog logic (same ids, same entry points)
+  window.wvModelsEditor = editor;
+  var dlg = document.getElementById('wv-models-dialog');
+  var cur = { box: null };
+  if (dlg) {
+    window.wvOpenModelsDialog = function (project) {
+      var title = document.getElementById('wv-models-title'), box = document.getElementById('wv-models-box');
+      title.textContent = 'Models: ' + project; var sub = document.getElementById('wv-models-sub'); if (sub) sub.textContent = 'Which model each agent role uses in this project';
+      if (box.zStop) box.zStop(); box.textContent = ''; box.onkeydown = null;
+      editor(box, { scope: 'project', project: project, fixedProject: true, scopes: ['project', 'ticket', 'global'] });
+      if (!dlg.open) dlg.showModal();
+    };
+    if (!dlg.dataset.z) {
+      dlg.dataset.z = '1';
+      dlg.addEventListener('close', function () { var b = document.getElementById('wv-models-box'); if (b && b.zStop) b.zStop(); if (b) { b.textContent = ''; b.zStop = null; } });
+      var head = dlg.querySelector('.wv-md-head h2');
+      if (head && !document.getElementById('wv-models-sub')) {
+        var ic = el('span', 'z-md-ico'); ic.append(svg('gear')); var s = el('p', 'z-md-sub', ''); s.id = 'wv-models-sub'; var wrap = el('div', 'z-md-ht');
+        head.parentNode.insertBefore(ic, head); head.parentNode.insertBefore(wrap, head); wrap.append(head, s);
+      }
+    }
+  }
+  window.wvDrawerModels = function () {
+    var box = document.getElementById('d-models-box'); if (!box) return;
+    var id = typeof currentTicket !== 'undefined' ? currentTicket : null;
+    var f = id && window.wvForeignById ? window.wvForeignById(id) : null;
+    if (box.zStop) box.zStop(); box.textContent = ''; box.className = ''; box.onkeydown = null;
+    if (!f || !f.wvProject) { box.append(el('p', 'z-md-state', 'Models are set per project and ticket. Open a ticket of a project to edit its models.')); return; }
+    editor(box, { scope: 'ticket', project: f.wvProject, ticket: String(f.wvRaw || '').split('-')[0], fixedProject: true, fixedTicket: true, scopes: ['ticket', 'project', 'global'] });
+  };
+})();

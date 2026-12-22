@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace</title>
+<link rel="stylesheet" href="xterm/xterm.css">
+<link rel="stylesheet" data-name="vs/editor/editor/main" href="monaco/vs/editor/editor.main.css">
+<link rel="stylesheet" href="app.css">
+<script>/* saved side bar width, applied before the first paint (no jump) */(function(){try{var w=parseInt(localStorage.getItem('wvws.sw'),10);if(w>=200&&w<=600)document.documentElement.style.setProperty('--sidew',w+'px');}catch(e){}})();</script>
+</head>
+<body>
+<div id="ws" class="ws">
+  <nav class="rail" id="rail" role="tablist" aria-label="Side bar" aria-orientation="vertical"></nav>
+  <aside class="side" id="side" aria-label="Side bar"></aside>
+  <div class="vgrip" id="vgrip" role="separator" aria-orientation="vertical" aria-label="Resize the side bar (arrow keys; Enter resets)" tabindex="0"></div>
+  <main class="editor" id="editor">
+    <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="codewrap" id="codewrap">
+      <div id="mon" class="mon"></div>
+      <div id="mon2" class="mon mon2" hidden></div>
+      <div id="dif" class="mon" hidden></div>
+      <div id="empty" class="empty"></div>
+      <div class="cl" id="cl"></div>
+    </div>
+  </main>
+  <div class="hsplit" id="hsplit" role="separator" aria-orientation="horizontal" aria-label="Resize panel" tabindex="0"></div>
+  <section class="panel" id="panel" aria-label="Panel">
+    <div class="panel-tabs" id="ptabs" role="tablist"></div>
+    <div class="pbody" id="pbody"></div>
+  </section>
+  <footer class="status" id="status"></footer>
+</div>
+<div id="dshield" class="dshield" hidden></div>
+<div id="pop" class="pop" hidden></div>
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script src="xterm/addon-web-links.js"></script>
+<script src="xterm/addon-unicode11.js"></script>
+<script src="xterm/addon-webgl.js"></script>
+<script src="monaco/vs/loader.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

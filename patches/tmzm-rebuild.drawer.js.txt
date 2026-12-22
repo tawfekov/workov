@@ -1,0 +1,76 @@
+      // ===== tmzm-rebuild: ticket drawer head (state chip, 6-step rail, state banner) =====
+      const Z_STEPS = ['Draft', 'Planning', 'Ready', 'Building', 'Review', 'Done'];
+      const Z_BANNER = {
+        att: ['Needs you', 'The worker is waiting for your answer.'],
+        perm: ['Permission needed', 'The worker wants to run something. Decide below.'],
+        fail: ['Failed', ''],
+        budget: ['Over budget', ''],
+        run: ['Building', ''],
+        rev: ['Ready for review', ''],
+        ready: ['Ready', 'This ticket is next in line for a worker.'],
+        wait: ['Waiting', ''],
+        plan: ['Planning', ''],
+        draft: ['Draft', 'Not planned yet. Approve it to send it to the planner.'],
+        pause: ['Paused', 'The worker is paused for this ticket.'],
+        done: ['Done', 'This ticket is finished.'],
+      };
+      function zStepOf(d, s) {
+        if (s === 'done') return 5;
+        if (s === 'draft') return 0;
+        if (s === 'plan') return 1;
+        if (s === 'ready' || s === 'wait') return 2;
+        if (s === 'rev') return 4;
+        if (d.status === 'in-review' || d.status === 'delivering') return 4;
+        return 3;
+      }
+      function zDrawerSync() {
+        const chip = document.getElementById('z-dr-chip');
+        if (!chip || !currentTicket) return;
+        const t = ticketById(currentTicket);
+        if (!t) return;
+        const d = cardInfo(t, {});
+        d.project = t.wvProject || '';
+        const s = zState(d);
+        const k = Z_STATE[s];
+        chip.className = 'z-sc z-s-' + k[1];
+        setText(document.getElementById('z-dr-chiptxt'), k[0]);
+        setText(document.getElementById('z-dr-proj'), d.project);
+        document.getElementById('z-dr-sep').hidden = !d.project;
+        document.getElementById('z-dr-live').hidden = s !== 'run';
+        const at = zStepOf(d, s);
+        const bad = s === 'fail' || s === 'budget';
+        const rail = document.getElementById('z-dr-steps');
+        const sig = at + ':' + bad;
+        if (rail.getAttribute('data-sig') !== sig) {
+          rail.setAttribute('data-sig', sig);
+          rail.textContent = '';
+          Z_STEPS.forEach((n, i) => {
+            const li = document.createElement('li');
+            li.className = s === 'done' || i < at ? 'z-done' : i === at ? 'z-cur' + (bad ? ' z-bad' : '') : '';
+            li.textContent = n;
+            if (i === at) li.setAttribute('aria-current', 'step');
+            rail.append(li);
+          });
+        }
+        const ban = document.getElementById('z-dr-banner');
+        ban.className = 'z-banner z-s-' + k[1];
+        const need = !document.getElementById('drawer-callout').hidden;
+        const b = Z_BANNER[s];
+        setText(document.getElementById('z-dr-bt'), need ? 'Question for you' : b[0]);
+        let txt = need ? '' : b[1] || zCtx(d, s);
+        if (!need && (s === 'fail' || s === 'budget' || s === 'run' || s === 'wait' || s === 'plan')) txt = zCtx(d, s);
+        if (!need && s === 'rev') txt = d.pr ? 'Pull request is open and waiting for your review.' : 'Being reviewed.';
+        setText(document.getElementById('z-dr-bx'), txt);
+        const slug = document.getElementById('z-dr-chat');
+        const chatBtn = document.getElementById('tab-chat-btn');
+        slug.hidden = !chatBtn || chatBtn.hidden;
+      }
+      document.addEventListener('click', (e) => {
+        const l = e.target.closest && e.target.closest('#z-dr-logs');
+        if (l) switchDrawerTab('logs');
+        const c = e.target.closest && e.target.closest('#z-dr-chat');
+        if (c) {
+          closeDrawer();
+          switchMainTab('chat');
+        }
+      });

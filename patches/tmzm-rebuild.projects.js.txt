@@ -1,0 +1,145 @@
+          var ui = { q: '', f: 'all', g: 'group', d: null };
+          try { ui.g = localStorage.getItem('wv_projects_group') || 'group'; } catch (e) { /* storage blocked */ }
+          var NEEDS = function (t) { return t.status === 'blocked' || !!t.awaiting; };
+          function zc(tag, cls, text) { return el(tag, cls, text); }
+          function zi(id, style) {
+            var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'z-i'); s.setAttribute('aria-hidden', 'true'); if (style) s.setAttribute('style', style);
+            var u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#zi-' + id); s.append(u); return s;
+          }
+          function tally(p) {
+            var c = { done: 0, review: 0, build: 0, todo: 0, need: 0, fail: 0 };
+            p.tickets.forEach(function (t) {
+              if (t.status === 'done') c.done++;
+              else if (NEEDS(t)) c.need++;
+              else if (t.status === 'failed' || t.status === 'budget-exceeded') c.fail++;
+              else if (t.status === 'in-progress') c.build++;
+              else if (t.status === 'in-review' || t.status === 'delivering') c.review++;
+              else c.todo++;
+            });
+            return c;
+          }
+          function openOnBoard(name) {
+            if (typeof ZB !== 'undefined') { ZB.setSel(new Set([name])); if (typeof zPaint === 'function') zPaint(); }
+            switchMainTab('kanban');
+          }
+          function pcard(p, c) {
+            var card = zc('article', 'z-card' + (c.need ? ' z-hot' : ''));
+            var hd = zc('div', 'z-card-h');
+            hd.append(zc('span', 'z-lamp-dot ' + (p.runningCount || c.build ? 'run' : c.need ? 'attn' : '')), zc('h3', '', p.name));
+            hd.append(zc('span', 'z-chip ' + (c.need ? 'z-attn' : p.runningCount || c.build ? 'z-run' : ''), c.need ? c.need + ' need you' : c.build ? c.build + ' building' : 'idle'));
+            card.append(hd);
+            var path = zc('div', 'z-card-path'); path.append(zc('bdo', '', String(p.root || '').replace(/\//g, '\\'))); path.title = p.root || ''; card.append(path);
+            var bar = zc('div', 'z-bar'); bar.setAttribute('role', 'img');
+            var segs = [['done', 'var(--lamp-off)'], ['review', 'var(--purple)'], ['build', 'var(--lamp-run)'], ['todo', 'var(--line-strong)'], ['need', 'var(--lamp-attn)'], ['fail', 'var(--lamp-stop)']];
+            var lab = [];
+            var lg = zc('div', 'z-legend');
+            segs.forEach(function (s) { if (!c[s[0]]) return; var i = document.createElement('i'); i.style.flex = String(c[s[0]]); i.style.background = s[1]; bar.append(i); var nm = { done: 'done', review: 'review', build: 'building', todo: 'waiting', need: 'blocked', fail: 'failed' }[s[0]]; lab.push(c[s[0]] + ' ' + nm); var sp = zc('span'); var b = zc('b', '', String(c[s[0]])); if (s[0] === 'need') b.style.color = 'var(--lamp-attn)'; if (s[0] === 'fail') b.style.color = 'var(--lamp-stop)'; sp.append(b, document.createTextNode(nm)); lg.append(sp); });
+            if (!p.tickets.length) { var i0 = document.createElement('i'); i0.style.flex = '1'; i0.style.background = 'var(--surface-3)'; bar.append(i0); lg.append(zc('span', '', 'No tickets yet')); }
+            bar.setAttribute('aria-label', lab.join(', ') || 'No tickets');
+            card.append(bar, lg);
+            var m = zc('div', 'z-card-m');
+            if (p.off) m.append(zc('span', 'z-chip', 'fleet off'));
+            else if (p.router) m.append(zc('span', 'z-chip' + (p.router === 'run' ? ' z-gold' : ''), p.router === 'run' ? 'router: its turn' : 'router: ' + p.router));
+            m.append(wvGroupPicker(p));
+            var sw = zc('label', 'wv-switch'); sw.title = p.off ? 'Off: the router skips this project' : 'On: the router may start work in this project';
+            var wvSwIn = el('input', '', ''); wvSwIn.type = 'checkbox'; wvSwIn.setAttribute('role', 'switch'); wvSwIn.checked = !p.off; wvSwIn.setAttribute('aria-label', 'Fleet on for ' + p.name);
+            var swTrack = zc('span', 'wv-switch-track'); var swTxt = zc('span', 'wv-switch-txt', p.off ? 'Off' : 'On');
+            sw.append(wvSwIn, swTrack, swTxt);
+            wvSwIn.addEventListener('change', function () {
+              var want = wvSwIn.checked, msg = document.getElementById('projects-msg');
+              wvSwIn.disabled = true; swTxt.textContent = want ? 'On' : 'Off';
+              var hh = { 'Content-Type': 'application/json' }; var tk = token(); if (tk) hh.Authorization = 'Bearer ' + tk;
+              fetch('/api/action', { method: 'POST', headers: hh, body: JSON.stringify({ action: 'wv_project_fleet', project: p.name, on: want }) })
+                .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+                .then(function (x) {
+                  if (x.ok) { if (msg) msg.textContent = p.name + (want ? ' is switched on. The router picks up its planning and ready tickets.' : ' is switched off. Nothing new starts there.'); }
+                  else { wvSwIn.checked = !want; swTxt.textContent = want ? 'Off' : 'On'; if (msg) msg.textContent = (x.j && x.j.error) || 'Could not change the switch.'; if (x.status === 401) { try { if (typeof openAuthModal === 'function') openAuthModal(); } catch (e) { /* no modal */ } } }
+                  wvSwIn.disabled = false; load();
+                })
+                .catch(function () { wvSwIn.checked = !want; swTxt.textContent = want ? 'Off' : 'On'; wvSwIn.disabled = false; if (msg) msg.textContent = 'Could not reach the dashboard.'; });
+            });
+            m.append(sw);
+            if (window.wvOpenModelsDialog) m.append(window.wvModelsGear(p.name));
+            card.append(m);
+            var f = zc('div', 'z-card-f');
+            var open = zc('button', 'z-btn z-pri'); open.type = 'button'; open.append(zi('ticket'), document.createTextNode('Open board')); open.addEventListener('click', function () { openOnBoard(p.name); });
+            var git = zc('button', 'z-btn'); git.type = 'button'; git.append(zi('git'), document.createTextNode('Git')); git.title = 'Files and worktrees of ' + p.name; git.addEventListener('click', function () { if (window.wvGit) window.wvGit.openProject(p.name); });
+            f.append(open, git);
+            card.append(f);
+            return card;
+          }
+          function render(d) { ui.d = d; paint(); }
+          function paint() {
+            var d = ui.d; if (!d) return;
+            var act = d.workerActive || [];
+            var badge = document.getElementById('projects-worker');
+            if (badge) badge.textContent = act.length ? 'worker busy: ' + act.join(', ') : 'worker free';
+            var P = (d.projects || []).map(function (p) { return { p: p, c: tally(p) }; });
+            var tot = { need: 0, build: 0, review: 0, wait: 0, done: 0 };
+            P.forEach(function (x) { tot.need += x.c.need; tot.build += x.c.build; tot.review += x.c.review; tot.wait += x.c.todo; tot.done += x.c.done; });
+            var st = document.getElementById('pj-stats');
+            if (st) {
+              st.textContent = '';
+              [['Projects', P.length, ''], ['Need you', tot.need, 'var(--lamp-attn)'], ['Building', tot.build, 'var(--lamp-run)'], ['In review', tot.review, ''], ['Waiting', tot.wait, ''], ['Done', tot.done, '']].forEach(function (s) {
+                var c = zc('div', 'z-p-stat'); var b = zc('b', 'z-tab-num', String(s[1])); if (s[2]) b.style.color = s[2]; c.append(b, zc('span', '', s[0])); st.append(c);
+              });
+            }
+            var q = ui.q.toLowerCase();
+            var list = P.filter(function (x) {
+              var p = x.p, c = x.c;
+              if (ui.f === 'need' && !c.need) return false;
+              if (ui.f === 'build' && !c.build) return false;
+              if (ui.f === 'review' && !c.review) return false;
+              if (ui.f === 'on' && p.off) return false;
+              if (ui.f === 'empty' && p.tickets.length) return false;
+              if (q && p.name.toLowerCase().indexOf(q) < 0 && String(p.root || '').toLowerCase().indexOf(q) < 0 && !p.tickets.some(function (t) { return t.title.toLowerCase().indexOf(q) >= 0 || t.id.toLowerCase().indexOf(q) >= 0; })) return false;
+              return true;
+            });
+            var wvGroups = {};
+            (d.projects || []).forEach(function (p) { var g = String(p.group || 'Other'); (wvGroups[g] = wvGroups[g] || []).push(p); });
+            window.wvProjectGroups = Object.keys(wvGroups).filter(function (g) { return g !== 'Other'; }).sort();
+            box.textContent = '';
+            var att = [];
+            list.forEach(function (x) { x.p.tickets.forEach(function (t) { if (NEEDS(t)) att.push([x.p, t]); }); });
+            if (att.length) {
+              var sec = zc('section', 'z-attention'); var hd = zc('header'); hd.append(zc('strong', '', 'Needs you'), zc('span', 'z-chip z-attn', String(att.length)), zc('span', 'z-muted', 'Blocked tickets across every project, waiting for an answer.')); sec.append(hd);
+              att.slice(0, 8).forEach(function (pt) {
+                var r = zc('div', 'z-att-row'); r.append(zc('span', 'z-pj z-mono', pt[0].name), zc('span', 'z-id z-mono z-muted', pt[1].id), zc('span', 'z-t', pt[1].title));
+                var b = zc('button', 'z-btn z-sm', 'Open'); b.type = 'button'; b.addEventListener('click', function () { window.wvOpenForeign(pt[0].name, pt[1].id); }); r.append(b); sec.append(r);
+              });
+              box.append(sec);
+            }
+            if (!list.length) { box.append(zc('p', 'z-muted', 'No project matches.')); return; }
+            var groups = [];
+            if (ui.g === 'none') groups = [['All projects', list]];
+            else if (ui.g === 'status') {
+              var buckets = [['Needs you', function (x) { return x.c.need; }], ['Building', function (x) { return x.c.build || x.p.runningCount; }], ['In review', function (x) { return x.c.review; }], ['Waiting', function (x) { return x.c.todo; }], ['Idle', function () { return true; }]];
+              var rest = list.slice();
+              buckets.forEach(function (bk) { var mine = rest.filter(bk[1]); rest = rest.filter(function (x) { return mine.indexOf(x) < 0; }); if (mine.length) groups.push([bk[0], mine]); });
+            } else {
+              var gm = {}; list.forEach(function (x) { var g = String(x.p.group || 'Other'); (gm[g] = gm[g] || []).push(x); });
+              Object.keys(gm).sort(function (a, b) { return a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b); }).forEach(function (g) { groups.push([g, gm[g]]); });
+            }
+            groups.forEach(function (g, gi) {
+              var tk = g[1].reduce(function (n, x) { return n + x.p.tickets.length; }, 0);
+              var sec = zc('section', 'z-group'); var hd = zc('header');
+              var h2 = zc('h2', 'z-sec', g[0]); hd.append(h2, zc('span', 'z-n', g[1].length + (g[1].length === 1 ? ' project' : ' projects') + (tk ? ' \u00b7 ' + tk + ' tickets' : ' \u00b7 no tickets')));
+              var fold = zc('button', 'z-fold z-btn z-ghost z-sm'); fold.type = 'button'; fold.setAttribute('aria-label', 'Collapse ' + g[0]); fold.append(zi('chev'));
+              hd.append(fold); sec.append(hd);
+              var cards = zc('div', 'z-cards'); g[1].forEach(function (x) { cards.append(pcard(x.p, x.c)); }); sec.append(cards);
+              var key = 'pg:' + g[0];
+              var collapsed = false; try { var sv = localStorage.getItem('wv_projects_fold'); var o = sv ? JSON.parse(sv) : {}; collapsed = Object.prototype.hasOwnProperty.call(o, key) ? !!o[key] : (!tk && g[0] === 'Other'); } catch (e) { /* ignore */ }
+              if (collapsed) { cards.hidden = true; fold.firstChild.style.transform = 'rotate(-90deg)'; }
+              fold.addEventListener('click', function () {
+                cards.hidden = !cards.hidden; fold.firstChild.style.transform = cards.hidden ? 'rotate(-90deg)' : '';
+                try { var sv2 = localStorage.getItem('wv_projects_fold'); var o2 = sv2 ? JSON.parse(sv2) : {}; o2[key] = cards.hidden; localStorage.setItem('wv_projects_fold', JSON.stringify(o2)); } catch (e) { /* ignore */ }
+              });
+              box.append(sec);
+            });
+          }
+          (function () {
+            var q = document.getElementById('pj-q'), fl = document.getElementById('pj-filters'), gs = document.getElementById('pj-group');
+            if (q) q.addEventListener('input', function () { ui.q = q.value.trim(); paint(); });
+            if (fl) fl.addEventListener('click', function (e) { var b = e.target.closest('button[data-f]'); if (!b) return; ui.f = b.getAttribute('data-f'); Array.prototype.forEach.call(fl.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); paint(); });
+            if (gs) { gs.value = ui.g; gs.addEventListener('change', function () { ui.g = gs.value; try { localStorage.setItem('wv_projects_group', ui.g); } catch (e) { /* ignore */ } paint(); }); }
+          })();

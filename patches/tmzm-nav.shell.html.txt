@@ -1,0 +1,43 @@
+    <header class="z-top zn-top" id="z-top">
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="zn-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2z"/><circle cx="7.5" cy="11.5" r=".6"/><circle cx="10.5" cy="7.5" r=".6"/><circle cx="15" cy="8" r=".6"/></symbol></svg>
+      <span class="zn-brand z-brand" aria-label="Workov"><span class="zn-mark" aria-hidden="true">{}</span><span class="zn-word">Workov</span></span>
+      <span id="project-name" class="project-name" hidden></span><span id="preset-badge" hidden>hybrid-bridge</span>
+      <nav id="views" class="zn-nav" aria-label="Main">
+        <button type="button" class="tab-btn active" data-tab="kanban" aria-current="page" title="Board"><svg class="zn-i" aria-hidden="true"><use href="#i-board"/></svg><span class="lbl"><span class="zn-t" data-t="Board">Board</span> <span id="board-count" class="n" hidden></span></span></button>
+        <button type="button" class="tab-btn" data-tab="projects" title="Projects"><svg class="zn-i" aria-hidden="true"><use href="#zi-folder"/></svg><span class="lbl"><span class="zn-t" data-t="Projects">Projects</span></span></button>
+        <button type="button" class="tab-btn" data-tab="workspace" title="Workspace"><svg class="zn-i" aria-hidden="true"><use href="#zi-code"/></svg><span class="lbl"><span class="zn-t" data-t="Workspace">Workspace</span></span></button>
+        <button type="button" class="tab-btn" data-tab="chat" id="tab-chat-btn" title="Chat" hidden><svg class="zn-i" aria-hidden="true"><use href="#i-chat"/></svg><span class="lbl"><span class="zn-t" data-t="Chat">Chat</span></span></button>
+        <button type="button" class="tab-btn" data-tab="providers" title="Providers"><svg class="zn-i" aria-hidden="true"><use href="#i-prov"/></svg><span class="lbl"><span class="zn-t" data-t="Providers">Providers</span></span></button>
+        <button type="button" class="tab-btn" data-tab="telemetry" title="Telemetry"><svg class="zn-i" aria-hidden="true"><use href="#i-tele"/></svg><span class="lbl"><span class="zn-t" data-t="Telemetry">Telemetry</span></span></button>
+        <button type="button" class="tab-btn zn-more" data-tab="more" id="more-btn" title="More views" aria-haspopup="menu" aria-expanded="false" aria-controls="views-more"><svg class="zn-i" aria-hidden="true"><use href="#i-more"/></svg><span class="lbl"><span class="zn-t" data-t="More">More</span></span><svg class="zn-chev" aria-hidden="true"><use href="#zi-chev"/></svg></button>
+        <div id="views-more" class="zn-menu" role="menu" aria-label="More views" hidden>
+          <button type="button" class="tab-btn zn-mi" role="menuitem" data-tab="ring"><svg class="zn-i" aria-hidden="true"><use href="#i-ring"/></svg><span class="lbl">Ring<small>Fleet pulse and who needs you</small></span></button>
+          <button type="button" class="tab-btn zn-mi" role="menuitem" data-tab="graph"><svg class="zn-i" aria-hidden="true"><use href="#i-graph"/></svg><span class="lbl">Graph<small>Ticket dependencies</small></span></button>
+          <button type="button" class="tab-btn zn-mi" role="menuitem" data-tab="ports"><svg class="zn-i" aria-hidden="true"><use href="#i-ports"/></svg><span class="lbl">Ports<small>Local services in use</small></span></button>
+          <button type="button" class="tab-btn zn-mi" role="menuitem" data-tab="audit"><svg class="zn-i" aria-hidden="true"><use href="#i-audit"/></svg><span class="lbl">Audit<small>Who did what, and when</small></span></button>
+          <button type="button" class="tab-btn zn-mi" role="menuitem" data-tab="office"><svg class="zn-i" aria-hidden="true"><use href="#i-office"/></svg><span class="lbl">Office<small>Agents at their desks</small></span></button>
+        </div>
+      </nav>
+      <div class="zn-right">
+        <span id="appbar-status" class="zn-fleet z-lamp" role="status"><span class="lamp off" id="appbar-lamp" aria-hidden="true"></span><span id="appbar-text">Connecting…</span></span>
+        <div class="z-acts zn-acts" id="acts-wide">
+          <span class="zn-div" aria-hidden="true"></span>
+          <button type="button" id="wv-pause-btn" class="zn-btn zn-pause" title="Pause every worker; Resume all continues where it stopped">Pause all</button>
+          <div class="zn-theme" id="zn-theme">
+            <button type="button" id="zn-theme-btn" class="zn-btn zn-ic" aria-haspopup="menu" aria-expanded="false" aria-controls="zn-theme-menu" aria-label="Theme" title="Theme"><svg class="zn-i" aria-hidden="true"><use href="#zn-palette"/></svg></button>
+            <div id="zn-theme-menu" class="zn-menu zn-tmenu" role="menu" aria-label="Theme" hidden>
+              <div class="zn-mh" role="presentation">Style</div>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="andon"><svg class="zn-i" aria-hidden="true"><use href="#i-andon"/></svg><span class="lbl">Andon</span></button>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="cyberpunk"><svg class="zn-i" aria-hidden="true"><use href="#i-neon"/></svg><span class="lbl">Cyberpunk</span></button>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="tmzm"><svg class="zn-i" aria-hidden="true"><use href="#i-andon"/></svg><span class="lbl">Tmzm</span></button>
+              <div class="zn-sep" role="separator"></div>
+              <div class="zn-mh" role="presentation">Mode</div>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-mode="auto"><svg class="zn-i" aria-hidden="true"><use href="#i-auto"/></svg><span class="lbl">Auto</span></button>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-mode="dark"><svg class="zn-i" aria-hidden="true"><use href="#i-moon"/></svg><span class="lbl">Dark</span></button>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-mode="light"><svg class="zn-i" aria-hidden="true"><use href="#i-sun"/></svg><span class="lbl">Light</span></button>
+            </div>
+          </div>
+          <button type="button" id="system-btn" class="zn-btn zn-sys" aria-haspopup="dialog" aria-controls="system-panel" aria-label="System" title="System"><svg class="zn-i" aria-hidden="true"><use href="#zi-gear"/></svg><span class="lbl">System</span></button>
+        </div>
+      </div>
+    </header>

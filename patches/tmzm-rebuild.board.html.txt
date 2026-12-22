@@ -1,0 +1,54 @@
+      <section id="tab-kanban" class="tab-content active" aria-labelledby="h-board">
+        <!-- tmzm-rebuild: the old select id="board-project" is replaced by the project picker (#bd-pm); this note keeps board-projects.cjs idempotent -->
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-board">Board</h1><p>Tickets from the projects you choose, in one place.</p><span class="z-sp"></span>
+            <button type="button" id="dispatch-now-btn" class="z-btn z-pri" disabled><svg class="z-i" aria-hidden="true"><use href="#zi-send"/></svg><span class="lbl">Dispatch now</span><span id="dispatch-now-count" class="n"></span></button>
+          </div>
+          <div class="z-bbar">
+            <details class="z-pm" id="bd-pm"><summary class="z-btn" aria-label="Choose projects"><svg class="z-i" aria-hidden="true"><use href="#zi-folder"/></svg> Projects <span class="z-chip z-gold" id="bd-pm-count">0</span><svg class="z-i" aria-hidden="true"><use href="#zi-chev"/></svg></summary>
+              <div class="z-pm-menu">
+                <label class="z-search" style="margin:8px;min-width:0"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Find a project</span><input id="bd-pm-q" placeholder="Find a project…" autocomplete="off"></label>
+                <div id="bd-pm-list" class="z-scroll" style="max-height:340px"></div>
+                <footer><button type="button" class="z-btn z-sm z-ghost" id="bd-pm-clear">Clear</button><button type="button" class="z-btn z-sm z-ghost" id="bd-pm-all">All</button><span class="z-muted" id="bd-pm-n" style="margin-left:auto"></span><button type="button" class="z-btn z-sm z-pri" id="bd-pm-done">Show</button></footer>
+              </div></details>
+            <div class="z-chips" id="bd-chips" aria-label="Selected projects"></div>
+            <button type="button" class="z-chip" id="bd-chip-add" style="border-style:dashed">+ Add</button>
+            <span class="z-sp"></span>
+            <div class="z-seg" id="bd-layout" role="group" aria-label="Layout"><button type="button" data-bv="cols" aria-pressed="true">Columns</button><button type="button" data-bv="list" aria-pressed="false">One column</button><button type="button" data-bv="split" aria-pressed="false">Side by side</button></div>
+            <label class="z-muted" for="bd-group">Group</label>
+            <select class="z-sel2" id="bd-group" style="height:28px"><option value="status">Status</option><option value="project">Project</option><option value="none">None</option></select>
+            <label class="z-search" style="min-width:200px;height:28px"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Filter tickets</span><input id="board-filter" type="text" inputmode="search" autocomplete="off" spellcheck="false" placeholder="Filter tickets…" aria-label="Filter tickets"></label>
+            <div class="z-fm">
+              <button type="button" id="board-filters-btn" class="z-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="board-filters-pop"><span class="lbl">Filters</span><span id="board-filters-n" class="z-chip z-gold" hidden></span></button>
+              <div id="board-filters-pop" class="z-filter-pop" role="dialog" aria-label="Board filters" hidden>
+                <fieldset><legend>Status</legend><div id="ff-status" class="ff-opts"></div></fieldset>
+                <fieldset><legend>Priority</legend><div id="ff-prio" class="ff-opts"></div></fieldset>
+                <fieldset><legend>Show</legend><div id="ff-show" class="ff-opts"></div></fieldset>
+                <div class="ff-foot"><button type="button" id="ff-clear" class="z-btn z-sm">Clear all</button><button type="button" id="ff-done" class="z-btn z-sm z-pri">Done</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="z-andon" role="status" aria-label="Fleet state">
+            <div><span>Worker</span><b id="bd-a-worker">–</b></div>
+            <div><span>Router</span><b id="bd-a-router">–</b></div>
+            <div><span>Spend</span><b class="z-tab-num" id="bd-a-spend">–</b></div>
+            <div><span>Needs you</span><b class="z-tab-num" id="bd-a-need">0 tickets</b></div>
+            <div><span>Showing</span><b class="z-tab-num" id="bd-showing">–</b></div>
+          </div>
+          <section class="z-attention" id="calls" aria-labelledby="calls-h">
+            <header><strong id="calls-h">Needs you</strong><span id="calls-count" class="z-chip z-attn" hidden></span><span class="z-muted">Questions and permissions waiting for an answer, across every project.</span></header>
+            <div id="perm-list" aria-live="polite"></div>
+            <div id="attention-list" tabindex="-1"></div>
+            <button type="button" class="z-btn z-sm z-ghost" id="calls-more">Show all</button>
+          </section>
+          <div id="bd-root" class="z-bv" role="region" aria-label="Tickets"></div>
+
+          <h2 class="z-sec z-gap" id="wv-ops-h">Fleet and operations</h2>
+          <div class="z-ops">
+            <section id="wv-run" class="wv-run z-panelbox" aria-labelledby="wv-run-h">
+              <header><strong id="wv-run-h" class="z-ph">Fleet and delivery</strong></header>
+              <div class="z-bd">
+              <p class="note-s" id="wv-fleet-line" style="margin-bottom: 8px"></p>
+              <div id="wv-delivery"></div>
+              </div>
+            </section>
