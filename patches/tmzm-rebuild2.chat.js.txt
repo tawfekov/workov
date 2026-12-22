@@ -1,0 +1,349 @@
+// tmzm-rebuild2: the Chat page shell. The chat engine itself (the thread and composer inside #chat-host) is untouched; this
+// adds the conversations list and the quick project picker, both through the same audited chat calls the engine page uses.
+(function () {
+  var host = document.getElementById('chat-host');
+  var tab = document.getElementById('tab-chat');
+  if (!host || !tab || !document.getElementById('z-cpg')) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { folders: null, sessions: [], cwd: '', ok: null, open: false, sel: 0, expanded: {}, q: '', convQ: '', opts: [] };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function call(name, args) {
+    return fetch('/api/action', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ action: 'chat_call', call: name, args: args === undefined ? null : args }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status }); return j.result; }); });
+  }
+  var norm = function (p) { return String(p || '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase(); };
+  var base = function (p) { return String(p || '').replace(/\\/g, '/').replace(/\/$/, '').split('/').pop(); };
+  function ago(ms) {
+    var s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 90) return 'now';
+    if (s < 3600) return Math.round(s / 60) + ' min';
+    if (s < 86400) return Math.round(s / 3600) + ' h';
+    return Math.round(s / 86400) + ' d';
+  }
+  // ---- the folder bar
+  function label(path) {
+    var f = S.folders; if (!f) return base(path) || 'Choose a folder';
+    var n = norm(path);
+    for (var i = 0; i < (f.projects || []).length; i++) {
+      var p = f.projects[i];
+      if (norm(p.root) === n) return (p.group ? p.group + ' / ' : '') + p.name;
+      for (var j = 0; j < p.worktrees.length; j++) if (norm(p.worktrees[j].path) === n) return p.name + ' / ' + p.worktrees[j].name;
+    }
+    return base(path);
+  }
+  function paintBar() {
+    var b = $('z-folder-name'); if (!b) return;
+    b.textContent = S.cwd ? label(S.cwd) : S.ok === false ? 'Chat is not available here' : 'Choose a folder';
+    $('z-folder').title = S.cwd || '';
+  }
+  // ---- conversations
+  function paintConvs() {
+    var box = $('z-conv-list'); if (!box) return;
+    box.textContent = '';
+    if (S.ok === false) { box.append(el('p', 'z-muted z-pad', 'Conversations appear here when the chat runs in the Workeve app.')); return; }
+    if (S.ok === null) { box.append(el('p', 'z-muted z-pad', S.auth ? 'Sign in with the Access badge to see your chats.' : 'Loading conversations\u2026')); return; }
+    var q = S.convQ.trim().toLowerCase();
+    var list = S.sessions.filter(function (s) { return !q || String(s.title).toLowerCase().indexOf(q) >= 0; });
+    if (!list.length) { box.append(el('p', 'z-muted z-pad', q ? 'No conversation matches.' : 'No conversations in this folder yet.')); return; }
+    list.forEach(function (s) {
+      var row = el('div', 'z-cvrow'), a = el('button', 'z-cv'); a.type = 'button';
+      if (S.cur === s.id) a.classList.add('z-sel');
+      a.append(el('div', 'z-t', s.title), el('small', '', label(S.cwd) + ' \u00b7 ' + (s.live ? 'live' : ago(s.at))));
+      a.onclick = function () { call('resume', s.id).then(function () { S.cur = s.id; paintConvs(); }).catch(note); };
+      var ed = el('button', 'z-cva', '\u270E'); ed.type = 'button'; ed.title = 'Rename'; ed.setAttribute('aria-label', 'Rename chat');
+      ed.onclick = function () {
+        var inp = el('input', 'z-cvedit'); inp.value = String(s.title).slice(0, 120); row.textContent = ''; row.append(inp); inp.focus(); inp.select();
+        var done = false;
+        var fin = function (save) { if (done) return; done = true; var v = inp.value.trim(); (save && v && v !== s.title ? call('renameSession', { id: s.id, title: v }) : Promise.resolve()).then(refresh).catch(note); };
+        inp.onkeydown = function (e) { if (e.key === 'Enter') fin(true); else if (e.key === 'Escape') fin(false); };
+        inp.onblur = function () { fin(true); };
+      };
+      var del = el('button', 'z-cva z-danger', '\u2715'); del.type = 'button'; del.title = 'Delete'; del.setAttribute('aria-label', 'Delete chat');
+      del.onclick = function () { if (!confirm('Delete this chat? It cannot be brought back.')) return; call('deleteSession', { id: s.id }).then(refresh).catch(note); };
+      row.append(a, ed, del); box.append(row);
+    });
+  }
+  function refresh() { return call('sessions').then(function (x) { S.sessions = x || []; paintConvs(); }); }
+  // ---- one list only: the engine keeps its own "Past chats" list in its side bar; hide it (and its New chat button) in the page,
+  // the list above is the single one and does the same calls (resume, rename, delete, new chat) on the same data
+  // the engine page keeps only its thread and composer: its sidebar (past chats, commands, MCP servers) and its top bar (folder, account) are
+  // shown by this page instead, in ONE sidebar and ONE navbar. The engine's own controls stay in its DOM and are driven from here.
+  var HIDE = 'aside.side,header.top{display:none!important}.app{grid-template-columns:1fr!important;grid-template-rows:1fr!important}.main{grid-column:1!important;grid-row:1!important}';
+  function engineWin() {
+    var f = host.querySelector('iframe'); if (f) { try { return f.contentWindow && f.contentWindow.document ? f.contentWindow : null; } catch (e) { return null; } }
+    return null;
+  }
+  function hideEngineList() {
+    var w = engineWin();
+    if (w) { var d = w.document; if (d.head && !d.getElementById('z-one-list')) { var st = d.createElement('style'); st.id = 'z-one-list'; st.textContent = HIDE; d.head.appendChild(st); } return !!(d.head && d.getElementById('z-one-list')); }
+    var wv = document.getElementById('chat-webview');
+    if (wv && wv.insertCSS && !wv.__zOne) { try { wv.insertCSS(HIDE).then(function () { wv.__zOne = true; }).catch(function () {}); } catch (e) {} }
+    return false;
+  }
+  // ---- no flash of the engine's own UI: a themed skeleton COVERS the engine view until the hiding CSS is in. The view itself is never hidden
+  // (a hidden <webview> does not finish loading until it is shown again: it was the cause of a blank chat). Fail-safe: the cover goes on the first
+  // of dom-ready / did-finish-load / did-stop-loading / load, or after 3 s, or on a load error, whatever else happens; nothing keys on a class.
+  var ph = el('div', 'z-chat-ph'); ph.hidden = true; ph.setAttribute('role', 'status'); ph.setAttribute('aria-label', 'Loading the chat');
+  ph.append(el('i', 'z-ph-t'), el('i', 'z-ph-b'), el('i', 'z-ph-b z-ph-s'), el('i', 'z-ph-b'), el('i', 'z-ph-c')); host.insertBefore(ph, host.firstChild);
+  var er = el('div', 'z-chat-err'); er.hidden = true; er.setAttribute('role', 'alert');
+  er.append(el('b', '', 'The chat could not be loaded.'), el('span', '', ''));
+  var rt = el('button', 'z-btn', 'Try again'); rt.type = 'button'; er.append(rt); host.insertBefore(er, host.firstChild);
+  function reveal(n, fail) { try { clearTimeout(n.__zt); n.__zArmed = ''; n.classList.add('z-ok'); } catch (e) {} ph.hidden = true; if (fail) { er.querySelector('span').textContent = fail; er.hidden = false; } else er.hidden = true; }
+  function arm(n) {
+    try {
+      if (!n || n.__zArmed === 'busy') return; n.__zArmed = 'busy'; n.classList.remove('z-ok'); er.hidden = true; ph.hidden = false; clearTimeout(n.__zt);
+      n.__zt = setTimeout(function () { reveal(n); }, 3000);
+      if (n.tagName === 'IFRAME') {
+        var tries = 0;
+        (function poll() {
+          var w = null; try { w = n.contentWindow && n.contentWindow.document; } catch (e) { w = null; }
+          if (w && w.head && n.contentWindow.location.href !== 'about:blank' && hideEngineList()) { requestAnimationFrame(function () { reveal(n); }); return; }
+          if (++tries < 400 && n.__zArmed === 'busy') requestAnimationFrame(poll);
+        })();
+      }
+    } catch (e) { reveal(n); }
+  }
+  function wire(n) {
+    if (n.tagName === 'IFRAME') {
+      n.addEventListener('load', function () { try { hideEngineList(); } catch (e) {} reveal(n); });
+    } else if (n.tagName === 'WEBVIEW') {
+      var css = function () { try { if (window.wvPushChatTheme) window.wvPushChatTheme(); } catch (e) {} try { n.insertCSS(HIDE).then(function () { n.__zOne = true; reveal(n); }, function () { reveal(n); }); } catch (e) { reveal(n); } };
+      ['dom-ready', 'did-finish-load', 'did-stop-loading'].forEach(function (k) { n.addEventListener(k, css); });
+      n.addEventListener('did-start-loading', function () { n.__zOne = false; arm(n); });
+      n.addEventListener('did-fail-load', function (e) { if (e && e.isMainFrame !== false && e.errorCode !== -3) reveal(n, (e.errorDescription || 'Load error') + (e.errorCode ? ' (' + e.errorCode + ')' : '')); });
+      n.addEventListener('render-process-gone', function () { reveal(n, 'The chat view stopped. '); });
+    }
+    rt.onclick = function () { er.hidden = true; try { if (n.reload) n.reload(); else if (n.contentWindow) n.contentWindow.location.reload(); } catch (e) {} arm(n); };
+  }
+  function armAll() { host.querySelectorAll('iframe,webview').forEach(function (n) { if (!n.__zWired) { n.__zWired = true; wire(n); arm(n); } }); }
+  new MutationObserver(armAll).observe(host, { childList: true }); armAll();
+  // run a snippet inside the engine page (iframe in a browser test, <webview> in the desktop app); null when there is no engine
+  function ev(code) {
+    var w = engineWin(); if (w) { try { return Promise.resolve(w.eval(code)); } catch (e) { return Promise.resolve(null); } }
+    var wv = document.getElementById('chat-webview');
+    if (wv && wv.executeJavaScript) { try { return Promise.resolve(wv.executeJavaScript(code)).catch(function () { return null; }); } catch (e) { return Promise.resolve(null); } }
+    return Promise.resolve(null);
+  }
+  var Q = "(function(){var g=function(i){return document.getElementById(i)},c=g('claudeChip'),d=g('claudeDot'),t=g('claudeText');return JSON.stringify({a:{t:t?t.textContent:'',off:!!(d&&d.classList.contains('off')),title:c?c.title:''},c:[].map.call(document.querySelectorAll('#cmds .cmd'),function(e){return [e.textContent,e.title]}),m:[].map.call(document.querySelectorAll('#mcp .mcp-row'),function(e){return [e.textContent,e.title,!e.querySelector('.dot.off')]})})})()";
+  function readEngine() {
+    return ev(Q).then(function (j) { var d = null; try { d = j ? JSON.parse(j) : null; } catch (e) {} paintExtras(d); });
+  }
+  function paintExtras(d) {
+    var a = $('z-acct'), x = $('z-side-x'); if (!a || !x) return;
+    a.hidden = !d; x.hidden = !d;
+    if (!d) return;
+    $('z-acct-name').textContent = d.a.t || 'Claude'; a.title = d.a.title || 'Claude account'; $('z-acct-dot').className = 'z-dot' + (d.a.off ? ' off' : '');
+    var cm = $('z-cmds'), mc = $('z-mcp'), sig = JSON.stringify([d.c, d.m]);
+    if (x.getAttribute('data-sig') === sig) return;
+    x.setAttribute('data-sig', sig); cm.textContent = ''; mc.textContent = '';
+    $('z-cmds-h').hidden = !d.c.length; $('z-mcp-h').hidden = !d.m.length;
+    d.c.slice(0, 40).forEach(function (c) {
+      var b = el('button', 'z-cmd', c[0]); b.type = 'button'; b.title = c[1] || '';
+      b.onclick = function () { ev("(function(){var b=document.getElementById('box');if(b){b.value=" + JSON.stringify(c[0] + ' ') + ";b.focus();}})()"); };
+      cm.append(b);
+    });
+    d.m.forEach(function (m, i) {
+      var b = el('button', 'z-mcpr'); b.type = 'button'; b.title = m[1] || '';
+      b.append(el('span', 'z-dot' + (m[2] ? '' : ' off')), el('span', '', m[0]));
+      b.onclick = function () { ev("(function(){var r=document.querySelectorAll('#mcp .mcp-row')[" + i + "];if(r)r.click()})()").then(function () { setTimeout(readEngine, 600); }); };
+      mc.append(b);
+    });
+  }
+  // ---- the account menu: drawn here from the engine's own account data (accounts / accountSwitch / accountRemove / accountSave) so it is
+  // anchored under the chip, right-aligned; the engine's own menu is hidden with its top bar and is never opened
+  var acctOpen = false, acctBox = null;
+  function acctClose() { acctOpen = false; if (acctBox) acctBox.hidden = true; var a = $('z-acct'); if (a) a.setAttribute('aria-expanded', 'false'); }
+  function acctPlace() {
+    var a = $('z-acct'); if (!a || !acctBox) return;
+    var r = a.getBoundingClientRect(), vw = document.documentElement.clientWidth, w = Math.min(380, vw - 16);
+    acctBox.style.width = w + 'px';
+    acctBox.style.left = Math.max(8, Math.min(vw - w - 8, r.right - w)) + 'px';
+    acctBox.style.top = (r.bottom + 6) + 'px';
+    acctBox.style.maxHeight = Math.max(160, window.innerHeight - r.bottom - 20) + 'px';
+  }
+  function acctFocus(d) {
+    var it = [].slice.call(acctBox.querySelectorAll('[role=menuitem]')); if (!it.length) return;
+    var i = it.indexOf(document.activeElement); it[(i + d + it.length) % it.length].focus();
+  }
+  function acctDraw() {
+    return call('accounts').then(function (list) {
+      var saved = Array.isArray(list) ? list : [], m = acctBox; m.textContent = '';
+      m.append(el('div', 'z-am-h', 'Saved accounts'));
+      if (list && list.error) m.append(el('div', 'z-am-n z-am-bad', list.error));
+      else if (list == null || (!Array.isArray(list) && typeof list !== 'object')) m.append(el('div', 'z-am-n z-am-bad', 'The saved accounts are not available. Open Workeve on this computer and try again.'));
+      else if (!saved.length) m.append(el('div', 'z-am-n', 'None yet. Save the account you are signed in to, or sign in with another one.'));
+      saved.forEach(function (a) {
+        var it = el('div', 'z-am-i' + (a.current ? ' cur' : '')); it.tabIndex = 0; it.setAttribute('role', 'menuitem');
+        var t = el('div', 'z-am-t'); t.append(el('b', '', a.email), el('span', '', (a.plan || 'Claude') + (a.org ? ' \u00b7 ' + a.org : '')));
+        it.append(el('span', 'z-dot' + (a.current ? '' : ' off')), t);
+        if (a.current) it.append(el('span', 'z-am-use', 'In use'));
+        var go = function () {
+          acctClose(); if (a.current) return;
+          $('z-acct-name').textContent = 'Switching\u2026';
+          call('accountSwitch', a.id).then(function (ok) { return ev("(function(){try{if(typeof claudeChip==='function')claudeChip();" + (/*new chat after a real switch*/ "") + "}catch(e){}})()").then(function () { if (ok === true) return ev("(function(){try{if(typeof newChat==='function')newChat();}catch(e){}})()"); }); })
+            .then(function () { setTimeout(readEngine, 800); setTimeout(refresh, 1200); }).catch(function (e) { note(e); readEngine(); });
+        };
+        it.onclick = go; it.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+        var x = el('button', 'z-am-x', '\u00d7'); x.type = 'button'; x.title = 'Forget this saved account'; x.setAttribute('aria-label', 'Forget ' + a.email);
+        x.onclick = function (e) { e.stopPropagation(); if (!confirm('Forget the saved account ' + a.email + '? You can sign in to it again later.')) return; call('accountRemove', a.id).then(acctDraw).catch(note); };
+        it.append(x); m.append(it);
+      });
+      if (list != null && !saved.some(function (a) { return a.current; }) && !(list && list.error) && !($('z-acct-dot') && $('z-acct-dot').classList.contains('off'))) {
+        var sv = el('div', 'z-am-i z-am-add'); sv.tabIndex = 0; sv.setAttribute('role', 'menuitem');
+        var st = el('div', 'z-am-t'); st.append(el('b', '', 'Save the current account'), el('span', '', 'Keep it here to switch back with one click')); sv.append(st);
+        sv.onclick = function () { call('accountSave').then(acctDraw).then(readEngine).catch(note); }; sv.onkeydown = function (e) { if (e.key === 'Enter') sv.click(); };
+        m.append(sv);
+      }
+      var add = el('div', 'z-am-i z-am-add'); add.tabIndex = 0; add.setAttribute('role', 'menuitem');
+      var at = el('div', 'z-am-t'); at.append(el('b', '', 'Sign in with another account\u2026'), el('span', '', 'Opens the browser; the account is saved here afterwards')); add.append(at);
+      add.onclick = function () { acctClose(); ev("(function(){try{if(typeof claudeSignIn==='function')claudeSignIn();}catch(e){}})()").then(function () { setTimeout(readEngine, 1500); }); };
+      add.onkeydown = function (e) { if (e.key === 'Enter') add.click(); };
+      m.append(add); acctPlace();
+    }).catch(function (e) {
+      var m = acctBox; if (!m) return; m.textContent = ''; m.append(el('div', 'z-am-h', 'Saved accounts'), el('div', 'z-am-n z-am-bad', 'Could not load the saved accounts: ' + (e && e.message ? e.message : e)));
+      var rt = el('div', 'z-am-i z-am-add'); rt.tabIndex = 0; rt.setAttribute('role', 'menuitem'); rt.append(el('div', 'z-am-t')); rt.firstChild.append(el('b', '', 'Try again')); rt.onclick = function () { acctShow(); }; rt.onkeydown = function (ev) { if (ev.key === 'Enter') rt.click(); };
+      m.append(rt); acctPlace();
+    });
+  }
+  function acctShow() {
+    if (!acctBox) {
+      acctBox = el('div', 'z-acctmenu'); acctBox.id = 'z-acct-menu'; acctBox.setAttribute('role', 'menu'); acctBox.setAttribute('aria-label', 'Claude accounts'); acctBox.hidden = true;
+      acctBox.onkeydown = function (e) { if (e.key === 'ArrowDown') { e.preventDefault(); acctFocus(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); acctFocus(-1); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); acctClose(); $('z-acct').focus(); } };
+      document.body.appendChild(acctBox);
+      document.addEventListener('mousedown', function (e) { if (acctOpen && !acctBox.contains(e.target) && !$('z-acct').contains(e.target)) acctClose(); });
+      document.addEventListener('keydown', function (e) { if (acctOpen && e.key === 'Escape' && !acctBox.contains(document.activeElement)) { acctClose(); $('z-acct').focus(); } });
+      window.addEventListener('resize', function () { if (acctOpen) acctPlace(); });
+      tab.addEventListener('scroll', function () { if (acctOpen) acctPlace(); }, true);
+    }
+    acctOpen = true; $('z-acct').setAttribute('aria-expanded', 'true'); acctBox.hidden = false;
+    acctBox.textContent = ''; acctBox.append(el('div', 'z-am-n', 'Loading accounts\u2026')); acctPlace();
+    acctDraw().then(function () { var c = acctBox.querySelector('.cur') || acctBox.querySelector('[role=menuitem]'); if (c) c.focus(); }).catch(function (e) { acctBox.textContent = ''; acctBox.append(el('div', 'z-am-n', (e && e.message) || 'Accounts are not available here.')); });
+  }
+  function engineNew() {
+    var w = engineWin(); if (w) { var b = w.document.getElementById('new'); if (b) { b.click(); return true; } }
+    var wv = document.getElementById('chat-webview');
+    if (wv && wv.executeJavaScript) { try { wv.executeJavaScript("document.getElementById('new')&&document.getElementById('new').click()"); return true; } catch (e) {} }
+    return false;
+  }
+  setInterval(function () { if (tab.classList.contains('active')) { hideEngineList(); readEngine(); if (S.ok) refresh().catch(function () {}); } }, 5000);
+  host.addEventListener('load', function () { hideEngineList(); }, true);
+  function note(e) { if (typeof showToast === 'function') showToast(e && e.message ? e.message : 'Chat call failed', 'bad'); }
+  function loadAll() {
+    return call('folders').then(function (f) { S.folders = f; S.cwd = f.current || ''; S.ok = true; var why = $('z-chat-why'); if (why) why.hidden = true; paintBar(); return call('sessions'); })
+      .then(function (s) { S.sessions = s || []; paintConvs(); })
+      .catch(function (e) {
+        S.auth = !!(e && e.status === 401); S.ok = S.auth ? null : false; paintBar(); paintConvs();
+        var n = $('z-chat-why'); if (n) { n.hidden = false; n.textContent = e && e.status === 401 ? 'Sign in with the Access badge to use chat.' : e && e.message ? e.message : 'Chat is not available here.'; }
+      });
+  }
+  // ---- the picker
+  function build() {
+    var f = S.folders; S.opts = []; if (!f) return;
+    var q = S.q.trim().toLowerCase();
+    var hit = function (s) { return !q || String(s).toLowerCase().indexOf(q) >= 0; };
+    var out = [];
+    var byPath = {};
+    (f.projects || []).forEach(function (p) {
+      byPath[norm(p.root)] = { kind: 'p', label: p.name, path: p.root, group: p.group, wts: p.worktrees };
+      p.worktrees.forEach(function (w) { byPath[norm(w.path)] = { kind: 'w', label: p.name + ' / ' + w.name, path: w.path, group: p.group, parent: p.name }; });
+    });
+    byPath[norm(f.fleet)] = byPath[norm(f.fleet)] || { kind: 'p', label: 'Fleet folder', path: f.fleet, group: '' };
+    // "Open folder..." (desktop window only: the native dialog) and the recent folders that are not registered projects
+    if (!q && window.fleetShell && window.fleetShell.chatPickFolder) out.push({ kind: 'open', label: 'Open folder\u2026' });
+    var rec = (f.recent || []).filter(function (r) { return byPath[norm(r)]; }).map(function (r) { return byPath[norm(r)]; }).filter(function (o) { return hit(o.label); }).slice(0, 5);
+    if (rec.length) { out.push({ head: 'Recent' }); rec.forEach(function (o) { out.push(Object.assign({ recent: true }, o)); }); }
+    var ext = (f.recentAll || (f.recent || []).map(function (r) { return { path: r, missing: false }; })).filter(function (r) { return !byPath[norm(r.path)] && (hit(base(r.path)) || hit(r.path)); });
+    if (ext.length) { out.push({ head: 'Recent folders' }); ext.forEach(function (r) { out.push({ kind: 'x', label: base(r.path) || r.path, path: r.path, missing: !!r.missing }); }); }
+    var groups = {};
+    (f.projects || []).forEach(function (p) { var g = p.group && p.group !== 'Other' ? p.group : 'Other'; (groups[g] = groups[g] || []).push(p); });
+    Object.keys(groups).sort(function (a, b) { return a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b); }).forEach(function (g) {
+      var rows = [];
+      groups[g].sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (p) {
+        var wts = p.worktrees.filter(function (w) { return hit(w.name) || hit(p.name); });
+        if (!hit(p.name) && !wts.length) return;
+        rows.push({ kind: 'p', label: p.name, path: p.root, group: g, count: p.worktrees.length });
+        if (q ? wts.length : S.expanded[p.root]) wts.forEach(function (w) { rows.push({ kind: 'w', label: w.name, path: w.path, parent: p.name }); });
+      });
+      if (rows.length) { out.push({ head: g }); rows.forEach(function (r) { out.push(r); }); }
+    });
+    S.opts = out;
+  }
+  function paintPicker() {
+    var pk = $('z-picker'); if (!pk) return;
+    build();
+    var list = $('z-pk-list'); list.textContent = '';
+    var idx = -1;
+    var sel = S.opts.filter(function (o) { return !o.head; });
+    if (S.sel >= sel.length) S.sel = Math.max(0, sel.length - 1);
+    if (!S.opts.length) list.append(el('p', 'z-muted z-pad', S.folders ? 'No project or ticket folder matches.' : 'Loading folders\u2026'));
+    S.opts.forEach(function (o) {
+      if (o.head) { list.append(el('div', 'z-pk-g', o.head)); return; }
+      idx++;
+      var cur = norm(o.path) === norm(S.cwd);
+      var r = el('div', (o.kind === 'w' ? 'z-pk-w' : 'z-pk-p') + (idx === S.sel ? ' z-sel' : '') + (cur ? ' cur' : ''));
+      r.setAttribute('role', 'option'); r.setAttribute('aria-selected', idx === S.sel ? 'true' : 'false'); r.dataset.i = idx;
+      if (o.kind === 'open') { r.append(el('span', 'z-pi', '+'), el('span', 'z-nm', o.label), el('span', 'z-muted', 'any folder on this computer')); }
+      else if (o.kind === 'x') {
+        r.append(el('span', 'z-pi', '\u25a1'), el('span', 'z-nm', o.label), o.missing ? el('span', 'z-chip', 'missing') : el('span', 'z-muted z-pk-path', o.path.replace(/[\\/][^\\/]*$/, '') || o.path)); r.title = o.path; r.classList.add('z-pk-x4'); if (o.missing) r.classList.add('z-missing');
+        if (window.fleetShell && window.fleetShell.chatForgetRecent) { var xb = el('button', 'z-lnk z-pk-x', '\u00d7'); xb.type = 'button'; xb.tabIndex = -1; xb.title = 'Remove from recent folders'; xb.setAttribute('aria-label', 'Remove ' + o.path + ' from recent folders'); xb.onclick = function (ev) { ev.stopPropagation(); forgetRecent(o.path); }; r.append(xb); }
+      }
+      else if (o.kind === 'w') { r.append(el('span', 'z-wdot'), el('span', 'z-nm', o.label), el('span', 'z-muted', 'ticket folder')); }
+      else {
+        r.append(el('span', 'z-pi', '\u25a0'), el('span', 'z-nm', o.label));
+        if (o.recent && o.group) r.append(el('span', 'z-chip', o.group));
+        else if (o.count) { var t = el('button', 'z-lnk z-pk-t', (S.expanded[o.path] ? '\u25be ' : '\u25b8 ') + o.count + (o.count === 1 ? ' worktree' : ' worktrees')); t.type = 'button'; t.tabIndex = -1; t.onclick = function (ev) { ev.stopPropagation(); S.expanded[o.path] = !S.expanded[o.path]; paintPicker(); }; r.append(t); }
+        else r.append(el('span', 'z-muted', 'no tickets'));
+      }
+      r.onclick = function () { choose(o); };
+      list.append(r);
+    });
+    var s = list.querySelector('.z-sel'); if (s && s.scrollIntoView) s.scrollIntoView({ block: 'nearest' });
+  }
+  function forgetRecent(p) {
+    var fs = window.fleetShell; if (!fs || !fs.chatForgetRecent) return Promise.resolve();
+    return fs.chatForgetRecent(p).then(function () { return call('folders'); }).then(function (f) { S.folders = f; paintPicker(); }).catch(note);
+  }
+  function choose(o) {
+    if (o.kind === 'open') {
+      close(); window.fleetShell.chatPickFolder().then(function (p) { if (!p) return; S.cwd = p; paintBar(); return loadAll(); }).catch(note); return;
+    }
+    if (o.kind === 'x' && o.missing) { if (typeof showToast === 'function') showToast(o.path + ' no longer exists. Removed from recent folders.', 'bad'); forgetRecent(o.path); return; }
+    close();
+    call('setFolder', o.path).then(function (p) { if (p) { S.cwd = p; paintBar(); return call('sessions').then(function (s) { S.sessions = s || []; paintConvs(); }); } }).catch(note);
+  }
+  function open() {
+    if (S.ok === false) return;
+    S.open = true; S.q = ''; S.sel = 0; $('z-picker').hidden = false; $('z-folder').setAttribute('aria-expanded', 'true'); $('z-pk-q').value = '';
+    (S.folders ? Promise.resolve() : loadAll()).then(function () { paintPicker(); $('z-pk-q').focus(); });
+    paintPicker();
+  }
+  function close() { S.open = false; var p = $('z-picker'); if (p) p.hidden = true; var f = $('z-folder'); if (f) { f.setAttribute('aria-expanded', 'false'); } }
+  function wire() {
+    $('z-folder').onclick = function () { S.open ? close() : open(); };
+    $('z-pk-q').oninput = function (e) { S.q = e.target.value; S.sel = 0; paintPicker(); };
+    $('z-pk-q').onkeydown = function (e) {
+      var sel = S.opts.filter(function (o) { return !o.head; });
+      if (e.key === 'ArrowDown') { e.preventDefault(); S.sel = Math.min(sel.length - 1, S.sel + 1); paintPicker(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); S.sel = Math.max(0, S.sel - 1); paintPicker(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (sel[S.sel]) choose(sel[S.sel]); }
+      else if (e.key === 'Tab') { var o = sel[S.sel]; if (o && o.kind === 'p' && o.count) { e.preventDefault(); S.expanded[o.path] = !S.expanded[o.path]; paintPicker(); } }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); $('z-folder').focus(); }
+    };
+    document.addEventListener('mousedown', function (e) { if (S.open && !$('z-picker').contains(e.target) && !$('z-folder').contains(e.target)) close(); });
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key).toLowerCase() === 'p' && tab.classList.contains('active') && S.ok !== false) { e.preventDefault(); open(); }
+    });
+    $('z-acct').onclick = function () { acctOpen ? acctClose() : acctShow(); };
+    var kb = $('z-kbd'); if (kb) kb.onclick = function () { S.open ? close() : open(); };
+    $('z-chat-q').oninput = function (e) { S.convQ = e.target.value; paintConvs(); };
+    $('z-chat-new').onclick = function () { S.cur = null; (engineNew() ? Promise.resolve() : call('newChat')).then(function () { return new Promise(function (r) { setTimeout(r, 300); }); }).then(refresh).catch(note); };
+  }
+  wire();
+  var prev = window.wvNavSync;
+  window.wvNavSync = function (t) {
+    if (prev) prev(t);
+    if (t === 'chat') { loadAll(); hideEngineList(); readEngine(); setTimeout(function () { hideEngineList(); readEngine(); }, 1500); }
+    else { close(); acctClose(); }
+  };
+  window.wvChatShell = { reload: loadAll };
+})();

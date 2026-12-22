@@ -1,0 +1,9 @@
+        <div class="drawer-footer z-ds-foot">
+          <button type="button" class="z-btn" id="z-dr-logs"><svg class="z-i" aria-hidden="true"><use href="#zi-term"/></svg>Open logs</button>
+          <button type="button" class="z-btn" id="z-dr-chat" hidden><svg class="z-i" aria-hidden="true"><use href="#zi-chat"/></svg>Chat about this</button>
+          <span class="z-sp"></span>
+          <div id="drawer-auth-note" hidden>
+            <span>Actions need the access token.</span
+            ><button type="button" class="z-btn z-sm" id="drawer-auth-btn">Enter token</button>
+          </div>
+        </div>

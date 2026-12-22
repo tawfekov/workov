@@ -1,0 +1,27 @@
+        <div class="z-ds-top" id="z-ds-top">
+          <div class="z-row">
+            <span id="z-dr-chip" class="z-sc z-s-draft"><i></i><span id="z-dr-chiptxt">Draft</span></span>
+            <span class="z-mono z-muted z-dr-id"><span id="z-dr-proj"></span><span id="z-dr-sep"> · </span><span id="drawer-tid" class="ticket-id mono">001</span></span>
+            <span id="z-dr-live" class="z-chip z-run" hidden>● live</span>
+            <span class="z-sp"></span>
+            <a id="drawer-pr-chip" class="pr-chip z-chip" href="#" target="_blank" rel="noopener noreferrer" style="display: none">PR</a>
+            <button type="button" class="close z-btn z-ghost z-sm" id="drawer-close" aria-label="Close drawer"><svg class="z-i" aria-hidden="true"><use href="#zi-x"/></svg></button>
+          </div>
+          <h2 id="drawer-title" class="z-dr-title"></h2>
+          <div class="drawer-meta z-dr-meta">
+            <span id="drawer-status" class="plate" hidden>ready</span>
+            <span id="drawer-pipeline" class="pipeline-badge" style="display: none"></span>
+            <span id="drawer-folder-slug" class="mono"></span>
+          </div>
+          <ol class="z-steps" id="z-dr-steps" aria-label="Progress"></ol>
+          <div class="z-banner z-s-draft" id="z-dr-banner">
+            <strong id="z-dr-bt">Draft</strong>
+            <div id="z-dr-bx"></div>
+            @@CALLOUT@@
+            <div class="z-btns" id="z-dr-btns">
+              <div id="drawer-stage-container"></div>
+              <div id="drawer-action-container"></div>
+              <div id="drawer-control-container"></div>
+            </div>
+          </div>
+        </div>

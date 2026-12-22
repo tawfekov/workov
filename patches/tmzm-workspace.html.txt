@@ -1,0 +1,17 @@
+      <!-- Workspace (tmzm-workspace): editor, git and terminal in an iframe, chat column beside it -->
+      <section id="tab-workspace" class="tab-content" aria-labelledby="h-workspace">
+        <h1 id="h-workspace" class="sr-only">Workspace</h1>
+        <div class="wsx" id="wsx">
+          <div class="wsx-msg" id="wsx-msg" role="alert" hidden><h2 id="wsx-msg-h">The workspace is not available yet</h2><p id="wsx-msg-p"></p><button type="button" class="z-btn z-pri" id="wsx-retry">Try again</button></div>
+          <iframe id="wsx-frame" class="wsx-frame" allow="clipboard-read; clipboard-write" title="Workspace: files, editor, git and terminal" src="about:blank"></iframe>
+          <button type="button" class="wsx-rail" id="wsx-chat-open" aria-label="Open the chat" title="Open the chat" aria-expanded="false"><svg class="z-i" aria-hidden="true"><use href="#zi-chat"/></svg><span>Chat</span></button>
+          <aside class="wsx-chat" id="wsx-chat" aria-label="Chat">
+            <div class="wsx-grip" id="wsx-grip" role="separator" aria-orientation="vertical" aria-label="Resize the chat (arrow keys; Enter resets)" tabindex="0"></div>
+            <div class="wsx-chat-h"><strong>Chat</strong><span class="wsx-fold" id="wsx-folder" title=""><span id="wsx-folder-txt">no folder yet</span></span><span class="z-sp"></span><span class="wsx-st" id="wsx-chat-st" role="status">...</span><button type="button" class="z-btn z-sm z-ghost wsx-ib" id="wsx-chat-page" aria-label="Open the full chat page" title="Open the full chat page"><svg class="z-i" aria-hidden="true"><use href="#zi-open"/></svg></button><button type="button" class="z-btn z-sm z-ghost wsx-ib" id="wsx-chat-collapse" aria-label="Collapse the chat" title="Collapse the chat" aria-expanded="true"><svg class="z-i" aria-hidden="true" style="transform:rotate(-90deg)"><use href="#zi-chev"/></svg></button></div>
+            <div class="wsx-ctx" id="wsx-ctx" aria-label="Context for the chat"></div>
+            <div class="wsx-chat-host" id="wsx-chat-host"></div>
+          </aside>
+        </div>
+        <div class="wsx-shield" id="wsx-shield" hidden></div>
+        <script>/* saved chat width, applied before the first paint (no jump) */(function(){try{var x=document.getElementById('wsx'),c=parseInt(localStorage.getItem('wvws.cw'),10),l=parseInt(localStorage.getItem('wvws.sw'),10);if(!(c>=300&&c<=720))return;if(!(l>=200&&l<=600))l=288;var m=Math.max(300,Math.min(720,innerWidth-44-l-360));x.style.setProperty('--wsx-cw',Math.min(c,m)+'px');}catch(e){}})();</script>
+      </section>

@@ -1,0 +1,54 @@
+        // tmzm-rebuild2: a provider card in the mockup's shape (mark, status chip, text, model chips, footer actions)
+        function card(p) {
+          var on = state.connected.indexOf(p.id) >= 0;
+          var m = p.method || 'key';
+          var c = el('article', 'pvp-card z-pcard' + (on ? ' z-on on' : ''));
+          c.setAttribute('aria-label', p.name);
+          var hd = el('div', 'z-hd');
+          var mark = el('span', 'z-mark', String(p.name || '?').charAt(0).toUpperCase());
+          mark.setAttribute('aria-hidden', 'true');
+          hd.append(mark, el('h3', '', p.name));
+          var needs = !on && m === 'key';
+          var chip = el('span', 'z-chip ' + (on ? 'z-run' : needs ? 'z-attn' : 'z-gold'), on ? 'connected' : m === 'key' ? 'needs key' : m === 'login' ? 'sign in' : m === 'plan' ? (p.claudeLoggedIn ? 'signed in' : 'sign in') : 'not set up');
+          chip.style.marginLeft = 'auto';
+          hd.append(chip);
+          c.append(hd);
+          var txt = METHOD[m] + ' \u00b7 ' + p.models + ' models' + (p.free ? ' (' + p.free + ' free)' : '');
+          if (m === 'plan' && state.claude && state.claude.account && state.claude.account.loggedIn) txt = 'Signed in as ' + state.claude.account.email + (state.claude.account.plan ? ' \u00b7 ' + state.claude.account.plan : '');
+          c.append(el('div', 'z-bd', txt));
+          var mods = el('div', 'z-mods');
+          var sm = (p.sample || []).slice(0, 3);
+          if (sm.length)
+            sm.forEach(function (s) {
+              mods.append(el('span', 'z-chip', String(s.id).replace(/^.*\//, '')));
+            });
+          else mods.append(el('span', 'z-chip', p.models ? p.models + ' models' : 'no models listed'));
+          c.append(mods);
+          var ft = el('footer');
+          if (on || m === 'plan') {
+            var t = el('button', 'z-btn z-sm', state.testing[p.id] ? 'Testing\u2026' : 'Test');
+            t.type = 'button';
+            t.disabled = !!state.testing[p.id] || (m === 'plan' && !p.claudeLoggedIn);
+            t.onclick = function () {
+              if (m === 'plan') openDialog(p);
+              else testProvider(p);
+            };
+            ft.append(t);
+          } else {
+            var cn = el('button', 'z-btn z-sm z-pri', m === 'key' ? 'Add key' : 'Connect');
+            cn.type = 'button';
+            cn.onclick = function () {
+              openDialog(p);
+            };
+            ft.append(cn);
+          }
+          var hb = el('button', 'z-btn z-sm', 'Details');
+          hb.type = 'button';
+          hb.setAttribute('aria-haspopup', 'dialog');
+          hb.onclick = function () {
+            openDialog(p);
+          };
+          ft.append(hb);
+          c.append(ft);
+          return c;
+        }

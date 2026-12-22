@@ -1,0 +1,100 @@
+@@@ ring
+      <section id="tab-ring" class="tab-content" aria-labelledby="h-ring">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-ring">Ring</h1><p>Everything at a glance: what is building, what waits, what needs you. Older waiting tickets sit further out.</p></div>
+          <div class="ring-view z-ringwrap">
+            <div class="z-ringbox">
+          <div id="ring-figure" role="group" aria-label="Fleet ring" aria-describedby="ring-summary" data-fleet="idle">
+            <div class="ring-plate" aria-hidden="true"></div>
+            <div id="ring-core" data-lamp="off">
+              <div id="ring-sweep" aria-hidden="true"></div>
+              <div id="ring-centre"><span id="ring-core-count">0 of 0</span><span id="ring-core-state">Idle</span></div>
+            </div>
+            <div id="ring-wait"></div>
+            <div id="ring-rim"></div>
+            <span id="ring-older" hidden></span>
+          </div>
+          <p id="ring-summary" class="sr-only"></p>
+          <div id="ring-tip" aria-hidden="true" hidden></div>
+            </div>
+          <div id="ring-under" class="ring-under z-ringside">
+            <section class="z-attention" aria-labelledby="ring-needs-h">
+              <header><strong id="ring-needs-h">Needs you</strong><span id="ring-needs-count" class="z-chip z-attn" hidden></span></header>
+              <div id="ring-needs-list"></div>
+            </section>
+            <div id="ring-chips" class="ring-chips" role="group" aria-label="Tickets by status"></div>
+            <section id="ring-list" class="ring-list z-panelbox" aria-labelledby="ring-list-title" hidden>
+              <header><h3 id="ring-list-title" tabindex="-1" class="z-ph"></h3><span class="z-sp"></span>
+                <button type="button" id="ring-list-close" class="z-btn z-sm z-ghost" aria-label="Close list"><svg class="z-i" aria-hidden="true"><use href="#zi-x"/></svg></button></header>
+              <div id="ring-list-rows" class="ring-list-rows"></div>
+            </section>
+          </div>
+          </div>
+        </div></div>
+      </section>
+
+@@@ graph
+      <section id="tab-graph" class="tab-content" aria-labelledby="h-graph">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-graph">Graph</h1><p>Which ticket waits for which. <span id="graph-summary">0 tickets</span></p><span class="z-sp"></span>
+            <label class="z-search" style="min-width:220px"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Find a ticket</span><input id="graph-find" type="text" inputmode="search" autocomplete="off" spellcheck="false" placeholder="Find a ticket…" aria-describedby="graph-find-count"><span class="z-mono z-muted" id="graph-find-count" aria-live="polite"></span></label>
+            <button type="button" class="z-btn" id="graph-done-toggle" aria-pressed="false">Show done <span class="n" id="graph-done-count">0</span></button>
+            <button type="button" class="z-btn" id="legend-btn" aria-expanded="false" aria-controls="graph-legend">Legend</button>
+          </div>
+          <div id="graph-cycle-warning" class="graph-warning" style="display: none" role="alert"></div>
+          <div id="graph-brief"></div>
+          <div class="graph-legend z-legend2" id="graph-legend" aria-label="Legend"></div>
+          <div id="graph-container" class="z-panelbox z-tw" role="region" aria-label="Dependency graph"><div class="sk-lines sk-tall" role="status" aria-label="Loading"></div></div>
+        </div></div>
+      </section>
+
+@@@ telemetry
+      <section id="tab-telemetry" class="tab-content" aria-labelledby="h-tele">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-tele">Telemetry</h1><p>All cost figures are estimates (~ est.) from the rates in the config.</p><span class="z-sp"></span>
+            <label class="z-muted" for="telemetry-window">Window</label>
+            <select id="telemetry-window" class="z-sel2"><option value="run">This run</option><option value="today">Today</option><option value="all" selected>All time</option></select>
+            <button type="button" class="z-btn" id="reset-telemetry-btn">Reset baseline</button></div>
+          <p id="telemetry-window-note" class="z-muted" style="margin:0 0 10px"></p>
+          <div class="z-tiles">
+            <div class="z-tile"><span>Total tokens</span><b id="stat-total-tokens">0</b><small id="stat-cache-hit">0% Cache Hit Rate</small></div>
+            <div class="z-tile"><span>Estimated cost</span><b id="stat-total-cost">$0.00</b><small>~ est. at configured rates</small></div>
+            <div class="z-tile"><span>Cache savings</span><b id="stat-cache-savings">$0.00</b><small>Saved via prompt caching (~ est.)</small></div>
+            <div class="z-tile"><span>Sessions</span><b id="stat-sessions">0</b><small id="stat-harness-info">Claude + OpenCode + Codex</small></div>
+          </div>
+          <div class="z-charts">
+            <div class="z-panelbox"><header><h2 class="z-sec" style="font-size:15px">Cost trend</h2><span class="z-sp"></span><span class="z-chip z-gold">hourly, 30 days</span></header>
+              <div class="z-bd"><div class="trend z-trend"><div class="y" id="trend-y" aria-hidden="true"></div>
+                <svg id="trend-spark" class="z-spark" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Cost trend chart"></svg>
+                <div class="x" id="trend-x" aria-hidden="true"></div></div>
+                <p id="trend-caption" class="z-muted" style="margin:8px 0 0">No history yet.</p></div></div>
+            <div class="z-panelbox"><header><h2 class="z-sec" style="font-size:15px">By role</h2></header><div class="z-bd"><div id="role-bars"></div></div></div>
+          </div>
+          <div class="z-panelbox z-tw"><header><h2 class="z-sec" style="font-size:15px">Per ticket</h2></header><div id="ticket-cost-table"></div></div>
+        </div></div>
+      </section>
+
+@@@ ports
+      <section id="tab-ports" class="tab-content" aria-labelledby="h-ports">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-ports">Ports</h1><p>Dev servers and services on this computer, and the workers that started them.</p><span class="z-sp"></span><span id="running-worker-count" class="z-chip z-run">0 running workers</span></div>
+          <div id="ports-grid" class="z-ports"></div>
+          <h2 class="z-sec z-gap">Watchdog</h2>
+          <div class="z-panelbox"><header><span>Checks for orphaned dev servers and stuck workers.</span><span class="z-sp"></span><button type="button" class="z-btn z-pri z-sm" id="watchdog-btn">Run watchdog check now</button></header>
+            <pre id="watchdog-output" class="scroll-pre z-term" tabindex="0" aria-label="Watchdog output">Watchdog check not run yet. Run it above.</pre></div>
+        </div></div>
+      </section>
+
+@@@ audit
+      <section id="tab-audit" class="tab-content" aria-labelledby="h-audit">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-pg-h"><h1 id="h-audit">Audit</h1><p>Every remote action, successful or not, newest first. Caller addresses are stored only as hashes.</p><span class="z-sp"></span><span id="audit-count" class="z-chip">0 entries</span></div>
+          <div id="audit-locked" class="z-lock" hidden><span class="z-chip z-attn">locked</span><span>The audit trail needs the access token.</span><button type="button" class="z-btn z-sm" id="audit-token-btn">Enter token</button></div>
+          <div id="audit-wrap" class="z-panelbox z-tw" role="region" aria-label="Audit entries" tabindex="0">
+            <table id="audit-table" class="z-tb">
+              <thead><tr><th>Time</th><th>Action</th><th>Ticket</th><th>Outcome</th><th>IP hash</th></tr></thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div></div>
+      </section>
