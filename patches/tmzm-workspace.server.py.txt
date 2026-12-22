@@ -795,6 +795,153 @@ def op_file_read(base, path):
     return {"path": rel, "size": st.st_size, "content": text, "encoding": enc, "eol": "crlf" if "\r\n" in text else "lf", "mtime": str(st.st_mtime_ns)}
 
 
+_RES_EXTS = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".json", ".css", ".scss", ".sass", ".less", ".py", ".html", ".md")
+_RES_LANG = {".ts": "TypeScript", ".tsx": "TypeScript React", ".js": "JavaScript", ".jsx": "JavaScript React", ".mjs": "JavaScript", ".cjs": "JavaScript", ".vue": "Vue", ".svelte": "Svelte",
+             ".json": "JSON", ".css": "CSS", ".scss": "SCSS", ".sass": "Sass", ".less": "Less", ".py": "Python", ".html": "HTML", ".md": "Markdown"}
+_EXPORT_RE = re.compile(r"^\s*export\s+(default\s+)?(?:declare\s+)?(?:async\s+)?(function\*?|class|abstract\s+class|const|let|var|type|interface|enum)\s+([A-Za-z_$][\w$]*)?", re.M)
+_EXPORT_LIST_RE = re.compile(r"^\s*export\s*\{([^}]*)\}", re.M)
+
+
+def _alias_roots(base):
+    """Folders an alias import such as @/x or ~/x can start from: tsconfig/jsconfig paths when readable, else src and the project root."""
+    roots = []
+    for name in ("tsconfig.json", "jsconfig.json", "tsconfig.app.json"):
+        p = os.path.join(base, name)
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8-sig") as f:
+                txt = f.read(200_000)
+            txt = re.sub(r"^\s*//.*$", "", txt, flags=re.M)
+            txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
+            txt = re.sub(r",(\s*[}\]])", r"\1", txt)
+            co = (json.loads(txt).get("compilerOptions") or {})
+        except (OSError, ValueError):
+            continue
+        bu = str(co.get("baseUrl") or ".")
+        for pat, targets in (co.get("paths") or {}).items():
+            if isinstance(targets, list):
+                for t in targets:
+                    roots.append((pat, os.path.normpath(os.path.join(bu, str(t)))))
+        roots.append(("", os.path.normpath(bu)))
+    return roots
+
+
+def _res_candidates(base, from_rel, spec):
+    spec = spec.strip()
+    out = []
+    if spec.startswith("./") or spec.startswith("../") or spec in (".", ".."):
+        d = os.path.dirname(from_rel.replace("/", os.sep))
+        out.append(os.path.normpath(os.path.join(d, spec)))
+    elif spec.startswith(("@/", "~/", "#/", "src/")) or spec.startswith("@") is False and "/" in spec and not spec.startswith(("http:", "https:")):
+        matched = False
+        for pat, tgt in _alias_roots(base):
+            if not pat:
+                continue
+            star = pat.find("*")
+            if star >= 0 and spec.startswith(pat[:star]) and spec.endswith(pat[star + 1:] if star + 1 < len(pat) else ""):
+                mid = spec[star:len(spec) - (len(pat) - star - 1)]
+                out.append(tgt.replace("*", mid))
+                matched = True
+            elif pat == spec:
+                out.append(tgt)
+                matched = True
+        for pat, tgt in _alias_roots(base):
+            if not pat and not spec.startswith(("@/", "~/", "#/")):
+                out.append(os.path.normpath(os.path.join(tgt, spec)))
+        if spec[:2] in ("@/", "~/", "#/"):
+            rest = spec[2:]
+            out += [os.path.join("src", rest), rest, os.path.join("app", rest)]
+        elif not matched:
+            out += [spec, os.path.join("src", spec)]
+    return out
+
+
+def _res_probe(base, rel):
+    rel = rel.replace("\\", "/")
+    if rel.startswith("../") or rel == "..":
+        return None
+    stems = [rel]
+    m = re.match(r"^(.*)\.(m|c)?jsx?$", rel)
+    if m:
+        stems += [m.group(1) + e for e in (".ts", ".tsx")]
+    for s in stems:
+        tries = [s] + [s + e for e in _RES_EXTS] + [s + "/index" + e for e in _RES_EXTS]
+        for t in tries:
+            try:
+                full, r = safe_path(base, t, secrets_ok=False)
+            except WsError:
+                continue
+            if os.path.isfile(full):
+                return full, r
+    return None
+
+
+def op_resolve(base, qs):
+    """Where does the import path `spec`, written in file `from`, point? Used by the editor for click-to-open and hover details."""
+    spec, frm = _q(qs, "spec"), _q(qs, "from")
+    if not spec or len(spec) > 300:
+        return {"found": False}
+    hit = None
+    for c in _res_candidates(base, frm, spec):
+        hit = _res_probe(base, c)
+        if hit:
+            break
+    if not hit:
+        return {"found": False}
+    full, rel = hit
+    st = os.stat(full)
+    ext = os.path.splitext(full)[1].lower()
+    info = {"found": True, "path": rel, "size": st.st_size, "mtime": st.st_mtime, "lang": _RES_LANG.get(ext, ext.lstrip(".").upper() or "File")}
+    if st.st_size <= 400_000 and ext in _RES_LANG:
+        try:
+            with open(full, "rb") as f:
+                raw = f.read(400_001)
+            text = raw.decode("utf-8", "replace")
+            info["lines"] = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
+            names, default = [], None
+            for m in _EXPORT_RE.finditer(text):
+                if m.group(1):
+                    default = m.group(3) or "default"
+                elif m.group(3):
+                    names.append(m.group(2).split()[-1] + " " + m.group(3))
+            for m in _EXPORT_LIST_RE.finditer(text):
+                for part in m.group(1).split(","):
+                    n = part.strip().split(" as ")[-1].strip()
+                    if n:
+                        names.append(n)
+            if default is None and re.search(r"^\s*export\s+default\b", text, re.M):
+                default = "default"
+            info["default"] = default
+            info["exports"] = names[:14]
+            info["moreExports"] = max(0, len(names) - 14)
+            info["head"] = "\n".join(text.splitlines()[:14])[:900]
+        except OSError:
+            pass
+    return info
+
+
+def op_files(base):
+    """Every file of the project (for Quick open): tracked and untracked-not-ignored when it is a git repo, else a walk without the usual heavy folders."""
+    names = []
+    if is_repo(base):
+        try:
+            out, _ = git(base, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=False)
+            names = [_txt(x) for x in out.split(b"\x00") if x]
+        except WsError:
+            names = []
+    if not names:
+        skip = {".git", "node_modules", ".next", "dist", "build", "__pycache__", ".venv", "venv", ".cache"}
+        for dp, dn, fn in os.walk(base):
+            dn[:] = [d for d in dn if d not in skip]
+            for f in fn:
+                names.append(os.path.relpath(os.path.join(dp, f), base).replace(os.sep, "/"))
+            if len(names) > 20000:
+                break
+    names = [n for n in names if not _DENY_NAMES.search(n.rsplit("/", 1)[-1])]
+    return {"files": names[:20000], "truncated": len(names) > 20000}
+
+
 def op_file_write(base, body):
     full, rel = safe_path(base, body.get("path"), secrets_ok=False)
     if not rel:
@@ -1361,7 +1508,7 @@ def route(handler, parsed, method):
             base = base_for(_q(qs, "project"), _q(qs, "wt"))
             ops = {"tree": lambda: op_tree(base, _q(qs, "path")), "file": lambda: op_file_read(base, _q(qs, "path")), "status": lambda: op_status(base),
                    "diff": lambda: op_diff(base, qs), "blob": lambda: op_blob(base, qs), "blame": lambda: op_blame(base, qs), "log": lambda: op_log(base, qs),
-                   "show": lambda: op_show(base, qs), "search": lambda: op_search(base, qs),
+                   "show": lambda: op_show(base, qs), "search": lambda: op_search(base, qs), "resolve": lambda: op_resolve(base, qs), "files": lambda: op_files(base),
                    "delinfo": lambda: op_delinfo(base, _q(qs, "path")), "branches": lambda: op_branches(_q(qs, "project"), _q(qs, "wt"), base, qs)}
             if sub not in ops:
                 raise WsError(404, "Unknown workspace call.")
