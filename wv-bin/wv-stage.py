@@ -83,15 +83,25 @@ def row(root, tid):
     return next((r for r in rows(root) if r["id"] == tid), None)
 
 
+_INCOMPLETE_CACHE = {}
+
+
 def incomplete_note(root, tid):
-    """Review is refused below 100% (completion-check): the text of why, or '' when the ticket is complete or cannot be judged."""
+    """Review is refused below 100% (completion-check): the text of why, or '' when the ticket is complete or cannot be judged.
+    The board asks on every refresh, so the answer is kept until the ticket's results.json or eval.md changes (a node process per ticket per poll froze the dashboard)."""
     import subprocess
     try:
         td = tdir(root, tid); cc = Path(root) / ".claude" / "scripts" / "completion-check.cjs"
         if not td or not cc.is_file():
             return ""
+        sig = tuple((p.stat().st_mtime_ns if p.is_file() else 0) for p in (td / "results.json", td / "eval.md", cc))
+        hit = _INCOMPLETE_CACHE.get((str(root), tid))
+        if hit and hit[0] == sig:
+            return hit[1]
         r = subprocess.run(["node", str(cc), str(td)], capture_output=True, text=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
-        return r.stdout.strip()[:300] if r.returncode == 1 else ""
+        out = r.stdout.strip()[:300] if r.returncode == 1 else ""
+        _INCOMPLETE_CACHE[(str(root), tid)] = (sig, out)
+        return out
     except Exception:
         return ""
 
