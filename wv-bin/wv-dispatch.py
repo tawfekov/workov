@@ -587,6 +587,11 @@ def launch(root, name, num, slug, dry):
               "Before you finish, run `python ~/.wv-bin/wv-mrcheck.py specs/tickets/" + slug + "` from the project folder: delivery/mr.md must print `MR OK` "
               "(Summary max 3 bullets, Implementation max 5, Notes max 4, every line max 160 characters, max 30 lines outside Screenshots; every screenshot in delivery/screens/ embedded as ![caption](screens/NN-name.png)); "
               "otherwise the PR cannot be opened. Shorten it until it does.")
+    # a worker once waited most of an hour on a browser check that never returned: its server had hit the default background time limit and Playwright hung on close
+    prompt += (" LONG COMMANDS, not optional: start the dev or production server in the background with a timeout of at least 7200000 ms and check it still answers "
+               "before each browser run. Run every browser, screenshot or scan script as `timeout 900 node <script>` so it can never wait forever. A script you write "
+               "prints one line per page as it goes, gives waitUntil networkidle a timeout fallback, closes the browser with a 15 s Promise.race and ends with "
+               "process.exit(). Never end your turn to wait on a command that has no time limit.")
     # an instruction the owner (or the owner's assistant) wrote for this run goes into the prompt itself: a worker that sees a clean tree and a
     # finished-looking commit stops without opening any ticket file, so a note left in the ticket folder is never read
     brief = base / "job" / "briefs" / (num + "-worker.md")
