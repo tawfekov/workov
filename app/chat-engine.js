@@ -34,6 +34,10 @@ function linkedWorktree(dir) { try { return fs.statSync(path.join(dir, '.git')).
 
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
+// what the terminal turns on and an embedded session does not: the Artifact tools (CLAUDE_CODE_ARTIFACT), the Claude in Chrome browser tools (--chrome)
+// and the link to the VS Code extension (--ide, connects only while an editor with the extension is open)
+const TERMINAL_EXTRAS = () => ({ env: { ...process.env, CLAUDE_CODE_ARTIFACT: '1' }, extraArgs: { chrome: null, ide: null } });
+
 function createEngine({ send: out, cwd, claudePath }) {
   let state = { cwd, model: '', permissionMode: 'default', sessionId: '' };
   // A run is one live Claude session with its own query, queue and transcript. Only `cur` is shown; a run that is left while it is
@@ -126,6 +130,33 @@ function createEngine({ send: out, cwd, claudePath }) {
 
   // MCP servers connect one after another after the session has started, so the first status list shows nearly all of them as off: ask again a few times
   function refreshMetaSoon(run) { for (const ms of [2500, 7000, 15000, 30000, 60000]) setTimeout(() => { if (run.q && run.running) refreshMeta(run); }, ms); }
+  // The commands, skills and MCP servers are only known to a started session, and a session only starts with the first message, so a chat that has
+  // just been opened showed an empty panel. A throwaway session with no message in it (it writes no chat) is started in the background and asked for them
+  // a few times while the servers connect; the real session takes over as soon as it starts.
+  let warm = null;
+  async function warmMeta() {
+    if (warm) { try { warm.ac.abort(); warm.inbox.close(); } catch { /* already gone */ } warm = null; }
+    const dir = state.cwd; if (!dir) return;
+    const w = warm = { ac: new AbortController(), inbox: queue() };
+    try {
+      const { query } = await sdk();
+      const q = query({ prompt: w.inbox, options: { cwd: dir, abortController: w.ac, canUseTool: async () => ({ behavior: 'deny', message: '' }), permissionMode: 'default', settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' }, ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}), ...TERMINAL_EXTRAS() } });
+      (async () => { try { for await (const m of q) { /* nothing is asked of it */ } } catch { /* stopped */ } })();
+      for (const ms of [400, 2500, 5000, 8000, 15000, 30000]) {
+        await new Promise((r) => setTimeout(r, ms));
+        if (warm !== w || cur.running || state.cwd !== dir) return;
+        try {
+          const [commands, mcp] = await Promise.all([q.supportedCommands(), q.mcpServerStatus().catch(() => [])]);
+          if (warm !== w || cur.running) return;
+          cur.meta = { commands: commands.map((c) => ({ name: c.name, description: c.description })), mcp: mcp.map((x) => ({ name: x.name, status: x.status })) };
+          send('meta', cur.meta);
+          if (mcp.length && !mcp.some((x) => x.status === 'pending')) break;
+        } catch { /* the next round asks again */ }
+      }
+    } catch { /* the panel fills at the first message, as it always did */ }
+    finally { if (warm === w) warm = null; try { w.ac.abort(); w.inbox.close(); } catch { /* already gone */ } }
+  }
+
   async function refreshMeta(run) {
     try {
       const [commands, mcp] = await Promise.all([run.q.supportedCommands(), run.q.mcpServerStatus().catch(() => [])]);
@@ -141,7 +172,7 @@ function createEngine({ send: out, cwd, claudePath }) {
       cwd: run.cwd, abortController: run.abort, canUseTool: (n, i, o) => canUseTool(run, n, i, o), allowDangerouslySkipPermissions: true, includePartialMessages: true, enableFileCheckpointing: true,
       // newer models send thinking blocks empty unless the summary is asked for, which left the Thought row with nothing to open
       thinking: { type: 'adaptive', display: 'summarized' },
-      permissionMode: run.permissionMode, settingSources: ['user', 'project', 'local'],
+      permissionMode: run.permissionMode, settingSources: ['user', 'project', 'local'], ...TERMINAL_EXTRAS(),
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       ...(run.model ? { model: run.model } : {}), ...(resume ? { resume } : {}), ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
     };
@@ -170,6 +201,7 @@ function createEngine({ send: out, cwd, claudePath }) {
     state.sessionId = run.sessionId; state.cwd = run.cwd; state.model = run.model; state.permissionMode = run.permissionMode;
   }
 
+  setTimeout(() => { if (!cur.running && !cur.meta) warmMeta(); }, 1500);
   return {
     state: () => ({ ...state, running: cur.running, hasLog: cur.log.length > 0 }),
     // the page asks for this when it (re)loads: it gets the visible run's transcript again, so a reload never looks like a stop
@@ -215,8 +247,8 @@ function createEngine({ send: out, cwd, claudePath }) {
       send('state', { ...state });
     },
     // another folder or a new chat leaves the shown run as it is (a working one keeps working) and opens a fresh one
-    async setCwd(dir) { detach(); state.cwd = dir; cur.cwd = dir; send('state', { ...state }); },
-    newChat() { detach(); },
+    async setCwd(dir) { detach(); state.cwd = dir; cur.cwd = dir; send('state', { ...state }); warmMeta(); },
+    newChat() { const m = cur.meta; detach(); if (m && !cur.meta) { cur.meta = m; send('meta', m); } },
     // stop the shown run for good
     reset() { abortRun(cur); cur = newRun(); state.sessionId = ''; },
     async sessions() { const s = await sdk(); const live = new Set([cur, ...bg].filter((r) => r.running && r.sessionId).map((r) => r.sessionId)); const own = linkedWorktree(state.cwd) ? (x) => true : (x) => !fleetSession(state.cwd, x.sessionId); return (await s.listSessions({ dir: state.cwd, limit: 60, includeWorktrees: false })).filter(own).slice(0, 20).map((x) => ({ id: x.sessionId, title: x.summary || x.firstPrompt || x.sessionId, at: x.lastModified, live: live.has(x.sessionId) })); },
