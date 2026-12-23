@@ -155,6 +155,8 @@ function createEngine({ send: out, cwd, claudePath }) {
       }
     } catch { /* the panel fills at the first message, as it always did */ }
     finally { if (warm === w) warm = null; try { w.ac.abort(); w.inbox.close(); } catch { /* already gone */ } }
+    // a chat page that was opened or attached after the data came (the workspace chat loads lazily) is handed it again
+    for (const ms of [8000, 25000, 60000]) setTimeout(() => { if (!cur.running && cur.meta && state.cwd === dir) send('meta', cur.meta); }, ms);
   }
 
   async function refreshMeta(run) {
