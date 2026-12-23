@@ -139,6 +139,8 @@ function createEngine({ send: out, cwd, claudePath }) {
       // newer models send thinking blocks empty unless the summary is asked for, which left the Thought row with nothing to open
       thinking: { type: 'adaptive', display: 'summarized' },
       permissionMode: run.permissionMode, settingSources: ['user', 'project', 'local'],
+      // the tools the terminal has and this chat lacked: Artifact / ArtifactComments / ArtifactData (off unless asked for) and the Claude in Chrome browser tools (--chrome)
+      env: { ...process.env, CLAUDE_CODE_ARTIFACT: '1' }, extraArgs: { chrome: null },
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       ...(run.model ? { model: run.model } : {}), ...(resume ? { resume } : {}), ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
     };
