@@ -106,8 +106,9 @@ function createEngine({ send: out, cwd, claudePath }) {
         if (m.type === 'system' && m.subtype === 'init') {
           run.sessionId = m.session_id || run.sessionId; run.model = m.model || run.model;
           if (run === cur) { state.sessionId = run.sessionId; state.model = run.model; send('state', { ...state, tools: (m.tools || []).length }); }
-          refreshMeta(run);
+          refreshMeta(run); refreshMetaSoon(run); // the servers are still connecting when a session starts: look again as they come up
         }
+        if (m.type === 'system' && m.subtype === 'commands_changed') refreshMeta(run);
         emit(run, 'message', m);
         if (m.type === 'result') { run.turnActive = false; flushHeld(run); }
       }
@@ -123,6 +124,8 @@ function createEngine({ send: out, cwd, claudePath }) {
   }
   function flushHeld(run) { if (run.held.length && run.running && run.inbox) deliver(run, run.held.shift()); }
 
+  // MCP servers connect one after another after the session has started, so the first status list shows nearly all of them as off: ask again a few times
+  function refreshMetaSoon(run) { for (const ms of [2500, 7000, 15000, 30000, 60000]) setTimeout(() => { if (run.q && run.running) refreshMeta(run); }, ms); }
   async function refreshMeta(run) {
     try {
       const [commands, mcp] = await Promise.all([run.q.supportedCommands(), run.q.mcpServerStatus().catch(() => [])]);
