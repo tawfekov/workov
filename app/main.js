@@ -388,7 +388,8 @@ function setupChat() {
   ipcMain.handle('shell:chatFolder', async (e, p) => {
     if (!fromDashboard(e)) return null; p = path.normalize(String(p || ''));
     const same = (a, b) => (process.platform === 'win32' ? path.normalize(a).toLowerCase() === path.normalize(b).toLowerCase() : path.normalize(a) === path.normalize(b));
-    const f = calls.folders(), ok = (f.projects || []).some((x) => same(x.root, p) || x.worktrees.some((w) => same(w.path, p)));
+    // a fleet project or one of its ticket worktrees, or any other folder the Workspace has open (Open folder): the call is the dashboard window's only
+    const f = calls.folders(), isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }, ok = (f.projects || []).some((x) => same(x.root, p) || x.worktrees.some((w) => same(w.path, p))) || isDir(p);
     if (!ok || same(engine.state().cwd, p)) return ok ? p : null; // already there: do nothing (a second call must never restart the conversation)
     return activate('ws', p); // the Workspace follows its project without touching the Chat page's remembered folder or the recent list
   });
