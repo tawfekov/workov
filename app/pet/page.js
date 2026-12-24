@@ -38,12 +38,12 @@ function hush() { if (now && now.src) { try { now.src.stop(); } catch { /* ended
 
 // ---------- moves ----------
 // One after another, so "jump and then flip" does both. Talking does not stop a move.
-let moves = [];
-function act(name) { if (moves.length < 6) moves.push(name); }
+let moves = [], lastOrder = 0;
+function act(name) { const n = performance.now(); if (n - lastOrder > 1500) { moves = []; if (rig.moving !== 'whip') rig.stop(); phys.stop(); } lastOrder = n; if (name === 'whip') { if (!crack && !grab) { moves = []; phys.stop(); whip(); } return; } if (moves.length < 6) moves.push(name); }
 function nextMove() {
-  if (!moves.length || rig.moving || crack || grab || phys.body.goal != null || (cfg.gravity && !phys.body.grounded)) return; const name = moves.shift(), a = phys.area(); restT = 0;
-  if (['left', 'right', 'center'].includes(name)) phys.goTo(name); else if (name === 'walk') phys.goTo(phys.body.x > a.x + a.width / 2 ? a.x + a.width * 0.25 : a.x + a.width * 0.75);
-  else if (name === 'jump') rig.play('jump', () => phys.jump(calm() ? 420 : 950)); else if (name === 'flip') { rig.play('jump', () => { phys.jump(calm() ? 420 : 1050); rig.play('spin'); }); } else if (name === 'whip') whip(); else rig.play(name);
+  if (!moves.length || rig.moving || crack || grab || phys.body.goal != null || (cfg.gravity && !phys.body.grounded && performance.now() - lastOrder < 2500)) return; const name = moves.shift(), a = phys.area(); restT = 0;
+  if (['left', 'right', 'center'].includes(name)) phys.goTo(name); else if (/-bit$/.test(name)) phys.goTo(phys.body.x + (name === 'left-bit' ? -170 : 170) * cfg.size); else if (name === 'walk') phys.goTo(phys.body.x > a.x + a.width / 2 ? a.x + a.width * 0.25 : a.x + a.width * 0.75);
+  else if (name === 'jump') rig.play('jump', () => phys.jump(calm() ? 420 : 950)); else if (name === 'flip') { rig.play('jump', () => { phys.jump(calm() ? 420 : 1050); rig.play('spin'); }); } else rig.play(name);
 }
 let crack = null;
 function whip() { hide(); rig.stop(); rig.play('whip'); crack = { t: 0, hit: false, side: at().x > innerWidth - 420 * BASE * cfg.size ? -1 : 1 }; if (!cfg.sounds) return; try { const c = ctx(), d = PetWhip.sound(c.sampleRate), b = c.createBuffer(1, d.length, c.sampleRate), s = c.createBufferSource(), g = c.createGain(); b.copyToChannel(d, 0); g.gain.value = cfg.volume; s.buffer = b; s.connect(g).connect(c.destination); s.start(); } catch { /* no sound device */ } }
@@ -88,7 +88,7 @@ function release() {
   if (g.moved) { const n = performance.now(), r = trail.filter((p) => n - p[2] < 110), a = r[0], z = r.at(-1); let vx = 0, vy = 0; if (a && z && z[2] > a[2]) { vx = (z[0] - a[0]) / (z[2] - a[2]) * 1000; vy = (z[1] - a[1]) / (z[2] - a[2]) * 1000; } phys.drop(vx, vy); if (mode === 'asleep') api.send('wake'); return; }
   const n = performance.now(); if (n - clickT < 320) { clickT = 0; type(); return; } clickT = n; if (mode === 'asleep') api.send('wake'); else if (mode === 'talking') api.send('hush'); else rig.play('giggle');
 }
-rig.hit.addEventListener('pointerup', release); rig.hit.addEventListener('pointercancel', release);
+rig.hit.addEventListener('pointerup', release); rig.hit.addEventListener('pointercancel', release); rig.hit.addEventListener('lostpointercapture', release);
 rig.hit.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); });
 function type() {
   api.send('typing'); api.send('focus', true);
@@ -107,7 +107,7 @@ document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) 
 // only the pet, its bubble and its menu catch the mouse; everywhere else clicks go to the desktop underneath
 let solid = false;
 function touch(x, y) { const e = document.elementFromPoint(x, y), v = !!grab || (!!e && (pet.contains(e) || bubble.contains(e) || menu.contains(e))); if (v !== solid) { solid = v; api.send('solid', v); } }
-document.addEventListener('mousemove', (e) => { touch(e.clientX, e.clientY); if (phys && mode !== 'asleep' && mode !== 'talking') { const b = at(); rig.look((e.clientX - b.x) / 320, (e.clientY - (b.y - 90)) / 260); } });
+document.addEventListener('mousemove', (e) => { if (grab && !e.buttons) release(); touch(e.clientX, e.clientY); if (phys && mode !== 'asleep' && mode !== 'talking') { const b = at(); rig.look((e.clientX - b.x) / 320, (e.clientY - (b.y - 90)) / 260); } });
 document.addEventListener('mouseleave', () => { if (!grab && solid) { solid = false; api.send('solid', false); } });
 
 // ---------- drawing ----------
