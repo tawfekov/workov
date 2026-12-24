@@ -80,11 +80,11 @@ function createEngine({ send: out, cwd, claudePath }) {
     return blocks;
   }
 
-  // Allow all (and every subagent's tools) are approved here without a card. Questions to the user are never auto-answered:
+  // Only Allow all is approved here without a card; a subagent's tools ask like the main agent's. Questions to the user are never auto-answered:
   // a subagent asking one pauses it (and so the main agent) until the user answers.
   async function canUseTool(run, toolName, input, opts) {
     const sub = !!(opts && opts.agentID);
-    if (toolName !== 'AskUserQuestion' && (run.permissionMode === 'bypassPermissions' || sub)) {
+    if (toolName !== 'AskUserQuestion' && run.permissionMode === 'bypassPermissions') {
       if (run === cur) send('autoallow', { toolName, subagent: sub, agentID: (opts && opts.agentID) || '' });
       return { behavior: 'allow', updatedInput: input };
     }
