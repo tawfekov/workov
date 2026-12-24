@@ -550,6 +550,17 @@ win_tunnels() {
   echo "${out:-0}"
 }
 
+# Windows only: python3 may be the Store alias, which starts the real interpreter as a child, so the recorded pid is not the server
+# (and Git Bash's pids are its own). Stop every process that runs THIS project's dashboard-server.py, found by its full path.
+win_server_stop() {
+  command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1 || return 0
+  WV_STOP_FILE="$(cygpath -m "$REPO_ROOT")/.claude/scripts/dashboard-server.py" powershell.exe -NoProfile -NonInteractive -Command '
+    $want = $env:WV_STOP_FILE.ToLower()
+    Get-CimInstance Win32_Process -Filter "Name LIKE '"'"'python%'"'"'" |
+      Where-Object { $_.CommandLine -and $_.CommandLine.Replace([string][char]92, "/").ToLower().Contains($want) } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }' >/dev/null 2>&1 || true
+}
+
 tunnel_check() {
   local kind="$1" port="$2" pid="" old="" n=0
   TUNNEL_REUSE=0
@@ -588,6 +599,7 @@ if [ "$STOP" -eq 1 ]; then
     fi
     rm -f "$JOB_DIR/dashboard-server.pid"
   fi
+  win_server_stop
   win_tunnels "$PORT" all >/dev/null
   stop_tunnel cloudflared
   stop_tunnel ngrok
