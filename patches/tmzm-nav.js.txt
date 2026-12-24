@@ -12,6 +12,14 @@
     new MutationObserver(function () { clean(el); }).observe(el, { childList: true, characterData: true, subtree: true });
   });
 
+  // On wide screens the two chips sit in the bar and the healthy ones are hidden there: their System rows show the same text
+  [['live-badge', 'live'], ['auth-status', 'auth']].forEach(function (x) {
+    var el = document.getElementById(x[0]), slot = $('#system-panel [data-slot="' + x[1] + '"]'); if (!el || !slot) return;
+    var m = document.createElement(el.tagName === 'BUTTON' ? 'button' : 'span'); if (m.tagName === 'BUTTON') { m.type = 'button'; m.addEventListener('click', function () { el.click(); }); }
+    function same() { if (m.textContent !== el.textContent) m.textContent = el.textContent; m.className = el.className + ' zn-mirror'; m.title = el.title; }
+    same(); slot.append(m); new MutationObserver(same).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'title'] });
+  });
+
   // 2. Pause all <-> Resume all (the old code rewrites the button text): mirror it into data-zst for the icon and colour
   var pb = document.getElementById('wv-pause-btn');
   function pst() { if (!pb) return; var t = (pb.textContent || '').trim(); var l = t.toLowerCase(); var s = l.indexOf('resume all') === 0 ? 'paused' : (/ing/.test(l) ? 'busy' : ''); if (s) pb.setAttribute('data-zst', s); else pb.removeAttribute('data-zst'); pb.setAttribute('aria-label', t || 'Pause all'); }
