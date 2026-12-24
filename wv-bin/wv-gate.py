@@ -46,6 +46,22 @@ def ticket_dirs(base, num):
     return out
 
 
+def has_evidence(ev, dirs):
+    """the evidence file exists: a full path, or a path or pattern inside a ticket folder. A text that is no path is just not found."""
+    try:
+        if Path(ev).is_absolute() or ev[:1] in "/\\":
+            return Path(ev).is_file()
+    except (OSError, ValueError):
+        return False
+    for x in dirs:
+        try:
+            if (x / ev).is_file() or (x.is_dir() and any(x.glob(ev))):
+                return True
+        except (OSError, ValueError, NotImplementedError, IndexError):
+            continue
+    return False
+
+
 def problems(dirs, decision=None):
     """Checks that cannot be accepted: SKIP, FAIL, or PASS with an evidence file that does not exist. [(check, kind)], one per id.
     Results older than the owner's latest answer are stale (a fresh worker has not finished yet), so they are not judged again."""
@@ -60,7 +76,7 @@ def problems(dirs, decision=None):
             st = str(c.get("status", "")).upper()
             kind = "skip" if st.startswith("SKIP") else "fail" if st.startswith("FAIL") else None
             ev = str(c.get("evidence") or "").strip()
-            if kind is None and st.startswith("PASS") and ev and not any(any(x.glob(ev)) for x in dirs if x.is_dir()):
+            if kind is None and st.startswith("PASS") and ev and not has_evidence(ev, dirs):
                 kind = "evidence"
             if kind:
                 seen.add(str(c.get("id", "")))

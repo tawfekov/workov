@@ -96,10 +96,27 @@ def pool_cap():
         return 4
 
 
+HELPER = re.compile(r"(plan|mockup|review)\.cjs[\"']?\s+[\"']?(\d{3})")
+HELPERS_KNOWN = True  # False when the last look at the process list failed: "no job found" then proves nothing
+
+
+def posix_cmds():
+    """every command line on Linux and macOS, None when `ps` fails"""
+    try:
+        r = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True, errors="replace", timeout=30)
+    except Exception:
+        return None
+    return r.stdout.splitlines() if r.returncode == 0 else None
+
+
 def helper_jobs():
     """ticket writers, designers and reviewers running now (plan.cjs / mockup.cjs / review.cjs): they take a slot like a worker"""
+    global HELPERS_KNOWN
+    HELPERS_KNOWN = True
     if os.name != "nt":
-        return set()
+        lines = posix_cmds()
+        HELPERS_KNOWN = lines is not None
+        return {(m.group(1), m.group(2)) for m in (HELPER.search(x) for x in lines or []) if m}
     # wv-fast: only node processes can be these jobs, and the answer is shared for 5 s by every caller (the dashboard, the router and
     # the workers all ask, and each scan of the process list costs a second or more on a busy machine)
     cache = Path(os.environ.get("TEMP") or os.environ.get("TMP") or str(Path.home())) / "wv-helper-jobs.json"
@@ -114,10 +131,11 @@ def helper_jobs():
         out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout
         d = json.loads(out) if out.strip() else []
     except Exception:
+        HELPERS_KNOWN = False
         return set()
     jobs = set()
     for p in (d if isinstance(d, list) else [d]):
-        m = re.search(r"(plan|mockup|review)\.cjs\s+(\d{3})", (p.get("CommandLine") or "").replace("\\", "/"))
+        m = HELPER.search(p.get("CommandLine") or "")
         if m:
             jobs.add((m.group(1), m.group(2)))
     try:
@@ -168,11 +186,22 @@ def paused_nums(base):
     return {str(x)[:3] for x in list(a) + list(b)}
 
 
+def worker_of(cl):
+    """(normalised project root, ticket) of a worker's command line, or None"""
+    m = re.search(r"Build ticket (\d{3}) solo\. Project folder \(work only inside it\): (.+?)\. Ticket folder path", cl)
+    if m:
+        return norm(m.group(2)), m.group(1)
+    # a Claude worker's relay (wv-feed.py): its inbox path names the project and the ticket
+    f = re.search(r'wv-feed\.py"?\s+"?(.+?)[\\/]job[\\/]inbox[\\/](\d{3})\.jsonl', cl)
+    return (norm(f.group(1)), f.group(2)) if f else None
+
+
 def worker_procs():
     """{(normalised project root, ticket)} of every `opencode run` worker the dispatcher started (its prompt names the ticket and the
     project folder); None when processes cannot be listed. Cached for 5 s."""
     if os.name != "nt":
-        return None
+        lines = posix_cmds()
+        return None if lines is None else {x for x in (worker_of(ln) for ln in lines) if x}
     if _PROCS["val"] is not None and time.time() - _PROCS["at"] < 5:
         return _PROCS["val"]
     # wv-fast: every call is a new Python process, so the cache above never helps; share the answer through a file for 5 s
@@ -191,13 +220,9 @@ def worker_procs():
         return None
     found = set()
     for p in (d if isinstance(d, list) else [d]):
-        m = re.search(r"Build ticket (\d{3}) solo\. Project folder \(work only inside it\): (.+?)\. Ticket folder path", (p.get("CommandLine") or ""))
-        if m:
-            found.add((norm(m.group(2)), m.group(1)))
-        else:  # a Claude worker's relay (wv-feed.py): its inbox path names the project and the ticket
-            f = re.search(r'wv-feed\.py"?\s+"?(.+?)[\\/]job[\\/]inbox[\\/](\d{3})\.jsonl', (p.get("CommandLine") or ""))
-            if f:
-                found.add((norm(f.group(1)), f.group(2)))
+        x = worker_of(p.get("CommandLine") or "")
+        if x:
+            found.add(x)
     _PROCS["at"], _PROCS["val"] = time.time(), found
     try:
         wcache.write_text(json.dumps(sorted(found)), encoding="utf-8")

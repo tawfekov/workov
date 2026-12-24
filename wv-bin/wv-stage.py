@@ -790,6 +790,29 @@ def live_tickets(root):
         return set()
 
 
+GONE_AFTER = 90  # seconds a design or review may show as running with no process before it counts as failed
+DELIVER_MAX = 30 * 60  # opening a pull request never takes this long
+_GONE = {}
+
+
+def job_gone(root, tid, kind, at):
+    """True when the designer or reviewer of this ticket is no longer running (the app was closed or restarted under it), seen twice
+    GONE_AFTER seconds apart: its result may arrive a moment after the process ends. An unreadable process list proves nothing."""
+    import importlib.util
+    key = (str(root), tid, kind, at)
+    try:
+        spec = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().parent / "wv-sessions.py")
+        ws = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ws)
+        jobs = ws.helper_jobs()
+        if not ws.HELPERS_KNOWN or (kind, tid[:3]) in jobs or time.time() - _ts(at) < GONE_AFTER:
+            _GONE.pop(key, None)
+            return False
+    except Exception:
+        return False
+    return time.time() - _GONE.setdefault(key, time.time()) >= GONE_AFTER
+
+
 def _mtime(p):
     try:
         return Path(p).stat().st_mtime
@@ -859,13 +882,17 @@ def tick(root, live=None, hooks=None):
             continue
         if st == "draft" and sf.get("status") == "specifying":
             ev = ("plan_done", {})  # the planner writes `draft` when its spec is finished
-        elif st == "designing" and (sf.get("design") or {}).get("state") == "running" and d and (d / "mockup.html").is_file():
+        elif st == "designing" and (sf.get("design") or {}).get("state") == "running" and d:
             # the dashboard fires design_done from a thread tied to the designer process it started; if the dashboard restarted meanwhile
             # that thread is gone and the stage stays "running" for ever. The designer's own heartbeat is the file proof it finished.
             beat = read_json(Path(root) / "job" / ("status-designer-" + tid + ".json"))
             at = _ts((sf.get("design") or {}).get("at", ""))
-            if str(beat.get("phase", "")).lower() == "done" and _mtime(Path(root) / "job" / ("status-designer-" + tid + ".json")) > at and _mtime(d / "mockup.html") > at:
+            if str(beat.get("phase", "")).lower() == "done" and _mtime(Path(root) / "job" / ("status-designer-" + tid + ".json")) > at and (d / "mockup.html").is_file() and _mtime(d / "mockup.html") > at:
                 ev = ("design_done", {})
+            elif job_gone(root, tid, "mockup", (sf.get("design") or {}).get("at", "")):
+                set_status(root, tid, "designing", stage="design", design={"state": "failed", "at": now()})
+                moved.append((tid, "the designer is gone: design it again or skip it"))
+                continue
         elif st == "in-progress" and tid not in live and d:
             res = d / "results.json"
             if res.is_file() and _mtime(res) > _ts(sf.get("at", "")) and read_json(res).get("finishedAt"):
@@ -879,6 +906,10 @@ def tick(root, live=None, hooks=None):
                 except OSError:
                     pass
                 ev = ("review_result", {"state": rv["state"], "findings": rv.get("findings", 0), "text": text})
+            elif job_gone(root, tid, "review", (sf.get("review") or {}).get("at", "")):
+                ev = ("review_result", {"state": "failed", "findings": 0, "text": "The review stopped before it was finished (Workov was closed or restarted)."})
+        elif st == "delivering" and (sf.get("deliver") or {}).get("state") == "running" and time.time() - _ts((sf.get("deliver") or {}).get("at", "")) > DELIVER_MAX:
+            ev = ("deliver_result", {"ok": False, "error": "Opening the pull request stopped before it was finished (Workov was closed or restarted)."})
         elif st == "delivering" and not sf.get("ask") and (sf.get("deliver") or {}).get("state") != "running":
             _start_deliver(root, tid, hooks)
             moved.append((tid, "deliver started"))

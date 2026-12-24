@@ -47,24 +47,54 @@ def norm(p):
     return str(p).replace("\\", "/").rstrip("/").lower()
 
 
+def plain(p):
+    """forward slashes, spelling kept: the form to open a folder with (Linux tells Shop from shop). norm() is only for comparing."""
+    return str(p).replace("\\", "/").rstrip("/")
+
+
+def owns(r, path):
+    """path (normalised) is the project r, inside it, or in one of its ticket worktrees next to it (<project>-NNN-slug); never shop-admin for shop"""
+    return path == r or path.startswith(r + "/") or re.match(re.escape(r) + r"-\d{3}-", path) is not None
+
+
+def named(folder):
+    """matches a normalised command line that names this folder, or a file or ticket worktree of it"""
+    return re.compile(re.escape(folder) + r"(?:-\d{3}-[^/\s\"']*)?(?=$|[/\"'\s;,:)\]]|\.(?:\s|$))")
+
+
+def worktrees(root):
+    """[(folder, branch)] of a project's worktrees, without the project itself"""
+    try:
+        out = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30).stdout
+    except Exception:
+        return []
+    res = []
+    for block in out.replace("\r\n", "\n").split("\n\n"):
+        m = re.search(r"^worktree (.+)$", block, re.M)
+        b = re.search(r"^branch refs/heads/(.+)$", block, re.M)
+        if m and norm(m.group(1).strip()) != norm(root):
+            res.append((plain(m.group(1).strip()), b.group(1).strip() if b else ""))
+    return res
+
+
 def roots(args):
     if args:
-        return [norm(a) for a in args]
+        return [plain(a) for a in args]
     try:
         data = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
     except Exception:
         data = []
-    return [norm(f.get("root", "")) for f in data if isinstance(f, dict) and f.get("root")]
+    return [plain(f.get("root", "")) for f in data if isinstance(f, dict) and f.get("root")]
 
 
 def procs():
     if os.name != "nt":
-        out = subprocess.run(["ps", "-eo", "pid,ppid,comm,args"], capture_output=True, text=True).stdout.splitlines()[1:]
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,args="], capture_output=True, text=True, errors="replace").stdout.splitlines()
         res = []
         for ln in out:
-            parts = ln.split(None, 3)
-            if len(parts) == 4:
-                res.append({"ProcessId": int(parts[0]), "ParentProcessId": int(parts[1]), "Name": parts[2], "CommandLine": parts[3]})
+            parts = ln.split(None, 2)
+            if len(parts) == 3:
+                res.append({"ProcessId": int(parts[0]), "ParentProcessId": int(parts[1]), "Name": os.path.basename(parts[2].split()[0]), "CommandLine": parts[2]})
         return res
     cmd = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"
     out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60).stdout or ""
@@ -75,14 +105,29 @@ def procs():
     return data if isinstance(data, list) else [data]
 
 
-def kill(pid):
+def family(pid, plist, spare):
+    """pid and everything it started, parents first, without the ones in `spare`"""
+    kids, out, todo = {}, [], [pid]
+    for p in plist:
+        kids.setdefault(p["ParentProcessId"], []).append(p["ProcessId"])
+    while todo:
+        x = todo.pop(0)
+        if x in out or x in spare:
+            continue
+        out.append(x)
+        todo += kids.get(x, [])
+    return out
+
+
+def kill(pid, plist, spare):
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
     else:
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+        for x in family(pid, plist, spare):  # a killed parent does not take its children with it here
+            try:
+                os.kill(x, 9)
+            except OSError:
+                pass
 
 
 def neutral_sessions(rs):
@@ -91,7 +136,7 @@ def neutral_sessions(rs):
     spec = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().parent / "wv-sessions.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return [x for x in mod.live() if any(norm(x["root"]) == r or norm(x["root"]).startswith(r) for r in rs)]
+    return [x for x in mod.live() if any(norm(x["root"]) == norm(r) for r in rs)]
 
 
 def stop_sessions(rs, dry):
@@ -104,7 +149,7 @@ def stop_sessions(rs, dry):
         for sid, title, d, upd in con.execute(
             "SELECT id, title, directory, time_updated FROM session_v2 WHERE agent IN (" + marks + ") AND time_archived IS NULL", AGENTS
         ):
-            if now - (upd or 0) > 30 * 60 * 1000 or not any(norm(d or "").startswith(r) for r in rs):
+            if now - (upd or 0) > 30 * 60 * 1000 or not any(owns(norm(r), norm(d or "")) for r in rs):
                 continue
             print("session " + (title or sid))
             n += 1
@@ -130,15 +175,8 @@ def salvage_worktrees(rs, dry):
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     seen = set()
     for r in rs:
-        try:
-            out = subprocess.run(["git", "-C", r, "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=30).stdout
-        except Exception:
-            continue
-        for ln in out.splitlines():
-            if not ln.startswith("worktree "):
-                continue
-            wt = ln[9:].strip()
-            if norm(wt) in seen or norm(wt) == r:
+        for wt, _ in worktrees(r):
+            if norm(wt) in seen:
                 continue
             seen.add(norm(wt))
             try:
@@ -197,18 +235,9 @@ def stop_ticket(root, num, dry):
     """Pausing ONE ticket: stop only what belongs to it (its worker relay and Claude process, anything running in its worktree, its OpenCode
     sessions), nothing of the other tickets or of the router."""
     r = norm(root)
-    wts = []
+    wts = [wt for wt, b in worktrees(root) if re.search(r"(^|/)" + re.escape(num) + r"-", b)]
     try:
-        out = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=30).stdout
-        for block in out.replace(chr(13) + chr(10), chr(10)).split(chr(10) * 2):
-            m = re.search(r"^worktree (.+)$", block, re.M)
-            b = re.search(r"^branch refs/heads/(.+)$", block, re.M)
-            if m and b and norm(m.group(1)) != r and re.search(r"(^|/)" + re.escape(num) + r"-", b.group(1)):
-                wts.append(norm(m.group(1)))
-    except Exception:
-        pass
-    try:
-        salvage_worktrees([r], dry)
+        salvage_worktrees([root], dry)
     except Exception:
         pass
     plist = procs()
@@ -218,13 +247,13 @@ def stop_ticket(root, num, dry):
         me.add(pid)
         pid = by[pid]["ParentProcessId"]
     me.add(os.getpid())
-    marks = [r + "/job/inbox/" + num + ".jsonl"] + wts
+    marks = [named(r + "/job/inbox/" + num + ".jsonl")] + [named(norm(w)) for w in wts]
     hit = {}
     for p in plist:
         cl = norm(p.get("CommandLine") or "")
         if p["ProcessId"] in me or not cl or any(k in cl or k in (p.get("Name") or "").lower() for k in KEEP):
             continue
-        if any(m in cl for m in marks):
+        if any(m.search(cl) for m in marks):
             hit[p["ProcessId"]] = p
     n = 0
     for pid, p in sorted(hit.items()):
@@ -233,9 +262,9 @@ def stop_ticket(root, num, dry):
         print(("would stop " if dry else "stopped ") + str(pid) + " " + str(p.get("Name")) + " " + (p.get("CommandLine") or "")[:100])
         n += 1
         if not dry:
-            kill(pid)
+            kill(pid, plist, me)
     try:
-        for x in neutral_sessions([r]):
+        for x in neutral_sessions([root]):
             if re.search(r"ticket " + re.escape(num) + r"(?!\d)", x.get("title") or ""):
                 print("session " + x["title"])
                 n += 1
@@ -275,12 +304,13 @@ def main():
     n = stop_sessions(rs, dry)
     if not args:
         n += stop_routers(dry)
+    marks = [named(norm(x)) for r in rs for x in [r] + [w for w, _ in worktrees(r)]]
     hit = {}
     for p in plist:
         cl = norm(p.get("CommandLine") or "")
         if p["ProcessId"] in me or not cl or any(k in cl or k in (p.get("Name") or "").lower() for k in KEEP):
             continue
-        in_project = any(r in cl or (r + "-") in cl or (r + "/.claude/worktrees") in cl for r in rs)
+        in_project = any(m.search(cl) for m in marks)
         loop = re.search(r"\.claude/scripts/router-(loop|wake)\.sh\s*$|router-wake .* arm ", cl) is not None and " -c " not in cl
         orphan_browser = bool(BROWSER.search(p.get("CommandLine") or "")) and (p["ParentProcessId"] not in by or BROWSER.search(by[p["ParentProcessId"]].get("CommandLine") or "") is None) and not args
         if in_project or loop or orphan_browser:
@@ -292,7 +322,7 @@ def main():
         print(("would stop " if dry else "stopped ") + str(pid) + " " + str(p.get("Name")) + " " + (p.get("CommandLine") or "")[:100])
         n += 1
         if not dry:
-            kill(pid)
+            kill(pid, plist, me)
     if not args:
         archive_logs(rs, dry)
     if not n:
