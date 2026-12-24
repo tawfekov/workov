@@ -19,7 +19,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const PKG = require('./package.json');
 const APP_NAME = PKG.productName || 'Workov';
 const SELFTEST = process.argv.includes('--selftest');
-const START_HIDDEN = process.argv.includes('--hidden');
+let START_HIDDEN = process.argv.includes('--hidden'); // on macOS also when it was opened at sign-in (known once the app is ready)
 // WV_TEST_DIR gives tests their own data, config and instance lock, so they never touch an installed copy
 if (process.env.WV_TEST_DIR) app.setPath('userData', path.join(process.env.WV_TEST_DIR, 'userData'));
 // This folder name stays fixed across rebrands on purpose, so settings and logins are never lost on a rename.
@@ -156,7 +156,7 @@ function open() {
   if (!win) { createWindow(); win.show(); win.focus(); return; }
   const stale = hiddenAt && Date.now() - hiddenAt > STALE_MS;
   if (stale && /^http:\/\/127\.0\.0\.1:/.test(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
-  hiddenAt = 0;
+  hiddenAt = 0; growWindow();
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   if (pet) pet.mainShown();
@@ -207,18 +207,18 @@ async function confirmQuit(parent) {
   quitting = true;
   toast('Closing ' + APP_NAME, 'Stopping the agents and services. This can take a minute.');
   if (tray) { tray.setToolTip(APP_NAME + ': closing…'); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Closing ' + APP_NAME + '…', enabled: false }])); }
+  if (!fs.existsSync(path.join(cfg.fleet, 'job', 'fleet-off'))) { cfg.resumeFleet = true; saveCfg(); } // saved first: a quit that is cut short must not leave the fleet off
   if (pet) pet.stop();
   for (const w of BrowserWindow.getAllWindows()) w.hide();
   await Promise.race([request('POST', '/api/ws/pty/killall', {}), new Promise((ok) => setTimeout(ok, 2000))]); // while the dashboard still answers
   const res = await require('./quit-all').quitAll({ hub: cfg.fleet, port: port(), bash: gitBash(), home: require('node:os').homedir(), snapshot: procs.snapshot,
     log: (l) => { try { fs.appendFileSync(path.join(path.dirname(CFG_FILE), 'launcher.log'), `[${new Date().toISOString()}] quit: ${l}\n`); } catch { /* best effort */ } } });
-  if (res.wasOn) { cfg.resumeFleet = true; saveCfg(); }
   if (!res.agents || !res.left || res.left.length) await dialog.showMessageBox({ type: 'warning', title: APP_NAME, message: 'Some parts may still be running', detail: 'Details are in ' + path.join(path.dirname(CFG_FILE), 'launcher.log') + '. You can end them from the ' + (plat.MAC ? 'Activity Monitor.' : plat.WIN ? 'Task Manager.' : 'system monitor.'), buttons: ['Close'] });
   app.quit();
 }
 function updateTray() { if (!tray || quitting) return; tray.setToolTip(APP_NAME + ': ' + status.text); tray.setContextMenu(menu()); }
 // On Windows it is always registered, switched on or off: that way Task Manager and Windows Settings list Workov under Startup apps even while it is off.
-function applyLoginItem() { if (process.env.WV_NO_AUTOSTART || !app.isPackaged) return; const on = !!cfg.autostart; app.setLoginItemSettings(process.platform === 'win32' ? { openAtLogin: true, enabled: on, args: ['--hidden'] } : { openAtLogin: on }); }
+function applyLoginItem() { if (process.env.WV_NO_AUTOSTART || !app.isPackaged) return; const on = !!cfg.autostart; if (!plat.WIN && !plat.MAC) { try { plat.linuxAutostart(on, APP_NAME); } catch (e) { console.error('autostart: ' + e.message); } return; } app.setLoginItemSettings(process.platform === 'win32' ? { openAtLogin: true, enabled: on, args: ['--hidden'] } : { openAtLogin: on }); }
 // a change the owner made in Task Manager or Windows Settings counts
 function readLoginItem() {
   if (process.platform !== 'win32' || process.env.WV_NO_AUTOSTART || !app.isPackaged) return; const same = (p) => path.normalize(String(p)).toLowerCase() === path.normalize(process.execPath).toLowerCase();
@@ -518,12 +518,12 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, webviewTag: true },
   });
-  const local = `http://127.0.0.1:${port()}/`;
+  const isLocal = (url) => url.startsWith(`http://127.0.0.1:${port()}/`); // asked each time: the port follows the chosen fleet folder
   // The chat lives in the dashboard's Chat tab as a <webview>: a real part of the page, so the navbar menu, the options panel and every
   // dialog can cover it like any other tab (a native overlay view always draws above the page). The page only asks for a webview;
   // WHAT it loads and with which privileges is decided here: our own chat page, our own preload, no node, sandboxed.
   win.webContents.on('will-attach-webview', (e, webPreferences, params) => {
-    if (!win || !win.webContents.getURL().startsWith(local)) { e.preventDefault(); return; }
+    if (!win || !isLocal(win.webContents.getURL())) { e.preventDefault(); return; }
     const q = { embedded: '1', name: APP_NAME };
     if (lastTheme) { q.theme = lastTheme.style; q.mode = lastTheme.mode; if (/^#[0-9a-f]{3,8}$/i.test(lastTheme.tokens.bg || '')) q.bg = lastTheme.tokens.bg; }
     params.src = require('node:url').pathToFileURL(path.join(__dirname, 'chat.html')).href + '?' + new URLSearchParams(q).toString();
@@ -538,18 +538,21 @@ function createWindow() {
     wc.on('did-finish-load', () => { if (lastTheme && !wc.isDestroyed()) wc.send('chat:event', 'theme', lastTheme); });
     wc.once('destroyed', () => { chatGuests.delete(wc); });
   });
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || url.startsWith(local)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith(require('node:url').pathToFileURL(__dirname).href + '/')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || isLocal(url)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
+  win.webContents.on('will-navigate', (e, url) => { if (!isLocal(url) && !url.startsWith(require('node:url').pathToFileURL(__dirname).href + '/')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); hiddenAt = Date.now(); if (pet) pet.mainHidden(); } });
   win.on('closed', () => { win = null; chatViewShown = false; });
   win.loadFile(path.join(__dirname, 'start.html'), { query: { name: APP_NAME } });
-  win.once('ready-to-show', () => { if (cfg.window ? cfg.window.maximized : true) win.maximize(); if (!START_HIDDEN) win.show(); });
+  growLater = cfg.window ? !!cfg.window.maximized : true;
+  win.once('ready-to-show', () => { if (!START_HIDDEN) { growWindow(); win.show(); } }); // maximizing shows a hidden window, so a hidden start leaves it for open()
   let saveTimer = null;
   const remember = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveWindow, 400); };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, remember);
   win.on('close', saveWindow);
 }
 
+let growLater = false;
+function growWindow() { if (growLater && win) { growLater = false; win.maximize(); } }
 // ---------- window position and size: opens maximized the first time, then where and how big it was left ----------
 const isRect = (r) => !!r && [r.x, r.y, r.width, r.height].every((n) => Number.isFinite(n)) && r.width >= 420 && r.height >= 600;
 function savedBounds() {
@@ -563,17 +566,18 @@ function savedBounds() {
   return { width: 1360, height: 900 };
 }
 function saveWindow() {
-  if (!win || win.isDestroyed() || win.isMinimized()) return;
+  if (!win || win.isDestroyed() || win.isMinimized() || growLater) return;
   const r = win.getNormalBounds();
   if (!isRect(r)) return;
   cfg.window = { x: r.x, y: r.y, width: r.width, height: r.height, maximized: win.isMaximized() };
   try { saveCfg(); } catch { /* settings folder not writable: the window just opens maximized next time */ }
 }
 
-if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
+if (!SELFTEST && !app.requestSingleInstanceLock()) { quitting = true; app.quit(); }
 // quitting must leave no shell behind: ask the dashboard to kill every Workspace terminal first (best effort, 2 s), then really quit
 let termsKilled = false;
 app.on('before-quit', (e) => {
+  if (!quitting && !SELFTEST) { e.preventDefault(); confirmQuit(win); return; } // Cmd+Q or the menu: the same question and clean stop as the tray's Quit
   if (termsKilled) return;
   termsKilled = true;
   if (bridge) bridge.stop(); if (engine) engine.stopAll(); if (pet) pet.stop();
@@ -584,6 +588,8 @@ app.on('second-instance', open);
 app.on('window-all-closed', () => { /* stays in the tray */ });
 
 app.whenReady().then(async () => {
+  if (plat.MAC && app.getLoginItemSettings().wasOpenedAtLogin) START_HIDDEN = true;
+  if (!plat.WIN) require('electron').powerMonitor.on('shutdown', () => { quitting = true; }); // the computer turns off: no question may hold it up
   if (SELFTEST) {
     const pre = prerequisites(); startServices();
     let r = null; for (let i = 0; i < 12 && !(r && r.status === 200); i++) { await new Promise((x) => setTimeout(x, 2500)); r = await get('/api/wv/router'); }

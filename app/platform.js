@@ -67,4 +67,11 @@ function ownTemp(name) {
   if (!WIN) { const s = fs.lstatSync(dir); if (!s.isDirectory() || s.uid !== process.getuid()) throw new Error('The temp folder ' + dir + ' belongs to somebody else.'); fs.chmodSync(dir, 0o700); }
   return dir;
 }
-module.exports = { ownTemp, WIN, MAC, fixPath, which, has, python, bash, snapshot, parsePs, family, killTree, openTerminal };
+// Linux has no login item: a small file in the autostart folder does it. An AppImage runs from a mount that is gone later, so its own file is named.
+const desktopEntry = (exe, name) => `[Desktop Entry]\nType=Application\nName=${name}\nExec="${exe.replace(/(["`$\\])/g, '\\$1').replace(/%/g, '%%')}" --hidden\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`;
+function linuxAutostart(on, name, exe = process.env.APPIMAGE || process.execPath, base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')) {
+  const f = path.join(base, 'autostart', name.toLowerCase() + '.desktop');
+  if (on) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, desktopEntry(exe, name)); } else fs.rmSync(f, { force: true });
+  return f;
+}
+module.exports = { linuxAutostart, ownTemp, WIN, MAC, fixPath, which, has, python, bash, snapshot, parsePs, family, killTree, openTerminal };
