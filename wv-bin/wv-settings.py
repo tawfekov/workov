@@ -35,10 +35,25 @@ _CL_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 def read_json(path):
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def read_for_edit(path):
+    """The file about to be rewritten. A missing file is an empty one; a file that cannot be read stops the edit, or saving one value
+    would erase all the others."""
+    p = Path(path)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise ValueError("Nothing was saved: " + p.name + " cannot be read (" + str(e) + "). Fix the file, then try again.")
+    if not isinstance(data, dict):
+        raise ValueError("Nothing was saved: " + p.name + " does not hold settings.")
+    return data
 
 
 def kit_defaults():
@@ -193,7 +208,7 @@ def clean_models(models, scope):
 def set_global(hub, models):
     """Edit models.<role> in the hub's worker-fleet.config.json (the global layer), keeping one rolling backup next to it."""
     path = Path(hub) / "specs" / "worker-fleet.config.json"
-    cfg = read_json(path)
+    cfg = read_for_edit(path)
     if path.exists():
         shutil.copy2(path, str(path) + ".bak-settings")
     cfg = _patch(cfg, {"models": models}, None)
@@ -204,7 +219,7 @@ def set_global(hub, models):
 def set_project_layer(hub, name, root, values=None, enabled=None):
     """Edit a project's layer in the hub's specs/projects.json (`fleet.settings`), creating the project row and the layer when missing."""
     path = Path(hub) / "specs" / "projects.json"
-    data = read_json(path)
+    data = read_for_edit(path)
     rows = data.get("projects") if isinstance(data.get("projects"), list) else []
     row = next((r for r in rows if isinstance(r, dict) and (r.get("name") == name or (root and r.get("root") and _norm(r["root"]) == _norm(root)))), None)
     if row is None:
@@ -220,7 +235,7 @@ def set_project_layer(hub, name, root, values=None, enabled=None):
 def set_ticket_layer(base, ticket, values=None, enabled=None):
     """Edit a ticket's layer: `settings` in <project>/job/stage/<NNN>.json, keeping every other key of that file."""
     path = Path(base) / "job" / "stage" / (str(ticket).split("-")[0] + ".json")
-    data = read_json(path)
+    data = read_for_edit(path)
     data["settings"] = _patch(data.get("settings"), values, enabled)
     _write_json(path, data)
     return data["settings"]

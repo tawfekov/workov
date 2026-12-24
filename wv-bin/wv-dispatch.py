@@ -204,12 +204,13 @@ def mark_cooling(model):
 
 def model_load(default=None):
     """{model: workers running now}, from the `-m <model>` of the `opencode run` worker processes (a worker started without -m runs on `default`, the primary model)"""
-    if os.name != "nt":
-        return {}
     cmd = "Get-CimInstance Win32_Process -Filter \"Name='opencode.exe'\" | Select-Object CommandLine | ConvertTo-Json -Compress"
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout
-        d = json.loads(out) if out.strip() else []
+        if os.name != "nt":
+            d = [{"CommandLine": x} for x in ws.posix_cmds() or [] if "opencode" in x]
+        else:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout
+            d = json.loads(out) if out.strip() else []
     except Exception:
         return {}
     load = {}

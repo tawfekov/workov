@@ -40,14 +40,15 @@ _s.loader.exec_module(ws)
 
 
 def procs():
+    """the running plan.cjs processes; None when they cannot be listed (then nothing may be started: it could be a second writer)"""
     if os.name != "nt":
-        return []
+        lines = ws.posix_cmds()
+        return None if lines is None else [{"CommandLine": x} for x in lines if "plan.cjs" in x]
     cmd = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'plan.cjs' } | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout
     try:
-        d = json.loads(out)
+        d = json.loads(subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout)
     except Exception:
-        return []
+        return None  # this very query names plan.cjs, so an empty answer is a failure too
     return d if isinstance(d, list) else [d]
 
 
@@ -73,38 +74,54 @@ def tickets(root):
         rd = d / "rd.md"
         size = rd.stat().st_size if rd.is_file() else 0
         out.append({"num": num, "slug": d.name, "brief": brief if brief.is_file() else None, "phase": str(hb.get("phase", "")), "size": size,
-                    "hb": bool(hb), "root": root})
+                    "hb": bool(hb), "note": str(hb.get("note", "")), "root": root})
     return out
+
+
+MAX_TRIES = 3
+
+
+def tries_file(t):
+    return Path(t["root"]) / "job" / ("plan-" + t["num"] + ".tries")
+
+
+def tries(t):
+    """how often this brief was started; a brief written later starts the count again"""
+    f = tries_file(t)
+    try:
+        if t["brief"] and t["brief"].stat().st_mtime > f.stat().st_mtime:
+            return 0
+        return int(f.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        return 0
 
 
 def state_of(t, running):
     if (t["root"], t["num"]) in running:
         return "writing"
-    if t["hb"] and t["phase"] in ("done", "waiting-user") and t["size"] > 1500:
-        return "needs you"
+    if t["hb"] and t["phase"] in ("done", "waiting-user"):
+        # a question is the owner's whatever is written so far; a writer that broke off early is started again, but not for ever
+        broke = t["phase"] == "done" or t["note"].startswith(("planner stopped", "planner ended without"))
+        if t["size"] > 1500 or not broke or (tries(t) >= MAX_TRIES and not limit_text(t["root"], t["num"])):
+            return "needs you"
     return "waiting for a slot" if t["brief"] else "no brief"
 
 
-def running_set(plist, items):
-    run = set()
-    for p in plist:
-        cl = (p.get("CommandLine") or "").replace("\\", "/")
-        m = re.search(r"plan\.cjs\s+(\d{3})-", cl)
-        if m:
-            for _, root in items:
-                run.add((root, m.group(1)))  # a writer runs in one project; matched below by its heartbeat folder
-    return run
-
-
-def limit_hit(root, num):
-    """the writer's last run ended on the Claude plan's usage limit: do not start it again before the reset (it would die at once)"""
-    import time
+def limit_text(root, num):
+    """the writer's last run ended on the Claude plan's usage limit"""
     log = Path(root) / 'job' / 'logs' / (num + '-planner.log')
     try:
         tail = log.read_text(encoding='utf-8', errors='replace')[-3000:]
     except OSError:
         return False
-    return 'hit your' in tail and 'limit' in tail and time.time() - log.stat().st_mtime < 5 * 3600
+    return 'hit your' in tail and 'limit' in tail
+
+
+def limit_hit(root, num):
+    """... and that is recent: do not start it again before the reset (it would die at once)"""
+    import time
+    log = Path(root) / 'job' / 'logs' / (num + '-planner.log')
+    return limit_text(root, num) and time.time() - log.stat().st_mtime < 5 * 3600
 
 
 def resume_with_answer(root, t, dry):
@@ -133,6 +150,7 @@ def resume_with_answer(root, t, dry):
     flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
     subprocess.Popen(["node", ".claude/scripts/plan.cjs", t["slug"], "--resume", ids[-1], "--answer", str(ans.relative_to(base)).replace(chr(92), "/")], cwd=root,
                      stdout=out, stderr=out, stdin=subprocess.DEVNULL, creationflags=flags)
+    _wait_visible(t["num"])
     return True
 
 
@@ -140,19 +158,20 @@ def _main():
     dry = "--dry" in sys.argv
     items = ws.fleets()
     plist = procs()
+    if plist is None:
+        print("the running programs cannot be listed: no writer is started")
+        return 0
     live_writers = []
     for p in plist:
         m = re.search(r"plan\.cjs\s+(\d{3})-", (p.get("CommandLine") or "").replace("\\", "/"))
         if m:
             live_writers.append(m.group(1))
-    # attribute running writers to a project by a fresh writer heartbeat
-    import time
+    # a running writer counts however quiet it is (a slow model writes nothing for minutes). The command line does not name the project, so
+    # the same ticket number in two projects waits for the other one: late, but never two writers in one session
     running = set()
     for name, root in items:
         for t in tickets(root):
-            hbf = Path(root) / "job" / ("status-writer-" + t["num"] + ".json")
-            fresh = hbf.is_file() and time.time() - hbf.stat().st_mtime < 300
-            if t["num"] in live_writers and (fresh or not t["hb"]):
+            if t["num"] in live_writers:
                 running.add((root, t["num"]))
     status = "--status" in sys.argv
     # planning shares the one agent limit with building, designing and review (concurrency.maxParallelWorkers, default 4)
@@ -179,6 +198,7 @@ def _main():
             free -= 1
             if dry:
                 continue
+            tries_file(t).write_text(str(tries(t) + 1), encoding="utf-8")
             log = open(Path(root) / "job" / ("plan-" + t["num"] + ".out"), "a", encoding="utf-8")
             flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
             subprocess.Popen(["node", ".claude/scripts/plan.cjs", t["slug"], str(t["brief"].relative_to(root)).replace("\\", "/")], cwd=root, stdout=log, stderr=log,

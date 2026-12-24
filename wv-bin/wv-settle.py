@@ -51,25 +51,6 @@ def answered_target(root, num, status):
     return stg.ENTRY_STATUS.get(stg.stage_of(status, stg.load_sf(root, num)), "ready")
 
 
-def replan(base, slug, num, dec):
-    """the planner's open questions were answered: resume its session with the answer (a headless fleet job, no router)"""
-    import subprocess
-    out = base / "job" / ("plan-" + num + ".out")
-    sid = None
-    try:
-        found = re.findall(r"PLANNER_SESSION\s+([0-9a-f-]{36})", out.read_text(encoding="utf-8", errors="replace"))
-        sid = found[-1] if found else None
-    except OSError:
-        pass
-    if not sid or not (base / ".claude" / "scripts" / "plan.cjs").is_file():
-        return
-    log = open(base / "job" / ("plan-" + num + ".out"), "a", encoding="utf-8")
-    flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
-    subprocess.Popen(["node", ".claude/scripts/plan.cjs", slug, "--resume", sid, "--answer", str(dec)], cwd=str(base), stdout=log, stderr=log,
-                     stdin=subprocess.DEVNULL, creationflags=flags)
-    print("  planner resumed for " + slug)
-
-
 def stale_heartbeats(base, num):
     import subprocess
     dirs = [base]
@@ -162,8 +143,7 @@ def settle(name, root, dry):
         state["forwardedDecisions"] = forwarded
         if status in ("blocked", "specifying", "failed", "budget-exceeded"):
             set_board(root, num, target)
-        if status == "specifying":
-            replan(base, slug, num, dec)
+        # a ticket still being written: wv-plan.py resumes its planner with the answer (the only place that does, so never two at once)
         changed = True
     if changed:
         from datetime import datetime, timezone
