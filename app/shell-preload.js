@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('fleetShell', {
   chatHide: () => ipcRenderer.invoke('shell:chatHide'),
   openProcesses: () => ipcRenderer.invoke('shell:openProcesses'),
   addProject: () => ipcRenderer.invoke('shell:addProject'),
+  quitAll: () => ipcRenderer.invoke('shell:quitAll'), // asks first
   chatSnapshot: () => ipcRenderer.invoke('shell:chatSnapshot'),
   chatTheme: (s) => ipcRenderer.invoke('shell:chatTheme', s),
   chatFolder: (p) => ipcRenderer.invoke('shell:chatFolder', p),

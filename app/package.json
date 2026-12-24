@@ -34,6 +34,7 @@
       "preload.js",
       "shell-preload.js",
       "processes.js",
+      "quit-all.js",
       "processes.html",
       "processes-page.js",
       "processes-preload.js",
