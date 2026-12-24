@@ -1,0 +1,27 @@
+      // status groups (layout One column / Side by side) and the columns (layout Columns). Order: the tickets that are waiting to start (Ready, Todo,
+      // Draft) come first, then Planning & designing, Building, In review, Done. There is no 'Needs you' group or column: a ticket that needs an answer, a
+      // permission or a fix sits in Failed / Building with its own state chip. Planning = status specifying / designing. Ready and Todo are the two
+      // statuses the state mapping folds into 'ready' / 'wait' (a ticket whose dependencies are not done stays where its own status puts it).
+      const Z_GROUPS = [
+        { key: 'ready', name: 'Ready', c: 'ready', of: ['ready', 'wait'], pick: (d) => (d.zs === 'ready' || d.zs === 'wait') && d.status !== 'todo' },
+        { key: 'todo', name: 'Todo', c: 'ready', of: ['ready', 'wait'], pick: (d) => (d.zs === 'ready' || d.zs === 'wait') && d.status === 'todo' },
+        { key: 'draft', name: 'Draft', c: 'draft', of: ['draft'] },
+        { key: 'plan', name: 'Planning & designing', c: 'plan', of: ['plan'] },
+        { key: 'failed', name: 'Failed', c: 'fail', of: ['fail', 'budget'] },
+        { key: 'run', name: 'Building', c: 'run', of: ['att', 'perm', 'run'] },
+        { key: 'rev', name: 'In review', c: 'rev', of: ['rev'] },
+        { key: 'pause', name: 'Paused', c: 'pause', of: ['pause'] },
+        { key: 'done', name: 'Done', c: 'done', of: ['done'] },
+      ];
+      const Z_COLS = [
+        {
+          name: 'Ready, Todo & Draft',
+          of: ['ready', 'wait', 'draft', 'pause'],
+          sub: (d) => (d.zs === 'pause' ? 'pause' : d.zs === 'draft' ? 'draft' : d.status === 'todo' ? 'todo' : 'ready'),
+          subs: [['ready', 'Ready'], ['todo', 'Todo'], ['draft', 'Draft'], ['pause', 'Paused']],
+        },
+        { name: 'Planning & designing', of: ['plan'] },
+        { name: 'Building', of: ['fail', 'budget', 'att', 'perm', 'run'] },
+        { name: 'In review', of: ['rev'] },
+        { name: 'Done', of: ['done'] },
+      ];

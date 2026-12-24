@@ -1,0 +1,120 @@
+      // ===== tmzm-rebuild2: the ring (SVG figure, stat tiles, needs-you rows); same model as before =====
+      function ringDrawFigure(m) {
+        const fig = $('#ring-figure');
+        const NS = 'http://www.w3.org/2000/svg';
+        const C = 260;
+        const mk = (tag, attrs, parent) => {
+          const e = document.createElementNS(NS, tag);
+          Object.keys(attrs || {}).forEach((k) => e.setAttribute(k, attrs[k]));
+          if (parent) parent.append(e);
+          return e;
+        };
+        const pt = (r, deg) => {
+          const a = (deg * Math.PI) / 180;
+          return [C + r * Math.sin(a), C - r * Math.cos(a)];
+        };
+        const num = (t) => parseInt(String(t.num || t.id).replace(/\D/g, ''), 10) || 0;
+        withFocusKept(fig, () => {
+          fig.setAttribute('data-fleet', m.fleet);
+          fig.textContent = '';
+          const svg = mk('svg', { class: 'z-ringfig', viewBox: '0 0 520 520', role: 'group', 'aria-label': 'Fleet ring' }, fig);
+          mk('circle', { class: 'z-ring', cx: C, cy: C, r: 120 }, svg);
+          [150, 172, 194].forEach((r) => mk('circle', { class: 'z-ringd', cx: C, cy: C, r }, svg));
+          if (m.fleet === 'running') mk('line', { class: 'z-sweep', x1: C, y1: C, x2: C, y2: 66 }, svg);
+          const dot = (cls, r, p, t, kind, extra) => {
+            const g = mk('circle', { class: 'z-dt ' + cls, cx: p[0].toFixed(1), cy: p[1].toFixed(1), r }, svg);
+            if (t) {
+              const words = t.status === 'done' ? 'done' : RING_LOOK[t.status] ? ringWords(t, kind) : String(t.status) + (kind ? ', needs you' : '');
+              g.setAttribute('data-ring', extra || 'node');
+              g.setAttribute('data-ticket', t.id);
+              g.setAttribute('data-status', t.status);
+              g.setAttribute('tabindex', '0');
+              g.setAttribute('role', 'button');
+              g.setAttribute('aria-label', 'Ticket ' + t.id + ', ' + words);
+              g.setAttribute('data-tip', t.id + ' \u00b7 ' + t.title + ' \u00b7 ' + words);
+              g.setAttribute('data-fkey', 'ring:' + (extra || 'node') + ':' + t.id);
+            }
+            return g;
+          };
+          // the rim: one small dot per done ticket, the newest five lit
+          const ticks = m.done.slice(0, RING_TICK_MAX);
+          ticks.forEach((t, i) => {
+            const d = dot(i < 5 ? 'z-r z-rim' : 'z-rim', 2, pt(226, (i * 360) / ticks.length), t, null, 'tick');
+            d.setAttribute('tabindex', i === 0 ? '0' : '-1');
+          });
+          // the busy slots sit on the inner ring
+          for (let i = 1; i <= m.M; i++) {
+            const t = m.slots[i];
+            const p = pt(120, ((i - 0.5) / m.M) * 360);
+            if (t) dot('z-r' + (m.kind.get(t.id) ? ' z-a' : ''), 7, p, t, m.kind.get(t.id), 'slot').setAttribute('data-slot', String(i));
+            else dot('', 3, p, null);
+          }
+          // waiting tickets: attention first on the inner tier, older tickets (lower number) further out
+          const singles = m.singles.slice();
+          const needs = singles.filter((t) => m.kind.get(t.id));
+          const rest = singles.filter((t) => !m.kind.get(t.id)).sort((a, b) => num(b) - num(a));
+          const tiers = [[], [], []];
+          needs.forEach((t) => tiers[0].push(t));
+          rest.forEach((t, i) => tiers[Math.min(2, Math.floor((i * 3) / Math.max(1, rest.length)))].push(t));
+          [150, 172, 194].forEach((r, ti) => {
+            tiers[ti].forEach((t, i) => {
+              const kind = m.kind.get(t.id);
+              const cls = kind ? 'z-a' : t.status === 'in-review' ? 'z-r' : '';
+              dot(cls, kind ? 6 : 4, pt(r, (i * 360) / tiers[ti].length + ti * 37 + 11), t, kind, 'node');
+            });
+          });
+          m.groups.forEach((g, i) => {
+            const label = RING_GROUP_LABEL[g.status] + ' ' + g.n;
+            const w = label.length * 6.6 + 16;
+            const p = pt(194, 20 + i * 38);
+            const gg = mk('g', { 'data-ring': 'group', 'data-status': g.status, tabindex: '0', role: 'button', class: 'z-rgrp', 'aria-label': RING_GROUP_LABEL[g.status] + ': ' + ringPlural(g.n, 'more ticket', 'more tickets') + ', open the list', 'data-fkey': 'ring:group:' + g.status }, svg);
+            mk('rect', { x: (p[0] - w / 2).toFixed(1), y: (p[1] - 10).toFixed(1), width: w.toFixed(1), height: 20, rx: 2 }, gg);
+            const tx = mk('text', { x: p[0].toFixed(1), y: (p[1] + 4).toFixed(1) }, gg);
+            tx.textContent = label;
+          });
+          mk('circle', { class: 'z-core', cx: C, cy: C, r: 78 }, svg);
+          mk('text', { class: 'z-big', x: C, y: 270 }, svg).textContent = String(m.n);
+          mk('text', { class: 'z-sm', x: C, y: 294 }, svg).textContent = m.fleet === 'running' ? 'building' : m.fleet;
+          mk('text', { class: 'z-sm z-sm2', x: C, y: 312 }, svg).textContent = 'of ' + m.M + (m.M === 1 ? ' slot' : ' slots');
+          if (m.older) mk('text', { class: 'z-sm', x: C, y: 512 }, svg).textContent = '+' + m.older + ' older done';
+        });
+        setText($('#ring-summary'), m.summary);
+      }
+
+      function zRingTiles(m) {
+        const box = $('#z-ring-tiles');
+        if (!box) return;
+        const waiting = m.singles.length + m.groups.reduce((a, g) => a + g.n, 0) - m.singles.filter((t) => t.status === 'done').length;
+        const sig = [m.n, waiting, m.needRows.length, m.counts['in-review'], m.counts.done].join('|');
+        if (!changed('ring-tiles', sig)) return;
+        box.textContent = '';
+        const tile = (label, val, tone, small) => {
+          const t = zEl('div', 'z-tile');
+          t.append(zEl('span', '', label));
+          const b = zEl('b', '', String(val));
+          if (tone) b.style.color = 'var(--lamp-' + tone + ')';
+          t.append(b);
+          if (small) t.append(zEl('small', '', small));
+          return t;
+        };
+        box.append(
+          tile('Building', m.n, 'run', 'of ' + m.M + ' slots'),
+          tile('Waiting', Math.max(0, waiting), '', m.counts['in-review'] + ' in review'),
+          tile('Needs you', m.needRows.length, m.needRows.length ? 'attn' : '', m.needRows.length ? '' : 'nothing waiting'),
+        );
+      }
+
+      function ringNeedRow(r) {
+        const k = ATTN_KIND[r.kind] || { label: String(r.kind), lamp: 'attn' };
+        const all = allTickets();
+        const t = all.find((x) => String(x.id) === String(r.ticket));
+        const row = h('div', { class: 'z-att-row', 'data-ticket': r.ticket, 'data-kind': r.kind });
+        row.append(
+          h('span', { class: 'z-pj z-mono', text: (t && t.wvProject) || 'this hub' }),
+          h('span', { class: 'z-id z-mono z-muted', text: String(r.ticket).replace(/^.*?-/, '') }),
+          h('span', { class: 'z-t', title: (r.kind === 'stalled' ? 'Stalled ' + (r.age || '') : k.label) + ': ' + (r.title || ''), text: (r.title || '') + (r.kind === 'decision' ? '' : ' \u00b7 ' + (r.kind === 'stalled' ? 'stalled ' + (r.age || '') : k.label.toLowerCase())) }),
+          h('button', { type: 'button', class: 'z-btn z-sm', 'data-fkey': 'ring:need:' + r.ticket, 'aria-label': 'Open ticket ' + r.ticket + ': ' + (r.title || ''), onclick: () => openTicketDrawer(r.ticket) }, r.kind === 'decision' ? 'Answer' : 'Review'),
+        );
+        return row;
+      }
+

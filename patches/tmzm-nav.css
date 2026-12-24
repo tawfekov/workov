@@ -1,0 +1,111 @@
+/* tmzm-nav: the main top bar. 48px, 8px grid, 36px controls, theme variables only. Two ids in every selector so it wins over the older bar rules. */
+#z-top.zn-top{--zn-h:48px;box-sizing:border-box;height:var(--zn-h);display:flex;align-items:center;flex-wrap:nowrap;gap:8px;padding:0 16px;background:var(--surface-1);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30;font-family:var(--font-ui)}
+#z-top .zn-vh,#z-top .zn-vh-l .lbl,#z-top .zn-vh-l .zn-t{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+/* brand */
+#z-top .zn-brand{display:inline-flex;align-items:center;gap:8px;flex:none;margin:0 8px 0 0;font:700 16px/1 var(--font-display,var(--font-ui));letter-spacing:.08em;text-transform:uppercase;color:var(--text);white-space:nowrap}
+#z-top .zn-mark{width:28px;height:28px;display:grid;place-items:center;border-radius:var(--r-control,6px);background:var(--z-gold);color:var(--btn-primary-text,var(--bg));font:700 14px/1 var(--font-mono);letter-spacing:-.04em;text-transform:none}
+/* tabs */
+#z-top #views.zn-nav{display:flex;align-items:stretch;gap:2px;height:100%;min-width:0;flex:0 1 auto;position:relative;order:0;margin:0 0 0 8px;padding:0 0 0 12px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;box-shadow:none;overflow:visible;width:auto}
+#z-top #views.zn-nav>.tab-btn{all:unset;box-sizing:border-box;position:relative;display:inline-flex;align-items:center;gap:8px;height:100%;padding:0 12px;flex:none;color:var(--text-3);font:500 14px/1 var(--font-ui);white-space:nowrap;cursor:pointer;transition:color .12s,background-color .12s;-webkit-tap-highlight-color:transparent}
+#z-top #views.zn-nav>.tab-btn[hidden]{display:none!important}
+#z-top #views.zn-nav>.tab-btn::before{content:none!important;display:none!important}
+#z-top #views.zn-nav>.tab-btn::after{content:""!important;display:block!important;position:absolute;left:8px;right:8px;bottom:0;top:auto;height:2px;width:auto;border-radius:2px 2px 0 0;background:var(--z-gold);opacity:0;transform:scaleX(.3);transition:opacity .15s,transform .15s}
+#z-top #views.zn-nav>.tab-btn:hover{color:var(--text);background:var(--surface-2)}
+#z-top #views.zn-nav>.tab-btn:active{background:var(--surface-3)}
+#z-top #views.zn-nav>.tab-btn.active,#z-top #views.zn-nav>.tab-btn[aria-current=page]{color:var(--text);font-weight:600;background:color-mix(in srgb,var(--z-gold) 10%,transparent)}
+#z-top #views.zn-nav>.tab-btn.active::after,#z-top #views.zn-nav>.tab-btn[aria-current=page]::after{opacity:1;transform:none}
+#z-top #views.zn-nav>.tab-btn.active .zn-i,#z-top #views.zn-nav>.tab-btn[aria-current=page] .zn-i{color:var(--z-gold)}
+#z-top .zn-i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#z-top .zn-chev{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+#z-top #more-btn .lbl::after{content:none!important;display:none!important}
+#z-top #more-btn[aria-expanded=true] .zn-chev{transform:rotate(180deg)}
+#z-top .zn-t{display:inline-grid}
+#z-top .zn-t::after{content:attr(data-t);font-weight:600;height:0;overflow:hidden;visibility:hidden;user-select:none;pointer-events:none}
+#z-top .lbl{display:inline-flex;align-items:center;gap:6px}
+#z-top #views .n{all:unset;box-sizing:border-box;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--lamp-attn);color:var(--text-on-lamp);font:700 11px/18px var(--font-mono);text-align:center}
+#z-top #views .n[hidden]{display:none!important}
+/* more + theme menus */
+#z-top .zn-menu{position:fixed;z-index:60;min-width:232px;padding:6px;flex-direction:column;gap:2px;background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--r-control,6px);box-shadow:var(--shadow-float);text-align:left}
+#z-top .zn-menu[hidden]{display:none}
+#z-top .zn-menu:not([hidden]){display:flex}
+#z-top .zn-menu .zn-mi{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:6px 12px;border-radius:calc(var(--r-control,6px) - 1px);color:var(--text-2);font:500 14px/1.2 var(--font-ui);cursor:pointer;white-space:nowrap}
+#z-top .zn-menu .zn-mi::before,#z-top .zn-menu .zn-mi::after{content:none!important;display:none!important}
+#z-top .zn-menu .zn-mi:hover{background:var(--surface-3);color:var(--text)}
+#z-top .zn-menu .zn-mi:active{background:var(--line)}
+#z-top .zn-menu .zn-mi .lbl{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+#z-top .zn-menu .zn-mi small{font-size:12px;font-weight:400;color:var(--text-3)}
+#z-top .zn-menu .zn-mi.active,#z-top .zn-menu .zn-mi[aria-checked=true]{color:var(--text);font-weight:600;background:color-mix(in srgb,var(--z-gold) 12%,transparent);box-shadow:inset 3px 0 0 var(--z-gold)}
+#z-top .zn-menu .zn-mi.active .zn-i,#z-top .zn-menu .zn-mi[aria-checked=true] .zn-i{color:var(--z-gold)}
+#z-top .zn-mh{padding:8px 12px 4px;font:600 11px/1 var(--font-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--text-3)}
+#z-top .zn-sep{height:1px;margin:6px 4px;background:var(--line)}
+#z-top .zn-tmenu{position:absolute;top:calc(100% + 8px);right:0;min-width:200px}
+#z-top .zn-theme{position:relative;display:flex;order:5}
+/* right cluster */
+#z-top .zn-right{display:flex;align-items:center;gap:12px;margin-left:auto;flex:none;min-width:0}
+#z-top #acts-wide.zn-acts{display:flex;align-items:center;gap:8px;order:0;margin:0;padding:0}
+#z-top #acts-wide .badge,#z-top #acts-wide #auth-status{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 10px;border:1px solid var(--line);border-radius:var(--r-control,6px);background:var(--surface-2);color:var(--text-2);font:600 11px/1 var(--font-ui);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;order:1}
+#z-top #acts-wide #auth-status{order:2;cursor:pointer;min-width:152px}
+#z-top #acts-wide #live-badge{min-width:76px}
+#z-top #acts-wide #auth-status:hover{background:var(--surface-3);color:var(--text)}
+#z-top #acts-wide .badge::before{content:"";width:8px;height:8px;border-radius:50%;flex:none;background:var(--lamp-off)}
+/* one green light: the fleet's. Live updates and Access appear only when they need attention; System always lists them */
+#z-top #acts-wide :is(#live-badge,#auth-status).badge-emerald{display:none}
+#z-top #acts-wide .badge-amber::before{background:var(--lamp-attn);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-attn) 20%,transparent)}
+#z-top #acts-wide .badge-rose::before{background:var(--lamp-stop);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-stop) 20%,transparent)}
+#z-top #acts-wide .badge-amber{color:var(--lamp-attn)}
+#z-top #acts-wide .badge-rose{color:var(--lamp-stop)}
+[data-slot]:has(>#live-badge)>.zn-mirror,[data-slot]:has(>#auth-status)>.zn-mirror{display:none}
+#z-top .zn-div{order:3;width:1px;height:24px;margin:0 4px;background:var(--line)}
+#z-top #acts-wide:not(:has(:is(#live-badge,#auth-status):not(.badge-emerald))) .zn-div{display:none}
+#z-top #wv-pause-btn{order:4}
+#z-top #system-btn{order:6}
+#z-top .zn-fleet{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 10px;border:1px solid var(--line);border-radius:var(--r-control,6px);background:var(--surface-2);color:var(--text-2);font:500 13px/1 var(--font-ui);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+#z-top .zn-fleet #appbar-lamp{width:8px;height:8px;border-radius:50%;background:var(--lamp-off);box-shadow:none;animation:none;border:0;display:inline-block;flex:none}
+#z-top .zn-fleet #appbar-lamp.run{background:var(--lamp-run);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-run) 20%,transparent)}
+#z-top .zn-fleet #appbar-lamp.attn{background:var(--lamp-attn);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-attn) 20%,transparent)}
+#z-top .zn-fleet #appbar-lamp.stop{background:var(--lamp-stop);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-stop) 20%,transparent)}
+#z-top .zn-fleet::before{content:none}
+/* buttons: 36px */
+#z-top .zn-btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;min-width:36px;padding:0 12px;border:1px solid var(--line-strong);border-radius:var(--r-control,6px);background:transparent;color:var(--text-2);font:500 14px/1 var(--font-ui);white-space:nowrap;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
+#z-top .zn-btn:hover{background:var(--surface-3);color:var(--text)}
+#z-top .zn-btn:active{background:var(--line)}
+#z-top .zn-btn[disabled]{opacity:.5;cursor:not-allowed}
+#z-top .zn-btn[aria-expanded=true]{background:var(--surface-3);color:var(--text)}
+#z-top .zn-ic{padding:0;width:36px}
+#z-top #system-btn,#z-top #zn-theme-btn{border-color:transparent}
+#z-top #system-btn:hover,#z-top #zn-theme-btn:hover,#z-top #zn-theme-btn[aria-expanded=true]{border-color:var(--line-strong)}
+#z-top #wv-pause-btn{--zn-ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14M16 5v14' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E")}
+#z-top #wv-pause-btn[data-zst=paused]{--zn-ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4.5v15l12-7.5z' fill='black' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");border-color:var(--lamp-attn);color:var(--lamp-attn);background:color-mix(in srgb,var(--lamp-attn) 12%,transparent)}
+#z-top #wv-pause-btn::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:var(--zn-ico) center/contain no-repeat;mask:var(--zn-ico) center/contain no-repeat}
+#z-top :is(.zn-btn,#views.zn-nav>.tab-btn,.zn-mi,#acts-wide #auth-status):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+#z-top .zn-btn:focus-visible{outline-offset:2px}
+@media (prefers-reduced-motion:reduce){#z-top *{transition:none!important}}
+/* the workspace page fills the screen below this bar */
+#main #tab-workspace .wsx{height:calc(100dvh - var(--zn-h,48px))}
+/* widths */
+@media (max-width:1599px){
+  #z-top #wv-pause-btn,#z-top #system-btn{font-size:0;gap:0;padding:0;width:36px}
+  #z-top #system-btn .lbl{display:none}
+  #z-top .zn-fleet{padding:0;width:28px;justify-content:center;gap:0;border-color:transparent;background:none}
+  #z-top .zn-fleet #appbar-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+}
+@media (max-width:1199px){
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]){padding:0 11px;gap:0}
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .zn-chev{display:none}
+}
+@media (max-width:899px){#z-top .zn-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#z-top .zn-brand{margin-right:0}}
+/* phones: brand + status + actions on row one, tabs scroll on row two */
+@media (max-width:699px){
+  #z-top.zn-top{height:auto;flex-wrap:wrap;padding:0 12px;row-gap:0;column-gap:8px}
+  #z-top .zn-brand{height:48px;order:1}
+  #z-top .zn-word{position:static;width:auto;height:auto;overflow:visible;clip:auto}
+  #z-top .zn-right{order:2;height:48px;gap:8px}
+  #z-top #views.zn-nav{order:3;flex:1 1 100%;height:44px;margin:0 -12px;padding:0 4px;border-left:0;border-top:1px solid var(--line);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;width:auto;max-width:none}
+  #z-top #views.zn-nav::-webkit-scrollbar{display:none}
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .lbl{position:static;width:auto;height:auto;overflow:visible;clip:auto}
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]){padding:0 12px;gap:8px}
+  #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .zn-chev{display:block}
+  #z-top #views.zn-nav>.tab-btn{padding:0 12px}
+  #z-top .zn-tmenu{right:-4px}
+}

@@ -1,0 +1,541 @@
+      // ===== tmzm-rebuild: the board (replaces renderLanes, the stage columns, the list view and the andon strip) =====
+      const ZB = (function () {
+        const ls = (k, d) => {
+          try {
+            const v = safeStorageGet(k);
+            return v == null ? d : v;
+          } catch (e) {
+            return d;
+          }
+        };
+        let sel = null; // null = every project
+        try {
+          const raw = ls('wv_board_projects', '');
+          const arr = raw ? JSON.parse(raw) : null;
+          if (Array.isArray(arr)) sel = new Set(arr);
+        } catch (e) {
+          sel = null;
+        }
+        let fold = {};
+        try {
+          fold = JSON.parse(ls('wv_board_fold', '{"done":true}')) || {};
+        } catch (e) {
+          fold = { done: true };
+        }
+        const o = {
+          layout: ['cols', 'list', 'split'].includes(ls('wv_board_layout', 'cols')) ? ls('wv_board_layout', 'cols') : 'cols',
+          group: ['status', 'project', 'none'].includes(ls('wv_board_group', 'status')) ? ls('wv_board_group', 'status') : 'status',
+          infos: [],
+          doneAll: false,
+        };
+        o.sel = () => sel;
+        o.setSel = (s) => {
+          sel = s;
+          safeStorageSet('wv_board_projects', s ? JSON.stringify(Array.from(s)) : '');
+        };
+        o.fold = fold;
+        o.saveFold = () => safeStorageSet('wv_board_fold', JSON.stringify(fold));
+        return o;
+      })();
+
+      const Z_STATE = {
+        att: ['Needs you', 'att'],
+        perm: ['Permission', 'perm'],
+        fail: ['Failed', 'fail'],
+        budget: ['Over budget', 'budget'],
+        run: ['Building', 'run'],
+        rev: ['In review', 'rev'],
+        ready: ['Ready', 'ready'],
+        wait: ['Waiting', 'wait'],
+        plan: ['Planning', 'plan'],
+        draft: ['Draft', 'draft'],
+        pause: ['Paused', 'pause'],
+        done: ['Done', 'done'],
+      };
+      // status groups (layout One column / Side by side) and the six columns (layout Columns)
+      const Z_GROUPS = [
+        { key: 'needs', name: 'Needs you', c: 'att', of: ['att', 'perm'] },
+        { key: 'failed', name: 'Failed', c: 'fail', of: ['fail', 'budget'] },
+        { key: 'run', name: 'Building', c: 'run', of: ['run'] },
+        { key: 'rev', name: 'In review', c: 'rev', of: ['rev'] },
+        { key: 'ready', name: 'Ready', c: 'ready', of: ['ready', 'wait'] },
+        { key: 'plan', name: 'Planning & draft', c: 'plan', of: ['plan', 'draft'] },
+        { key: 'pause', name: 'Paused', c: 'pause', of: ['pause'] },
+        { key: 'done', name: 'Done', c: 'done', of: ['done'] },
+      ];
+      const Z_COLS = [
+        { name: 'Needs you', of: ['att', 'perm', 'fail', 'budget'] },
+        { name: 'Building', of: ['run'] },
+        { name: 'In review', of: ['rev'] },
+        { name: 'Ready', of: ['ready', 'wait', 'pause'] },
+        { name: 'Planning & draft', of: ['plan', 'draft'] },
+        { name: 'Done', of: ['done'] },
+      ];
+      function zState(d) {
+        if (d.status === 'done') return 'done';
+        if (d.paused) return 'pause';
+        if (d.status === 'budget-exceeded') return 'budget';
+        if (d.status === 'failed') return 'fail';
+        if (d.needsYou || d.status === 'blocked') return 'att';
+        if (d.status === 'in-progress') return 'run';
+        if (d.status === 'in-review' || d.status === 'delivering') return 'rev';
+        if (d.status === 'ready' || d.status === 'todo') return d.waits && d.waits.length ? 'wait' : 'ready';
+        if (d.status === 'specifying' || d.status === 'designing') return 'plan';
+        return 'draft';
+      }
+      function zCtx(d, s) {
+        const cut = (x, n) => (x.length > n ? x.slice(0, n - 1) + '\u2026' : x);
+        if (s === 'att') return d.ask && d.ask.text ? cut(String(d.ask.text), 90) : 'Waiting for your answer';
+        if (s === 'fail') return 'Failed' + (d.attempt ? ' \u00b7 ' + d.attempt : '');
+        if (s === 'budget') return d.spend ? d.spend.text : 'Spend is over the cap';
+        if (s === 'run') {
+          const bits = [];
+          if (d.step) {
+            const at = TRACK_STEPS.findIndex((x) => x[0] === d.step);
+            if (at >= 0) bits.push('Step ' + (at + 1) + ' of ' + TRACK_STEPS.length + ': ' + TRACK_STEPS[at][1]);
+          }
+          if (d.attempt) bits.push(d.attempt);
+          if (d.spend) bits.push(d.spend.text);
+          return bits.join(' \u00b7 ') || 'Worker is on it';
+        }
+        if (s === 'rev') return d.pr ? 'Pull request open' : 'Being reviewed';
+        if (s === 'ready') return 'Next in line';
+        if (s === 'wait') return 'Waits for ' + d.waits.join(', ');
+        if (s === 'plan') return d.writer ? cut(d.writer, 60) : d.status === 'designing' ? 'Design in progress' : 'Planner is writing the spec';
+        if (s === 'pause') return 'Paused';
+        if (s === 'draft') return 'Not planned yet';
+        return d.doneAt ? 'Done ' + String(d.doneAt).slice(0, 10) : 'Done';
+      }
+      function zEl(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      function zIcon(id, style) {
+        const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        s.setAttribute('class', 'z-i');
+        s.setAttribute('aria-hidden', 'true');
+        if (style) s.setAttribute('style', style);
+        const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        u.setAttribute('href', '#zi-' + id);
+        s.append(u);
+        return s;
+      }
+      function zChip(d, s) {
+        const [label, k] = Z_STATE[s];
+        const c = zEl('span', 'z-sc z-s-' + k);
+        c.append(document.createElement('i'), document.createTextNode(label));
+        return c;
+      }
+      function zOpen(d) {
+        if (d.project) window.wvOpenForeign(d.project, d.projectRaw);
+        else openTicketDrawer(d.id);
+      }
+      function zBind(el, d) {
+        el.addEventListener('click', () => zOpen(d));
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            zOpen(d);
+          }
+        });
+      }
+      function zCard(d) {
+        const s = d.zs;
+        const art = zEl('article', 'z-tk2 z-s-' + s);
+        art.tabIndex = 0;
+        art.setAttribute('data-ticket', d.id);
+        art.setAttribute('data-st', s);
+        art.setAttribute('data-status', d.status);
+        const hd = zEl('header');
+        hd.append(zEl('span', 'z-id', d.projectRaw || d.id));
+        if (d.project) hd.append(zEl('span', 'z-chip', d.project));
+        const sp = zEl('span');
+        sp.style.marginLeft = 'auto';
+        hd.append(sp, zChip(d, s));
+        art.append(hd, zEl('h4', '', d.title || d.id), zEl('p', 'z-ctx', zCtx(d, s)));
+        if (s === 'run' && d.step) {
+          const at = TRACK_STEPS.findIndex((x) => x[0] === d.step);
+          if (at >= 0) {
+            const p = zEl('div', 'z-prg');
+            p.setAttribute('role', 'img');
+            p.setAttribute('aria-label', 'Step ' + (at + 1) + ' of ' + TRACK_STEPS.length);
+            const b = document.createElement('b');
+            b.style.width = Math.round(((at + 1) / TRACK_STEPS.length) * 100) + '%';
+            p.append(b);
+            art.append(p);
+          }
+        }
+        zBind(art, d);
+        return art;
+      }
+      function zRow(d, inSplit) {
+        const s = d.zs;
+        const r = zEl('div', 'z-rw z-s-' + s);
+        r.tabIndex = 0;
+        r.setAttribute('data-ticket', d.id);
+        r.setAttribute('data-st', s);
+        r.append(zEl('i', 'z-shape'), zEl('span', 'z-id', d.projectRaw || d.id), zEl('span', 'z-t', d.title || d.id));
+        r.append(inSplit ? zEl('span') : zEl('span', 'z-chip', d.project || ''));
+        r.append(zEl('span', 'z-ctx', zCtx(d, s)), zChip(d, s));
+        const go = zEl('button', 'z-btn z-sm z-ghost');
+        go.type = 'button';
+        go.setAttribute('aria-label', 'Open ticket ' + d.id);
+        go.append(zIcon('chev', 'transform:rotate(-90deg)'));
+        r.append(go);
+        zBind(r, d);
+        return r;
+      }
+      function zGroup(g, items, inSplit, key) {
+        const sec = zEl('section', 'z-gp z-s-' + g.c);
+        const folded = Object.prototype.hasOwnProperty.call(ZB.fold, key) ? !!ZB.fold[key] : g.key === 'done';
+        if (folded) sec.classList.add('z-fold');
+        const gh = zEl('button', 'z-gh');
+        gh.type = 'button';
+        gh.setAttribute('aria-expanded', folded ? 'false' : 'true');
+        gh.append(zEl('i', 'z-shape'), zEl('span', '', g.name), zEl('span', 'z-ct', String(items.length)), zIcon('chev'));
+        gh.addEventListener('click', () => {
+          const f = sec.classList.toggle('z-fold');
+          ZB.fold[key] = f;
+          ZB.saveFold();
+          gh.setAttribute('aria-expanded', f ? 'false' : 'true');
+        });
+        const gb = zEl('div', 'z-gb');
+        const cap = g.key === 'done' && !ZB.doneAll ? 40 : 1e9;
+        items.slice(0, cap).forEach((d) => gb.append(zRow(d, inSplit)));
+        if (items.length > cap) {
+          const more = zEl('button', 'z-btn z-sm z-ghost', 'Show all ' + items.length);
+          more.type = 'button';
+          more.style.margin = '6px 10px';
+          more.addEventListener('click', () => {
+            ZB.doneAll = true;
+            zPaint();
+          });
+          gb.append(more);
+        }
+        sec.append(gh, gb);
+        return sec;
+      }
+      function zVisible() {
+        const q = boardUi.filter;
+        const sel = ZB.sel();
+        return ZB.infos.filter(
+          (d) =>
+            (!sel || sel.has(d.project)) &&
+            (q === '' || d.id.toLowerCase().includes(q) || d.title.toLowerCase().includes(q) || (d.project || '').toLowerCase().includes(q)) &&
+            facetOk(d.status, d.prio, d.needsYou, d.paused),
+        );
+      }
+      function zSort(a, b) {
+        const pr = (p) => (p === 'P0' ? 0 : p === 'P2' ? 2 : 1);
+        const n = (d) => parseInt(String(d.projectRaw || d.id).replace(/\D/g, ''), 10) || 0;
+        return pr(a.prio) - pr(b.prio) || n(b) - n(a) || a.idx - b.idx;
+      }
+      function zByStatus(list) {
+        return Z_GROUPS.map((g) => ({ g, items: list.filter((d) => g.of.includes(d.zs)).sort(zSort) })).filter((x) => x.items.length);
+      }
+      function zPaint() {
+        const root = document.getElementById('bd-root');
+        if (!root) return;
+        const list = zVisible();
+        const loaded = !!window.wvProjectsLoaded;
+        const frag = document.createDocumentFragment();
+        if (!loaded) {
+          frag.append(zEl('div', 'z-panelbox', ''));
+          frag.firstChild.append(zEl('div', 'z-bd', 'Loading tickets\u2026'));
+        } else if (!list.length) {
+          const e = zEl('div', 'z-panelbox');
+          const b = zEl('div', 'z-bd');
+          b.append(zEl('p', 'z-muted', ZB.infos.length ? 'No ticket matches the current projects and filters.' : 'No tickets yet.'));
+          e.append(b);
+          frag.append(e);
+        } else if (ZB.layout === 'cols') {
+          const line = zEl('div', 'z-line');
+          Z_COLS.forEach((c) => {
+            const items = list.filter((d) => c.of.includes(d.zs)).sort(zSort);
+            const col = zEl('div', 'z-col');
+            const h3 = zEl('h3', '', c.name);
+            h3.append(zEl('span', 'z-ct', String(items.length)));
+            const cs = zEl('div', 'z-cs');
+            const cap = c.name === 'Done' && !ZB.doneAll ? 25 : 1e9;
+            items.slice(0, cap).forEach((d) => cs.append(zCard(d)));
+            if (!items.length) cs.append(zEl('p', 'z-muted', 'Nothing here'));
+            if (items.length > cap) {
+              const more = zEl('button', 'z-btn z-sm z-ghost', 'Show all ' + items.length);
+              more.type = 'button';
+              more.addEventListener('click', () => {
+                ZB.doneAll = true;
+                zPaint();
+              });
+              cs.append(more);
+            }
+            col.append(h3, cs);
+            line.append(col);
+          });
+          frag.append(line);
+        } else {
+          const build = (sub, inSplit, pfx) => {
+            const box = zEl('div');
+            if (ZB.group === 'project' && !inSplit) {
+              const names = Array.from(new Set(sub.map((d) => d.project || ''))).sort();
+              names.forEach((n) => {
+                const part = sub.filter((d) => (d.project || '') === n);
+                box.append(zGroup({ key: 'p', name: n || 'No project', c: 'ready', of: [] }, part.sort(zSort), false, 'pj:' + n));
+              });
+            } else if (ZB.group === 'none') {
+              box.append(zGroup({ key: 'all', name: 'All tickets', c: 'ready', of: [] }, sub.slice().sort(zSort), inSplit, pfx + 'all'));
+            } else {
+              zByStatus(sub).forEach((x) => box.append(zGroup(x.g, x.items, inSplit, pfx + x.g.key)));
+            }
+            return box;
+          };
+          if (ZB.layout === 'list') {
+            const p = zEl('div');
+            p.append(build(list, false, ''));
+            frag.append(p);
+          } else {
+            const wrap = zEl('div', 'z-split2');
+            Array.from(new Set(list.map((d) => d.project || '')))
+              .sort()
+              .forEach((n) => {
+                const sub = list.filter((d) => (d.project || '') === n);
+                const box = zEl('section', 'z-panelbox z-pp');
+                const hd = zEl('header');
+                const h2 = zEl('h2', 'z-sec', n || 'No project');
+                h2.style.fontSize = '15px';
+                const g = (window.wvProjectList || []).find((p) => p.name === n);
+                hd.append(h2);
+                if (g && g.group) hd.append(zEl('span', 'z-chip', g.group));
+                hd.append(zEl('span', 'z-sp'), zEl('span', 'z-muted', sub.length + (sub.length === 1 ? ' ticket' : ' tickets')));
+                const bd = zEl('div', 'z-bd2');
+                bd.append(build(sub, true, 'sp:' + n + ':'));
+                box.append(hd, bd);
+                wrap.append(box);
+              });
+            frag.append(wrap);
+          }
+        }
+        root.textContent = '';
+        root.append(frag);
+        const projects = new Set(list.map((d) => d.project));
+        setText($('#bd-showing'), list.length + (list.length === 1 ? ' ticket' : ' tickets') + ' \u00b7 ' + projects.size + (projects.size === 1 ? ' project' : ' projects'));
+        zChips();
+        zSyncBar();
+      }
+      function zSyncBar() {
+        $$('#bd-layout [data-bv]').forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-bv') === ZB.layout ? 'true' : 'false'));
+        const g = $('#bd-group');
+        if (g) {
+          g.value = ZB.group;
+          g.disabled = ZB.layout === 'cols';
+          g.title = ZB.layout === 'cols' ? 'Columns are always grouped by status' : '';
+        }
+      }
+      function zProjectNames() {
+        const list = (window.wvProjectList || []).slice();
+        const names = list.map((p) => p.name);
+        ZB.infos.forEach((d) => {
+          if (d.project && names.indexOf(d.project) < 0) list.push({ name: d.project, group: '', count: 0 });
+        });
+        return list;
+      }
+      function zChips() {
+        const box = $('#bd-chips');
+        if (!box) return;
+        const sel = ZB.sel();
+        box.textContent = '';
+        const names = sel ? Array.from(sel) : null;
+        const total = zProjectNames().length;
+        setText($('#bd-pm-count'), String(names ? names.length : total));
+        if (!names) {
+          box.append(zEl('span', 'z-chip z-gold', 'All projects'));
+        } else {
+          names.slice(0, 6).forEach((n) => {
+            const c = zEl('span', 'z-chip z-gold', n + ' ');
+            const x = zEl('button');
+            x.type = 'button';
+            x.setAttribute('aria-label', 'Remove ' + n);
+            x.append(zIcon('x', 'width:10px;height:10px'));
+            x.addEventListener('click', () => {
+              const next = new Set(names);
+              next.delete(n);
+              ZB.setSel(next);
+              zPaint();
+              zFillMenu();
+            });
+            c.append(x);
+            box.append(c);
+          });
+          if (names.length > 6) box.append(zEl('span', 'z-chip', '+' + (names.length - 6)));
+          if (!names.length) box.append(zEl('span', 'z-chip', 'No project selected'));
+        }
+      }
+      function zFillMenu() {
+        const menu = $('#bd-pm-list');
+        if (!menu) return;
+        const q = (($('#bd-pm-q') || {}).value || '').trim().toLowerCase();
+        const sel = ZB.sel();
+        const list = zProjectNames().filter((p) => !q || p.name.toLowerCase().includes(q));
+        const groups = {};
+        list.forEach((p) => {
+          const g = p.group && p.group !== 'Other' ? p.group : 'Other';
+          (groups[g] = groups[g] || []).push(p);
+        });
+        menu.textContent = '';
+        Object.keys(groups)
+          .sort((a, b) => (a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b)))
+          .forEach((g) => {
+            const gh = zEl('div', 'z-pk-g', g + ' ');
+            const all = zEl('button', 'z-lnk', 'select all');
+            all.type = 'button';
+            all.addEventListener('click', () => {
+              const base = new Set(sel || zProjectNames().map((p) => p.name));
+              groups[g].forEach((p) => base.add(p.name));
+              ZB.setSel(base);
+              zPaint();
+              zFillMenu();
+            });
+            gh.append(all);
+            menu.append(gh);
+            groups[g].forEach((p) => {
+              const lb = zEl('label', 'z-ck');
+              const cb = document.createElement('input');
+              cb.type = 'checkbox';
+              cb.checked = !sel || sel.has(p.name);
+              cb.addEventListener('change', () => {
+                const base = new Set(ZB.sel() || zProjectNames().map((x) => x.name));
+                if (cb.checked) base.add(p.name);
+                else base.delete(p.name);
+                ZB.setSel(base.size === zProjectNames().length ? null : base);
+                zPaint();
+                setText($('#bd-pm-n'), (ZB.sel() ? ZB.sel().size : zProjectNames().length) + ' selected');
+              });
+              lb.append(cb, zEl('span', '', p.name + (p.count ? ' (' + p.count + ')' : '')));
+              menu.append(lb);
+            });
+          });
+        setText($('#bd-pm-n'), (sel ? sel.size : zProjectNames().length) + ' selected');
+      }
+      function zAndon() {
+        const s = $('#appbar-text');
+        setText($('#bd-a-worker'), s ? s.textContent : '');
+        const rt = $('#rt-head');
+        setText($('#bd-a-router'), rt && rt.textContent && rt.textContent !== 'checking\u2026' ? rt.textContent : 'not reporting');
+        const c = $('#stat-total-cost');
+        setText($('#bd-a-spend'), c ? c.textContent : '\u2013');
+      }
+      function wireZBoard() {
+        $$('#bd-layout [data-bv]').forEach((b) =>
+          b.addEventListener('click', () => {
+            ZB.layout = b.getAttribute('data-bv');
+            safeStorageSet('wv_board_layout', ZB.layout);
+            zPaint();
+          }),
+        );
+        const g = $('#bd-group');
+        if (g)
+          g.addEventListener('change', () => {
+            ZB.group = g.value;
+            safeStorageSet('wv_board_group', ZB.group);
+            zPaint();
+          });
+        const q = $('#bd-pm-q');
+        if (q) q.addEventListener('input', zFillMenu);
+        const pm = $('#bd-pm');
+        if (pm) pm.addEventListener('toggle', () => pm.open && zFillMenu());
+        const clr = $('#bd-pm-clear');
+        if (clr)
+          clr.addEventListener('click', () => {
+            ZB.setSel(new Set());
+            zPaint();
+            zFillMenu();
+          });
+        const allb = $('#bd-pm-all');
+        if (allb)
+          allb.addEventListener('click', () => {
+            ZB.setSel(null);
+            zPaint();
+            zFillMenu();
+          });
+        const done = $('#bd-pm-done');
+        if (done)
+          done.addEventListener('click', () => {
+            if (pm) pm.open = false;
+          });
+        const add = $('#bd-chip-add');
+        if (add)
+          add.addEventListener('click', () => {
+            if (pm) {
+              pm.open = true;
+              const qi = $('#bd-pm-q');
+              if (qi) qi.focus();
+            }
+          });
+        document.addEventListener('mousedown', (e) => {
+          if (pm && pm.open && !pm.contains(e.target)) pm.open = false;
+        });
+        zChips();
+        zSyncBar();
+      }
+
+      function renderLanes(agentRows) {
+        const agentByNum = {};
+        agentRows.forEach((r) => {
+          if (r.num && !agentByNum[r.num] && r.cls !== 'completed') agentByNum[r.num] = r;
+        });
+        prUrlByTicket = {};
+        (stateData.workers || []).forEach((w) => {
+          const wt = String(w.ticket || '');
+          if (!wt || !w.prUrl) return;
+          prUrlByTicket[wt] = String(w.prUrl);
+        });
+        const all = window.wvAllTickets ? window.wvAllTickets([]) : stateData.tickets || [];
+        const infos = [];
+        all.forEach((t, idx) => {
+          const d = cardInfo(t, agentByNum);
+          d.idx = idx;
+          if (t.wvProject) {
+            d.project = t.wvProject;
+            d.projectRaw = t.wvRaw;
+          }
+          d.zs = zState(d);
+          d.stage = stageOfCard(d);
+          infos.push(d);
+        });
+        STAGES.forEach((st) => {
+          stageLampNow[st] = stageLamp(
+            st,
+            infos.filter((d) => d.stage === st),
+          );
+        });
+        boardUi.infos = infos.map((d) => ({ d, st: d.stage }));
+        const sig = JSON.stringify([infos.map((d) => [d.id, d.zs, d.title, d.step, d.attempt, d.pr, d.ask && d.ask.text, d.waits]), !!window.wvProjectsLoaded, boardUi.filter, ZB.layout, ZB.group, ZB.doneAll]) + String(ZB.sel() ? Array.from(ZB.sel()) : '*') + facetCount();
+        ZB.infos = infos;
+        if (changed('zboard', sig)) withFocusKept(document.getElementById('bd-root'), zPaint);
+        zAndon();
+        syncFilterBadge();
+      }
+      function jumpToStage(stage) {
+        switchMainTab('kanban');
+        const g = { draft: 'plan', plan: 'plan', design: 'plan', todo: 'ready', building: 'run', review: 'rev', deliver: 'rev', done: 'done' }[stage];
+        if (g) {
+          delete ZB.fold['__x'];
+          const hdr = Array.from(document.querySelectorAll('#bd-root .z-gp')).find((s) => s.classList.contains('z-s-' + ({ plan: 'plan', ready: 'ready', run: 'run', rev: 'rev', done: 'done' }[g])));
+          if (hdr) hdr.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+      }
+      function applyStageState() {}
+      function toggleStage() {}
+      function syncDraggable() {}
+      function updateGridFade() {}
+      function applyBoardFilter() {
+        syncFilterBadge();
+        zPaint();
+      }
+      function renderBoardList() {}
+      function setBoardView() {}
+      function renderStations(callCount) {
+        const strip = $('#bd-a-need');
+        if (strip) setText(strip, callCount + (callCount === 1 ? ' ticket' : ' tickets'));
+      }

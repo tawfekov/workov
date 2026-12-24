@@ -1,0 +1,44 @@
+name: checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install the app's packages
+        run: cd app && npm ci --no-audit --no-fund
+      - name: Install the picture library the evidence sheets use
+        run: python -m pip install --quiet pillow
+      - name: Tests
+        run: |
+          fails=0
+          for t in tests/test_*.py; do echo "::group::$t"; python -m unittest -v "tests.$(basename "$t" .py)" || { fails=1; echo "::error::$t"; }; echo "::endgroup::"; done
+          for t in tests/test_*.cjs; do echo "::group::$t"; node "$t" || { fails=1; echo "::error::$t"; }; echo "::endgroup::"; done
+          exit $fails
+      - name: Headless hub (no screen, no desktop app)
+        run: node tests/headless.cjs
+      - name: Package the desktop app
+        run: |
+          cd app && node make-icon.js
+          case "$RUNNER_OS" in
+            Linux) npx electron-builder --linux dir --publish never ;;
+            macOS) npx electron-builder --mac dir --publish never ;;
+            Windows) npx electron-builder --win dir --publish never ;;
+          esac
+          ls dist-installer

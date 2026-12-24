@@ -1,0 +1,20 @@
+      <section id="tab-projects" class="tab-content" aria-labelledby="h-projects">
+        <div class="z-pg"><div class="z-pg-in">
+          <div class="z-p-head">
+            <h1 id="h-projects">Projects</h1>
+            <span id="projects-worker" class="z-chip" aria-live="polite">worker free</span>
+            <div class="z-p-stats" id="pj-stats" aria-label="Totals"></div>
+          </div>
+          <div class="z-p-tools">
+            <label class="z-search"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Search projects</span><input id="pj-q" placeholder="Search projects and tickets…" autocomplete="off"></label>
+            <div class="z-filters" id="pj-filters" role="group" aria-label="Filter">
+              <button type="button" data-f="all" aria-pressed="true">All</button><button type="button" data-f="need" aria-pressed="false">Needs you</button><button type="button" data-f="build" aria-pressed="false">Building</button><button type="button" data-f="review" aria-pressed="false">In review</button><button type="button" data-f="on" aria-pressed="false">Fleet on</button><button type="button" data-f="empty" aria-pressed="false">No tickets</button>
+            </div>
+            <span class="z-muted" style="margin-left:auto">Group by</span>
+            <select class="z-grp" id="pj-group" aria-label="Group by"><option value="group">Group</option><option value="status">Status</option><option value="none">None</option></select>
+            <span id="projects-add" hidden><button type="button" class="z-btn z-pri" id="projects-add-btn"><svg class="z-i" aria-hidden="true"><use href="#zi-plus"/></svg>Add project</button></span>
+          </div>
+          <p id="projects-msg" class="z-muted" role="status" style="margin:0 0 8px"></p>
+          <div id="projects-board" aria-live="polite"></div>
+        </div></div>
+      </section>

@@ -1,0 +1,50 @@
+      // Quick buttons of a card or row (Dispatch, Retry, Resume, Pause, Review...): the same actions the server offers in the drawer.
+      function zQuick(d) {
+        const all = Array.isArray(d.actions) ? d.actions : [];
+        const simple = all.filter((a) => a && a.op && !a.type && !a.disabled);
+        simple.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
+        const rev = all.find((a) => a && a.type === 'review-menu');
+        const btns = simple.slice(0, rev ? 1 : 2);
+        if (!btns.length && !rev) return null;
+        const w = zEl('span', 'z-qa');
+        w.addEventListener('click', (e) => e.stopPropagation());
+        w.addEventListener('keydown', (e) => e.stopPropagation());
+        btns.forEach((a) => {
+          const b = zEl('button', 'z-btn z-sm' + (a.primary ? ' z-pri' : ''), a.label);
+          b.type = 'button';
+          b.title = a.hint || a.why || a.label;
+          b.setAttribute('aria-label', a.label + ' ticket ' + d.id);
+          b.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!isAuthed()) return openAuthModal();
+            b.disabled = true;
+            await wvStageAct(d.id, a.op, a.choice ? { choice: a.choice } : {});
+            if (b.isConnected) b.disabled = false;
+          });
+          w.append(b);
+        });
+        if (rev) w.append(buildReviewMenu(d, rev));
+        return w;
+      }
+      // One button for a whole group: Dispatch all (Ready / Todo) or Retry all (Failed), after a confirm.
+      function zBulk(g, items) {
+        const op = g.key === 'ready' || g.key === 'todo' ? 'dispatch' : g.key === 'failed' ? 'retry' : '';
+        if (!op) return null;
+        const targets = items.filter((d) => (Array.isArray(d.actions) ? d.actions : []).some((a) => a && a.op === op && !a.type && !a.disabled));
+        if (targets.length < 2) return null;
+        const word = op === 'dispatch' ? 'Dispatch' : 'Retry';
+        const bar = zEl('div', 'z-bulk');
+        const b = zEl('button', 'z-btn z-sm', word + ' all ' + targets.length);
+        b.type = 'button';
+        b.title = word + ' every ticket in this group that allows it';
+        b.addEventListener('click', async () => {
+          if (!isAuthed()) return openAuthModal();
+          const ok = await confirmDialog(word + ' ' + targets.length + ' tickets?\n\n' + targets.slice(0, 8).map((d) => d.id + '  ' + (d.title || '')).join('\n') + (targets.length > 8 ? '\n...and ' + (targets.length - 8) + ' more' : ''), { confirmLabel: word + ' all' });
+          if (!ok) return;
+          b.disabled = true;
+          for (const d of targets) await wvStageAct(d.id, op);
+          if (b.isConnected) b.disabled = false;
+        });
+        bar.append(b);
+        return bar;
+      }

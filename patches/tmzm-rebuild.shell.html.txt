@@ -1,0 +1,25 @@
+    <header class="z-top" id="z-top">
+      <span class="z-brand"><i>{</i> Workov <i>}</i></span>
+      <span id="project-name" class="project-name" hidden></span><span id="preset-badge" hidden>hybrid-bridge</span>
+      <nav id="views" class="z-nav" aria-label="Main">
+        <button type="button" class="tab-btn active" data-tab="kanban" aria-current="page"><span class="lbl">Board <span id="board-count" class="n" hidden></span></span></button>
+        <button type="button" class="tab-btn" data-tab="projects"><span class="lbl">Projects</span></button>
+        <button type="button" class="tab-btn" data-tab="chat" id="tab-chat-btn" hidden><span class="lbl">Chat</span></button>
+        <button type="button" class="tab-btn" data-tab="providers"><span class="lbl">Providers</span></button>
+        <button type="button" class="tab-btn" data-tab="telemetry"><span class="lbl">Telemetry</span></button>
+        <button type="button" class="tab-btn" data-tab="more" id="more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="views-more"><span class="lbl">More</span></button>
+        <div id="views-more" class="z-more-menu" role="menu" aria-label="More views" hidden>
+          <button type="button" class="tab-btn" data-tab="ring"><span class="lbl">Ring</span></button>
+          <button type="button" class="tab-btn" data-tab="graph"><span class="lbl">Graph</span></button>
+          <button type="button" class="tab-btn" data-tab="ports"><span class="lbl">Ports</span></button>
+          <button type="button" class="tab-btn" data-tab="audit"><span class="lbl">Audit</span></button>
+          <button type="button" class="tab-btn" data-tab="office"><span class="lbl">Office</span></button>
+        </div>
+      </nav>
+      <span class="z-sp"></span>
+      <span id="appbar-status" class="z-lamp"><span class="lamp off" id="appbar-lamp" aria-hidden="true"></span><span id="appbar-text">Connecting…</span></span>
+      <div class="z-acts" id="acts-wide">
+        <button type="button" id="wv-pause-btn" class="z-btn z-sm" title="Pause every worker; Resume all continues where it stopped">Pause all</button>
+        <button type="button" id="system-btn" class="z-btn z-sm z-ghost" aria-haspopup="dialog" aria-controls="system-panel" aria-label="System"><svg class="z-i" aria-hidden="true"><use href="#zi-gear"/></svg><span class="lbl">System</span></button>
+      </div>
+    </header>

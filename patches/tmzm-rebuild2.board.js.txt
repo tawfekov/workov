@@ -1,0 +1,521 @@
+      // ===== tmzm-rebuild2: the board (every project by default, grouped + collapsible columns, permission state, per-day spend) =====
+      // the board counts as loaded only once the ticket state arrived (the project list answers first and would show "No tickets yet.")
+      (function () { let cur = ZB.infos || []; Object.defineProperty(ZB, 'infos', { configurable: true, get() { return cur; }, set(v) { cur = v; window.wvBoardState = true; } }); })();
+      setTimeout(function () { if (!window.wvBoardState && typeof zPaint === 'function') zPaint(); }, 0);
+      ZB.cgroup = ['group', 'project', 'status', 'none'].includes(safeStorageGet('wv_board_cgroup')) ? safeStorageGet('wv_board_cgroup') : 'group';
+      ZB.group = ['group', 'project', 'status', 'none'].includes(safeStorageGet('wv_board_group')) ? safeStorageGet('wv_board_group') : 'group';
+      // the workspace project group a ticket's project belongs to
+      function zGrpOf(d) {
+        const p = (window.wvProjectList || []).find((x) => x.name === d.project);
+        return (p && p.group) || 'No group';
+      }
+      function zFoldGet(key, dflt) {
+        return Object.prototype.hasOwnProperty.call(ZB.fold, key) ? !!ZB.fold[key] : dflt;
+      }
+      function zFoldSet(key, v) {
+        ZB.fold[key] = !!v;
+        ZB.saveFold();
+      }
+      // a permission request names the worktree it runs in (<project>-tickets/<NNN>-slug); that is how a ticket gets the Permission state
+      function zPermFor(d) {
+        const reqs = window.wvPermReqs || [];
+        if (!reqs.length || d.status === 'done') return null;
+        const raw = String(d.projectRaw || d.id).replace(/^.*?-/, '');
+        const num = String(parseInt(raw.replace(/\D/g, ''), 10) || '');
+        if (!num || num === '0') return null;
+        const proj = (window.wvProjectList || []).find((p) => p.name === d.project);
+        const norm = (s) => String(s || '').replace(/\\/g, '/').toLowerCase();
+        for (const r of reqs) {
+          const cwd = norm(r.cwd);
+          const m = /\/(\d{2,4})-[^/]*\/?$/.exec(cwd) || /\/(\d{2,4})-[^/]*\//.exec(cwd);
+          const a = /(?:^|[^\d])(\d{2,4})(?:[^\d]|$)/.exec(String(r.agent || ''));
+          const got = m ? String(parseInt(m[1], 10)) : null;
+          if (got !== num && !(a && !m && String(parseInt(a[1], 10)) === num)) continue;
+          if (m && proj && proj.root) {
+            const root = norm(proj.root).replace(/\/$/, '');
+            if (cwd.indexOf(root + '-tickets/') !== 0 && cwd.indexOf(root + '-') !== 0 && cwd.indexOf(root + '/') !== 0) continue;
+          } else if (m && !proj && d.project) continue;
+          return r;
+        }
+        return null;
+      }
+      window.zPermSync = function () {
+        if (!ZB.infos || !ZB.infos.length) return;
+        let any = false;
+        ZB.infos.forEach((d) => {
+          const p = zPermFor(d);
+          if ((p && p.id) !== (d.permReq && d.permReq.id)) any = true;
+          d.permReq = p;
+          d.zs = zState(d);
+        });
+        if (any) zPaint();
+      };
+      function zColCard(d, byProject) {
+        const c = zCard(d);
+        if (byProject) {
+          const ch = c.querySelector('header .z-chip');
+          if (ch) ch.remove();
+        }
+        return c;
+      }
+      function zFoldBtn(cls, key, dflt, labelEls, sec) {
+        const b = zEl('button', cls);
+        b.type = 'button';
+        const f = zFoldGet(key, dflt);
+        if (f) sec.classList.add('z-fold');
+        b.setAttribute('aria-expanded', f ? 'false' : 'true');
+        labelEls.forEach((e) => b.append(e));
+        b.append(zIcon('chev'));
+        b.addEventListener('click', () => {
+          const nf = sec.classList.toggle('z-fold');
+          zFoldSet(key, nf);
+          b.setAttribute('aria-expanded', nf ? 'false' : 'true');
+          const line = sec.closest('.z-line');
+          if (line) zColTracks(line);
+        });
+        return b;
+      }
+      function zColTracks(line) {
+        line.style.gridTemplateColumns = Array.from(line.children)
+          .map((c) => (c.classList.contains('z-fold') ? 'minmax(190px,.5fr)' : 'minmax(220px,1fr)'))
+          .join(' ');
+      }
+      function zColumn(c, list) {
+        const subOf = c.sub || ((d) => d.zs);
+        const subList = c.subs || c.of.map((k) => [k, Z_STATE[k][0]]);
+        const subIx = (k) => subList.findIndex((x) => x[0] === k);
+        const items = list.filter((d) => c.of.includes(d.zs)).sort(zSort);
+        if (c.subs) items.sort((a, b) => subIx(subOf(a)) - subIx(subOf(b)));
+        const isDone = c.name === 'Done';
+        const col = zEl('section', 'z-col');
+        col.setAttribute('data-col', c.name);
+        const h3 = zEl('h3');
+        h3.append(zFoldBtn('z-ch', 'col:' + c.name, isDone, [zEl('span', 'z-cn', c.name), zEl('span', 'z-ct', String(items.length))], col));
+        const cs = zEl('div', 'z-cs');
+        const cap = isDone && !ZB.doneAll ? 25 : 1e9;
+        const shown = items.slice(0, cap);
+        if (!items.length) cs.append(zEl('p', 'z-muted z-none', 'Nothing here'));
+        else if (ZB.cgroup === 'none') shown.forEach((d) => cs.append(zColCard(d, false)));
+        else if (ZB.cgroup === 'group') {
+          // project group > exact status (in the column's own status order); the columns themselves never change
+          const names = [];
+          shown.forEach((d) => {
+            const n = zGrpOf(d);
+            if (names.indexOf(n) < 0) names.push(n);
+          });
+          names.sort((a, b) => a.localeCompare(b)).forEach((n) => {
+            const part = shown.filter((d) => zGrpOf(d) === n);
+            const total = items.filter((d) => zGrpOf(d) === n).length;
+            const g = zEl('section', 'z-cg');
+            const gb = zEl('div', 'z-cgb');
+            const sts = subList.filter((x) => part.some((d) => subOf(d) === x[0]));
+            sts.forEach((x) => {
+              const st = x[0];
+              const sub = part.filter((d) => subOf(d) === st);
+              if (sts.length < 2 && !c.subs) return sub.forEach((d) => gb.append(zColCard(d, false)));
+              const sg = zEl('section', 'z-cg z-cg2');
+              const sb = zEl('div', 'z-cgb');
+              sub.forEach((d) => sb.append(zColCard(d, false)));
+              sg.append(zFoldBtn('z-cgh z-cgh2', 'cs:' + c.name + ':' + n + ':' + st, false, [zEl('span', 'z-cgn', x[1]), zEl('span', 'z-ct', String(items.filter((d) => zGrpOf(d) === n && subOf(d) === st).length))], sg), sb);
+              gb.append(sg);
+            });
+            g.append(zFoldBtn('z-cgh', 'cg:' + c.name + ':group:' + n, isDone, [zEl('span', 'z-cgn', n), zEl('span', 'z-ct', String(total))], g), gb);
+            cs.append(g);
+          });
+        }
+        else {
+          const by = ZB.cgroup === 'project' ? (d) => d.project || 'No project' : c.subs ? (d) => subList[subIx(subOf(d))][1] : (d) => Z_STATE[d.zs][0];
+          const names = [];
+          shown.forEach((d) => {
+            const n = by(d);
+            if (names.indexOf(n) < 0) names.push(n);
+          });
+          if (ZB.cgroup === 'status' && names.length < 2 && !c.subs) shown.forEach((d) => cs.append(zColCard(d, false)));
+          else
+            names.sort(c.subs && ZB.cgroup === 'status' ? (a, b) => subList.findIndex((x) => x[1] === a) - subList.findIndex((x) => x[1] === b) : (a, b) => a.localeCompare(b)).forEach((n) => {
+              const part = shown.filter((d) => by(d) === n);
+              const total = items.filter((d) => by(d) === n).length;
+              const g = zEl('section', 'z-cg');
+              const gb = zEl('div', 'z-cgb');
+              part.forEach((d) => gb.append(zColCard(d, ZB.cgroup === 'project')));
+              g.append(zFoldBtn('z-cgh', 'cg:' + c.name + ':' + ZB.cgroup + ':' + n, isDone, [zEl('span', 'z-cgn', n), zEl('span', 'z-ct', String(total))], g), gb);
+              cs.append(g);
+            });
+        }
+        if (items.length > cap) {
+          const more = zEl('button', 'z-btn z-sm z-ghost', 'Show all ' + items.length);
+          more.type = 'button';
+          more.addEventListener('click', () => {
+            ZB.doneAll = true;
+            zPaint();
+          });
+          cs.append(more);
+        }
+        col.append(h3, cs);
+        return col;
+      }
+      function zEmpty(msg, withAll) {
+        const e = zEl('div', 'z-panelbox');
+        const b = zEl('div', 'z-bd');
+        b.append(zEl('p', 'z-muted', msg));
+        if (withAll) {
+          const a = zEl('button', 'z-btn z-sm', 'Show all projects');
+          a.type = 'button';
+          a.addEventListener('click', () => {
+            ZB.setSel(null);
+            zPaint();
+            zFillMenu();
+          });
+          b.append(a);
+        }
+        e.append(b);
+        return e;
+      }
+      // loading state: the project list (/api/wv/projects) and the ticket state (/api/state) arrive separately; until both are here the board
+      // shows a skeleton, never 'No tickets yet.' and never a 0 count. A late answer repaints through zBoardRefresh / renderLanes.
+      function zSkel(msg) {
+        const box = zEl('div', 'z-panelbox z-skelbox');
+        box.setAttribute('role', 'status');
+        box.setAttribute('aria-busy', 'true');
+        const b = zEl('div', 'z-bd');
+        b.append(zEl('p', 'z-muted', msg));
+        for (let i = 0; i < 4; i++) b.append(zEl('div', 'z-skel'));
+        box.append(b);
+        return box;
+      }
+      setTimeout(function () {
+        window.wvBoardSlow = true;
+        if (!(window.wvProjectsLoaded && window.wvBoardState)) zPaint();
+      }, 12000);
+      window.zBoardRefresh = function () {
+        // a saved choice that names no loaded project (a project that was removed) falls back to every project; storage is not touched by an empty list
+        const s = ZB.sel();
+        const have = (window.wvProjectList || []).map((p) => p.name);
+        if (s && s.size && have.length && !Array.from(s).some((n) => have.indexOf(n) >= 0)) ZB.setSel(null);
+        zPaint();
+        zFillMenu();
+      };
+      function zPaint() {
+        const root = document.getElementById('bd-root');
+        if (!root) return;
+        const list = zVisible();
+        const loaded = !!window.wvProjectsLoaded && !!window.wvBoardState;
+        const frag = document.createDocumentFragment();
+        if (!loaded) frag.append(zSkel(window.wvBoardSlow ? 'Still loading tickets. The dashboard server is slow to answer.' : 'Loading tickets\u2026'));
+        else if (!list.length) {
+          const none = ZB.sel() && ZB.sel().size === 0;
+          frag.append(zEmpty(none ? 'No project is selected.' : ZB.infos.length ? 'No ticket matches the current projects and filters.' : 'No tickets yet.', !!ZB.sel()));
+        } else if (ZB.layout === 'cols') {
+          const line = zEl('div', 'z-line');
+          Z_COLS.forEach((c) => line.append(zColumn(c, list)));
+          zColTracks(line);
+          frag.append(line);
+        } else {
+          const build = (sub, inSplit, pfx) => {
+            const box = zEl('div');
+            if (ZB.group === 'group' && !inSplit) {
+              Array.from(new Set(sub.map(zGrpOf))).sort((a, b) => a.localeCompare(b)).forEach((n) => {
+                const part = sub.filter((d) => zGrpOf(d) === n);
+                const key = 'gr:' + n;
+                const sec = zEl('section', 'z-gp z-s-ready');
+                const folded = zFoldGet(key, false);
+                if (folded) sec.classList.add('z-fold');
+                const gh = zEl('button', 'z-gh');
+                gh.type = 'button';
+                gh.setAttribute('aria-expanded', folded ? 'false' : 'true');
+                gh.append(zEl('span', '', n), zEl('span', 'z-ct', String(part.length)), zIcon('chev'));
+                gh.addEventListener('click', () => {
+                  const f = sec.classList.toggle('z-fold');
+                  zFoldSet(key, f);
+                  gh.setAttribute('aria-expanded', f ? 'false' : 'true');
+                });
+                const gb = zEl('div', 'z-gb z-gb-nest');
+                zByStatus(part).forEach((x) => gb.append(zGroup(x.g, x.items, false, key + ':' + x.g.key)));
+                sec.append(gh, gb);
+                box.append(sec);
+              });
+            } else if (ZB.group === 'project' && !inSplit) {
+              const names = Array.from(new Set(sub.map((d) => d.project || ''))).sort();
+              names.forEach((n) => {
+                const part = sub.filter((d) => (d.project || '') === n);
+                box.append(zGroup({ key: 'p', name: n || 'No project', c: 'ready', of: [] }, part.sort(zSort), false, 'pj:' + n));
+              });
+            } else if (ZB.group === 'none') {
+              box.append(zGroup({ key: 'all', name: 'All tickets', c: 'ready', of: [] }, sub.slice().sort(zSort), inSplit, pfx + 'all'));
+            } else {
+              zByStatus(sub).forEach((x) => box.append(zGroup(x.g, x.items, inSplit, pfx + x.g.key)));
+            }
+            return box;
+          };
+          if (ZB.layout === 'list') {
+            const p = zEl('div');
+            p.append(build(list, false, ''));
+            frag.append(p);
+          } else {
+            const wrap = zEl('div', 'z-split2');
+            Array.from(new Set(list.map((d) => d.project || '')))
+              .sort()
+              .forEach((n) => {
+                const sub = list.filter((d) => (d.project || '') === n);
+                const box = zEl('section', 'z-panelbox z-pp');
+                const hd = zEl('header');
+                const h2 = zEl('h2', 'z-sec', n || 'No project');
+                const g = (window.wvProjectList || []).find((p) => p.name === n);
+                hd.append(h2);
+                if (g && g.group) hd.append(zEl('span', 'z-chip', g.group));
+                hd.append(zEl('span', 'z-sp'), zEl('span', 'z-muted', sub.length + (sub.length === 1 ? ' ticket' : ' tickets')));
+                const bd = zEl('div', 'z-bd2');
+                bd.append(build(sub, true, 'sp:' + n + ':'));
+                box.append(hd, bd);
+                wrap.append(box);
+              });
+            frag.append(wrap);
+          }
+        }
+        // keep the horizontal scroll of the columns across a repaint
+        const prev = root.querySelector('.z-line');
+        const sl = prev ? prev.scrollLeft : 0;
+        root.textContent = '';
+        root.append(frag);
+        const nl = root.querySelector('.z-line');
+        if (nl && sl) nl.scrollLeft = sl;
+        const projects = new Set(list.map((d) => d.project));
+        if (!loaded) setText($('#bd-showing'), '\u2013');
+        else setText($('#bd-showing'), list.length + (list.length === 1 ? ' ticket' : ' tickets') + ' \u00b7 ' + projects.size + (projects.size === 1 ? ' project' : ' projects'));
+        zChips();
+        zSyncBar();
+      }
+      function zSyncBar() {
+        $$('#bd-layout [data-bv]').forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-bv') === ZB.layout ? 'true' : 'false'));
+        const g = $('#bd-group');
+        if (g) {
+          if (!g.querySelector('option[value="group"]')) {
+            const o = document.createElement('option');
+            o.value = 'group';
+            o.textContent = 'Group + status';
+            g.insertBefore(o, g.firstChild);
+          }
+          g.value = ZB.layout === 'cols' ? ZB.cgroup : ZB.group;
+          g.disabled = false;
+          g.title = 'Group + status: project group, then exact status inside it. The columns keep their order; grouping only arranges cards inside them.';
+        }
+      }
+      function zProjectNames() {
+        const list = (window.wvProjectList || []).slice();
+        const names = list.map((p) => p.name);
+        ZB.infos.forEach((d) => {
+          if (d.project && names.indexOf(d.project) < 0) {
+            names.push(d.project);
+            list.push({ name: d.project, group: '', count: 0 });
+          }
+        });
+        return list;
+      }
+      function zChips() {
+        const box = $('#bd-chips');
+        if (!box) return;
+        const sel = ZB.sel();
+        box.textContent = '';
+        if (!window.wvProjectsLoaded) {
+          setText($('#bd-pm-count'), '\u2026');
+          box.append(zEl('span', 'z-chip z-wait', 'Loading projects\u2026'));
+          return;
+        }
+        const names = sel ? Array.from(sel) : null;
+        const total = zProjectNames().length;
+        if (!total && window.wvProjectsErr) {
+          setText($('#bd-pm-count'), '!');
+          box.append(zEl('span', 'z-chip', 'Projects unavailable'));
+          return;
+        }
+        setText($('#bd-pm-count'), names ? names.length + ' of ' + total : 'All (' + total + ')');
+        if (!names) {
+          box.append(zEl('span', 'z-chip z-gold', 'All projects (' + total + ')'));
+        } else {
+          names.slice(0, 6).forEach((n) => {
+            const c = zEl('span', 'z-chip z-gold', n + ' ');
+            const x = zEl('button');
+            x.type = 'button';
+            x.setAttribute('aria-label', 'Remove ' + n);
+            x.append(zIcon('x', 'width:10px;height:10px'));
+            x.addEventListener('click', () => {
+              const next = new Set(names);
+              next.delete(n);
+              ZB.setSel(next);
+              zPaint();
+              zFillMenu();
+            });
+            c.append(x);
+            box.append(c);
+          });
+          if (names.length > 6) box.append(zEl('span', 'z-chip', '+' + (names.length - 6)));
+          if (!names.length) box.append(zEl('span', 'z-chip', 'No project selected'));
+          const all = zEl('button', 'z-chip z-lnkchip', 'Select all');
+          all.type = 'button';
+          all.addEventListener('click', () => {
+            ZB.setSel(null);
+            zPaint();
+            zFillMenu();
+          });
+          box.append(all);
+        }
+      }
+      function zFillMenu() {
+        const menu = $('#bd-pm-list');
+        if (!menu) return;
+        if (!window.wvProjectsLoaded) {
+          menu.textContent = '';
+          menu.append(zEl('p', 'z-muted z-pk-none', 'Loading projects\u2026'));
+          setText($('#bd-pm-n'), '');
+          return;
+        }
+        const q = (($('#bd-pm-q') || {}).value || '').trim().toLowerCase();
+        const sel = ZB.sel();
+        const all = zProjectNames();
+        const list = all.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.group || '').toLowerCase().includes(q));
+        const groups = {};
+        list.forEach((p) => {
+          const g = p.group && p.group !== 'Other' ? p.group : 'Other';
+          (groups[g] = groups[g] || []).push(p);
+        });
+        const commit = (set) => {
+          if (!all.length) return;
+          ZB.setSel(set && set.size === all.length ? null : set);
+          zPaint();
+          zFillMenu();
+        };
+        menu.textContent = '';
+        Object.keys(groups)
+          .sort((a, b) => (a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b)))
+          .forEach((g) => {
+            const gh = zEl('div', 'z-pk-g', g + ' ');
+            const mk = (txt, on) => {
+              const b = zEl('button', 'z-lnk', txt);
+              b.type = 'button';
+              b.addEventListener('click', () => {
+                const base = new Set(ZB.sel() || all.map((p) => p.name));
+                groups[g].forEach((p) => (on ? base.add(p.name) : base.delete(p.name)));
+                commit(base);
+              });
+              return b;
+            };
+            gh.append(mk('select all', true), mk('clear', false));
+            menu.append(gh);
+            groups[g].forEach((p) => {
+              const lb = zEl('label', 'z-ck');
+              const cb = document.createElement('input');
+              cb.type = 'checkbox';
+              cb.checked = !sel || sel.has(p.name);
+              cb.addEventListener('change', () => {
+                const base = new Set(ZB.sel() || all.map((x) => x.name));
+                if (cb.checked) base.add(p.name);
+                else base.delete(p.name);
+                ZB.setSel(base.size === all.length ? null : base);
+                zPaint();
+                setText($('#bd-pm-n'), (ZB.sel() ? ZB.sel().size : all.length) + ' selected');
+              });
+              lb.append(cb, zEl('span', '', p.name + (p.count ? ' (' + p.count + ')' : '')));
+              menu.append(lb);
+            });
+          });
+        if (!list.length) menu.append(zEl('p', 'z-muted z-pk-none', 'No project matches.'));
+        setText($('#bd-pm-n'), (sel ? sel.size : all.length) + ' selected');
+      }
+      // spend of the day: /api/telemetry?window=today; when it cannot be read the cell says so and shows the all-time total
+      const zSpend = { at: 0, busy: false, today: null };
+      function zSpendLoad() {
+        if (zSpend.busy || Date.now() - zSpend.at < 90000) return;
+        zSpend.busy = true;
+        zSpend.at = Date.now();
+        fetch('/api/telemetry?window=today', { headers: getAuthHeaders() })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            zSpend.today = d && typeof d.totalCost === 'number' ? d.totalCost : null;
+          })
+          .catch(() => {
+            zSpend.today = null;
+          })
+          .finally(() => {
+            zSpend.busy = false;
+            zAndon();
+          });
+      }
+      function zAndon() {
+        const s = $('#appbar-text');
+        setText($('#bd-a-worker'), s ? s.textContent : '');
+        const rt = $('#rt-head');
+        setText($('#bd-a-router'), rt && rt.textContent && rt.textContent !== 'checking\u2026' ? rt.textContent : 'not reporting');
+        const out = $('#bd-a-spend');
+        if (!out) return;
+        const lbl = out.previousElementSibling;
+        if (zSpend.today != null) {
+          setText(lbl, 'Spent today');
+          setText(out, '$' + zSpend.today.toFixed(2) + ' est.');
+        } else {
+          const c = $('#stat-total-cost');
+          setText(lbl, zSpend.at ? 'Spent (all time)' : 'Spent today');
+          setText(out, c && c.textContent && c.textContent !== '\u2013' ? c.textContent : '\u2013');
+        }
+        zSpendLoad();
+      }
+      function wireZBoard() {
+        $$('#bd-layout [data-bv]').forEach((b) =>
+          b.addEventListener('click', () => {
+            ZB.layout = b.getAttribute('data-bv');
+            safeStorageSet('wv_board_layout', ZB.layout);
+            zPaint();
+          }),
+        );
+        const g = $('#bd-group');
+        if (g)
+          g.addEventListener('change', () => {
+            if (ZB.layout === 'cols') {
+              ZB.cgroup = g.value;
+              safeStorageSet('wv_board_cgroup', ZB.cgroup);
+            } else {
+              ZB.group = g.value;
+              safeStorageSet('wv_board_group', ZB.group);
+            }
+            zPaint();
+          });
+        const q = $('#bd-pm-q');
+        if (q) q.addEventListener('input', zFillMenu);
+        const pm = $('#bd-pm');
+        if (pm) pm.addEventListener('toggle', () => pm.open && zFillMenu());
+        const clr = $('#bd-pm-clear');
+        if (clr)
+          clr.addEventListener('click', () => {
+            if (!window.wvProjectsLoaded) return;
+            ZB.setSel(new Set());
+            zPaint();
+            zFillMenu();
+          });
+        const allb = $('#bd-pm-all');
+        if (allb)
+          allb.addEventListener('click', () => {
+            if (!window.wvProjectsLoaded) return;
+            ZB.setSel(null);
+            zPaint();
+            zFillMenu();
+          });
+        const done = $('#bd-pm-done');
+        if (done)
+          done.addEventListener('click', () => {
+            if (pm) pm.open = false;
+          });
+        const add = $('#bd-chip-add');
+        if (add)
+          add.addEventListener('click', () => {
+            if (pm) {
+              pm.open = true;
+              const qi = $('#bd-pm-q');
+              if (qi) qi.focus();
+            }
+          });
+        document.addEventListener('mousedown', (e) => {
+          if (pm && pm.open && !pm.contains(e.target)) pm.open = false;
+        });
+        zChips();
+        zSyncBar();
+      }
+

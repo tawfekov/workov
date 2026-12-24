@@ -1,0 +1,179 @@
+      // ===== tmzm-rebuild2: the dependency graph as SVG (rect nodes with id + title, status borders, edges) =====
+      const GRAPH_W = 200;
+      const GRAPH_H = 46;
+      const GRAPH_GX = 70;
+      const GRAPH_GY = 14;
+      function graphStatusClass(status) {
+        const s = String(status || '').toLowerCase();
+        if (s === 'done') return 'z-don';
+        if (s === 'in-progress') return 'z-run';
+        if (s === 'in-review' || s === 'delivering') return 'z-rev';
+        if (isStopStatus(s)) return 'z-att';
+        return '';
+      }
+      function buildGraphLegend() {
+        const lg = $('#graph-legend');
+        if (!lg || lg.childElementCount) return;
+        [
+          ['Building', 'var(--lamp-run)'],
+          ['Needs you', 'var(--lamp-attn)'],
+          ['In review', 'var(--lamp-info)'],
+          ['Waiting', 'var(--line-strong)'],
+          ['Done', 'var(--line)'],
+        ].forEach((x) => {
+          const sp = zEl('span');
+          const i = document.createElement('i');
+          i.style.setProperty('--c', x[1]);
+          sp.append(i, document.createTextNode(x[0]));
+          lg.append(sp);
+        });
+      }
+      function renderGraph() {
+        const container = document.getElementById('graph-container');
+        if (!container || !stateData || !Array.isArray(stateData.tickets)) return;
+        buildGraphLegend();
+        const tickets = allTickets();
+        const sig = JSON.stringify(tickets.map((t) => [t.id, t.title, t.status, t.deps, t.prio])) + (window.wvProjectsLoaded ? '1' : '0');
+        if (!changed('graph', sig)) return;
+        graphUi.model = tickets.length ? buildGraphModel(tickets) : null;
+        graphPaint();
+      }
+      function applyGraphFilter() {
+        graphPaint();
+      }
+      function drawGraphEdges() {}
+      function graphPaint() {
+        const container = document.getElementById('graph-container');
+        const warnEl = document.getElementById('graph-cycle-warning');
+        const summaryEl = document.getElementById('graph-summary');
+        const tg = $('#graph-done-toggle');
+        if (!container) return;
+        const m = graphUi.model;
+        const tickets = allTickets();
+        const q = graphUi.find.trim().toLowerCase();
+        const doneN = tickets.filter((t) => String(t.status).toLowerCase() === 'done').length;
+        if (tg) {
+          tg.setAttribute('aria-pressed', graphUi.showDone ? 'true' : 'false');
+          tg.textContent = '';
+          tg.append(zEl('span', 'lbl', graphUi.showDone ? 'Hide done' : 'Show done'), document.createTextNode(' '));
+          const n = zEl('span', 'n', String(doneN));
+          n.id = 'graph-done-count';
+          tg.append(n);
+        }
+        const state = (cls, text, retry) => {
+          container.textContent = '';
+          const b = zEl('div', 'z-state ' + cls);
+          b.append(zEl('p', '', text));
+          container.append(b);
+        };
+        if (!window.wvProjectsLoaded && !tickets.length) {
+          state('z-loading', 'Loading tickets\u2026');
+          return;
+        }
+        if (!m) {
+          state('z-empty', 'No tickets on the board yet.');
+          if (warnEl) warnEl.style.display = 'none';
+          if (summaryEl) summaryEl.textContent = '0 tickets';
+          setText($('#graph-find-count'), '');
+          return;
+        }
+        if (warnEl) {
+          if (m.stuck.length) {
+            warnEl.style.display = 'block';
+            warnEl.textContent = 'Cyclic dependencies: tickets ' + m.stuck.join(', ') + ' are in, or behind, a dependency cycle. Fix the Runs column in specs/tickets/BOARD.md.';
+          } else warnEl.style.display = 'none';
+        }
+        if (summaryEl) {
+          summaryEl.className = '';
+          summaryEl.textContent = tickets.length + ' tickets, ' + m.edges.length + ' dependencies' + (m.stuck.length ? ', a cycle' : ', no cycles') + '.';
+        }
+        const matches = (t) => !q || String(t.id).toLowerCase().includes(q) || String(t.title || '').toLowerCase().includes(q);
+        const vis = tickets.filter((t) => m.isOpen(t.id) || graphUi.showDone || (q && matches(t)));
+        const byId = {};
+        vis.forEach((t) => (byId[t.id] = t));
+        const edges = m.edges.filter((e) => byId[e.from] && byId[e.to]);
+        const depth = {};
+        vis.forEach((t) => (depth[t.id] = 0));
+        for (let it = 0; it < vis.length; it++) {
+          let moved = false;
+          edges.forEach((e) => {
+            if (depth[e.to] < depth[e.from] + 1 && depth[e.from] < vis.length) {
+              depth[e.to] = depth[e.from] + 1;
+              moved = true;
+            }
+          });
+          if (!moved) break;
+        }
+        const cols = [];
+        vis.forEach((t) => (cols[depth[t.id]] = cols[depth[t.id]] || []).push(t));
+        const row = {};
+        for (let c = 0; c < cols.length; c++) {
+          const list = cols[c] || [];
+          const bary = (t) => {
+            const ps = edges.filter((e) => e.to === t.id && row[e.from] != null).map((e) => row[e.from]);
+            return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 1e6;
+          };
+          list.sort((a, b) => (c === 0 ? 0 : bary(a) - bary(b)) || graphIdSort(a.id, b.id));
+          list.forEach((t, i) => (row[t.id] = i));
+        }
+        if (!vis.length) {
+          state('z-empty', 'No open tickets.' + (doneN ? ' Press Show done to see the ' + doneN + ' finished ones.' : ''));
+          setText($('#graph-find-count'), '');
+          return;
+        }
+        const ncol = cols.length;
+        const nrow = Math.max.apply(null, cols.map((c) => (c || []).length));
+        const width = 40 + ncol * GRAPH_W + (ncol - 1) * GRAPH_GX;
+        const height = 40 + nrow * GRAPH_H + (nrow - 1) * GRAPH_GY;
+        const pos = (t) => [20 + depth[t.id] * (GRAPH_W + GRAPH_GX), 20 + row[t.id] * (GRAPH_H + GRAPH_GY)];
+        const NS = 'http://www.w3.org/2000/svg';
+        const mk = (tag, attrs, parent) => {
+          const e = document.createElementNS(NS, tag);
+          Object.keys(attrs || {}).forEach((k) => e.setAttribute(k, attrs[k]));
+          if (parent) parent.append(e);
+          return e;
+        };
+        const svg = mk('svg', { class: 'z-gfig', width, height, viewBox: '0 0 ' + width + ' ' + height, role: 'group', 'aria-label': 'Ticket dependency graph' });
+        edges.forEach((e) => {
+          const a = pos(byId[e.from]);
+          const b = pos(byId[e.to]);
+          const x1 = a[0] + GRAPH_W;
+          const y1 = a[1] + GRAPH_H / 2;
+          const x2 = b[0];
+          const y2 = b[1] + GRAPH_H / 2;
+          const dx = Math.max(30, (x2 - x1) / 2);
+          const held = isStopStatus(String(byId[e.from].status).toLowerCase()) && m.isOpen(e.to);
+          mk('path', { class: 'z-e' + (held ? ' z-h' : ''), d: 'M' + x1 + ' ' + y1 + ' C' + (x1 + dx) + ' ' + y1 + ' ' + (x2 - dx) + ' ' + y2 + ' ' + x2 + ' ' + y2, 'data-from': e.from, 'data-to': e.to }, svg);
+        });
+        let hit = 0;
+        vis.forEach((t) => {
+          const p = pos(t);
+          const ok = matches(t);
+          if (ok) hit++;
+          const g = mk('g', { class: 'z-nd gnode ' + graphStatusClass(t.status) + (q && !ok ? ' z-dim' : '') + (q && ok ? ' z-hit' : ''), transform: 'translate(' + p[0] + ' ' + p[1] + ')', 'data-id': t.id, tabindex: '0', role: 'link', 'aria-label': 'Ticket ' + t.id + ': ' + (t.title || '') + ', ' + String(t.status) }, svg);
+          mk('rect', { width: GRAPH_W, height: GRAPH_H, rx: 2 }, g);
+          mk('text', { class: 'z-id', x: 10, y: 18 }, g).textContent = String(t.id);
+          const ttl = String(t.title || '');
+          mk('text', { x: 10, y: 35 }, g).textContent = ttl.length > 27 ? ttl.slice(0, 26) + '\u2026' : ttl;
+          mk('title', {}, g).textContent = t.id + ' \u00b7 ' + ttl + ' \u00b7 ' + t.status;
+        });
+        const count = $('#graph-find-count');
+        if (!q) setText(count, '');
+        else setText(count, hit ? hit + ' of ' + tickets.length : 'none');
+        const keep = container.scrollLeft;
+        container.textContent = '';
+        container.append(svg);
+        container.scrollLeft = keep;
+      }
+      function graphHighlight(id) {
+        const svg = $('#graph-container svg.z-gfig');
+        if (!svg) return;
+        let any = false;
+        $$('.z-e', svg).forEach((p) => {
+          const on = !!id && (p.getAttribute('data-from') === id || p.getAttribute('data-to') === id);
+          p.classList.toggle('hl', on);
+          if (on) any = true;
+        });
+        svg.classList.toggle('has-hl', any);
+      }
+

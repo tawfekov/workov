@@ -1,0 +1,87 @@
+// tmzm-rebuild2: the Office floor plan, drawn from the real board and worker state. The old 3D office stays reachable.
+(function () {
+  var tab = document.getElementById('tab-office');
+  var floor = document.getElementById('z-floor');
+  var frame = document.getElementById('office-frame');
+  if (!tab || !floor || !frame) return;
+  var KEY = 'wv_office_mode';
+  var mode = 'plan';
+  try { if (localStorage.getItem(KEY) === '3d') mode = '3d'; } catch (e) { /* default */ }
+  window.wvOfficeMode = mode;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function cut(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '\u2026' : s; }
+  function desk(name, letter, bubble, busy) {
+    var d = el('div', 'z-desk');
+    var b = el('span', 'z-bub', bubble); b.title = bubble;
+    var t = el('div', 'z-tbl'); var a = el('span', 'z-agent' + (busy ? '' : ' z-idle'), letter); a.setAttribute('aria-hidden', 'true'); t.append(a);
+    d.append(b, t, el('span', '', name));
+    d.setAttribute('role', 'group'); d.setAttribute('aria-label', name + ': ' + bubble);
+    return d;
+  }
+  function room(title, desks, wide) {
+    var r = el('div', 'z-room' + (wide ? ' z-wide' : ''));
+    r.append(el('h3', '', title));
+    var ds = el('div', 'z-desks'); desks.forEach(function (d) { ds.append(d); }); r.append(ds);
+    return r;
+  }
+  function tid(t) { return String(t.id); }
+  function draw() {
+    if (mode !== 'plan' || typeof stateData === 'undefined' || !stateData) return;
+    var all = typeof allTickets === 'function' ? allTickets() : (stateData.tickets || []);
+    var by = function (st) { return all.filter(function (t) { return String(t.status).toLowerCase() === st; }); };
+    var spec = by('specifying'), des = by('designing'), prog = by('in-progress'), rev = by('in-review').concat(by('delivering'));
+    var conc = (stateData.config && stateData.config.concurrency) || {};
+    var M = Number(conc.maxParallelWorkers); if (!(M >= 1)) M = Math.max(1, prog.length);
+    var swarm = (stateData.swarm && stateData.swarm.status) || 'running';
+    var rows = [];
+    try { rows = typeof computeAgentRows === 'function' ? computeAgentRows().filter(function (r) { return r.cls === 'active'; }) : []; } catch (e) { rows = []; }
+    var sig = JSON.stringify([spec.map(tid), des.map(tid), prog.map(tid), rev.map(tid), M, swarm, rows.map(function (r) { return [r.label, r.phase]; })]);
+    if (floor.getAttribute('data-sig') === sig) return;
+    floor.setAttribute('data-sig', sig);
+    floor.textContent = '';
+    floor.append(room('Planning room', [
+      desk('Planner', 'P', spec.length ? 'writing ' + cut(tid(spec[0]), 14) + (spec.length > 1 ? ' +' + (spec.length - 1) : '') : 'idle', spec.length > 0),
+      desk('Designer', 'D', des.length ? 'designing ' + cut(tid(des[0]), 12) : 'idle', des.length > 0),
+    ]));
+    var wd = [];
+    var n = Math.max(M, prog.length);
+    for (var i = 0; i < n; i++) {
+      var t = prog[i];
+      var row = rows[i];
+      wd.push(desk('Worker ' + (i + 1), 'W', t ? cut(t.wvProject ? t.wvProject + ' ' + tid(t).replace(/^.*?-/, '') : tid(t), 20) + (row && row.phase ? ' \u00b7 ' + row.phase : '') : swarm === 'running' ? 'free' : swarm, !!t));
+    }
+    floor.append(room('Build floor', wd, true));
+    floor.append(room('Review desk', [desk('Reviewer', 'R', rev.length ? 'reading ' + cut(tid(rev[0]), 14) + (rev.length > 1 ? ' +' + (rev.length - 1) : '') : 'idle', rev.length > 0)]));
+    var rt = document.getElementById('rt-head');
+    var rtText = rt && rt.textContent && rt.textContent !== 'checking\u2026' ? rt.textContent : swarm;
+    floor.append(room('Switchboard', [desk('Router', 'S', cut(rtText, 24), swarm === 'running')]));
+    floor.append(room('Chat lounge', [desk('Chat', 'C', 'open the Chat tab', false)]));
+    var sub = document.getElementById('z-office-sub');
+    if (sub) sub.textContent = prog.length + ' building \u00b7 ' + rev.length + ' in review \u00b7 ' + spec.length + ' being planned';
+  }
+  function setMode(m) {
+    mode = m; window.wvOfficeMode = m;
+    try { localStorage.setItem(KEY, m); } catch (e) { /* not kept */ }
+    document.querySelectorAll('#z-office-mode [data-om]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.om === m ? 'true' : 'false'); });
+    floor.hidden = m !== 'plan'; frame.hidden = m !== '3d';
+    if (m === '3d') {
+      if (!frame.getAttribute('src')) { var token = new URLSearchParams(location.search).get('token'); frame.src = '/api/office/index.html' + (token ? '?token=' + encodeURIComponent(token) : ''); }
+    } else if (frame.getAttribute('src')) frame.removeAttribute('src');
+    if (m === 'plan') { floor.removeAttribute('data-sig'); draw(); }
+  }
+  document.querySelectorAll('#z-office-mode [data-om]').forEach(function (b) { b.addEventListener('click', function () { setMode(b.dataset.om); }); });
+  var prev = window.wvNavSync;
+  var timer = null;
+  window.wvNavSync = function (t) {
+    if (prev) prev(t);
+    if (t === 'office') { setMode(mode); if (!timer) timer = setInterval(draw, 3000); }
+    else if (timer) { clearInterval(timer); timer = null; }
+  };
+})();
+// the "Time per step" table lists every ticket (thousands of pixels): closed by default, the choice is remembered
+(function () {
+  var d = document.getElementById('wv-timeline'); if (!d || d.tagName !== 'DETAILS') return;
+  var v = null; try { v = localStorage.getItem('wv_tl_open'); } catch (e) {}
+  if (v !== '1') d.open = false;
+  d.addEventListener('toggle', function () { try { localStorage.setItem('wv_tl_open', d.open ? '1' : '0'); } catch (e) {} });
+})();

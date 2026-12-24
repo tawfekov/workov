@@ -1,0 +1,137 @@
+{
+  "name": "workeve",
+  "productName": "Workov",
+  "version": "0.8.9",
+  "description": "Windows launcher for the Workov worker fleet: starts with Windows, keeps the dashboard, router and tunnel running, shows the dashboard in its own window.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "icon": "node make-icon.js",
+    "start": "electron .",
+    "selftest": "electron . --selftest",
+    "pack": "node make-icon.js && electron-builder --dir",
+    "dist": "node make-icon.js && electron-builder --win nsis",
+    "postinstall": "node native/apply.js",
+    "dist:mac": "node make-icon.js && electron-builder --mac",
+    "dist:linux": "node make-icon.js && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^26.18.0",
+    "rcedit": "^5.0.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.325",
+    "sherpa-onnx-node": "2.0.4",
+    "zod": "4.6.7"
+  },
+  "build": {
+    "appId": "app.workeve",
+    "productName": "Workov",
+    "directories": {
+      "output": "dist-installer"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "electronVersion": "33.4.11",
+    "files": [
+      "main.js",
+      "platform.js",
+      "chat-engine.js",
+      "preload.js",
+      "shell-preload.js",
+      "processes.js",
+      "quit-all.js",
+      "pet/**/*",
+      "native/clap/**/*",
+      "processes.html",
+      "processes-page.js",
+      "processes-preload.js",
+      "setup.js",
+      "chat.js",
+      "chat-activity.js",
+      "chat-md.js",
+      "chat-boot.js",
+      "chat.html",
+      "chat.css",
+      "icon.png",
+      "package.json",
+      "start.html",
+      "start-page.js",
+      "chat-bridge.js",
+      "chat-web.js",
+      "about.html",
+      "about-page.js",
+      "about-preload.js",
+      "add-project.js",
+      "workov-home.js",
+      "accounts.js"
+    ],
+    "asarUnpack": [
+      "node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "node_modules/sherpa-onnx-*/**",
+      "native/clap/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Workov",
+      "uninstallDisplayName": "Workov",
+      "runAfterFinish": true,
+      "include": "build/installer.nsh"
+    },
+    "afterPack": "after-pack.js",
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "kit",
+        "filter": [
+          "install.sh",
+          "uninstall.sh",
+          "exclude.txt",
+          "profile.example.json",
+          "LICENSE",
+          "patches/**/*",
+          "overlay/**/*",
+          "hub-files/**/*",
+          "wv-bin/**/*",
+          "commands/**/*",
+          "vendor/**/*",
+          "!**/node_modules/**",
+          "!**/job/**",
+          "!**/__pycache__/**"
+        ]
+      }
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "icon-512.png",
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "The desktop pet listens for its name and your orders. Everything is understood on this computer."
+      }
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "icon-512.png",
+      "category": "Development",
+      "maintainer": "Workov",
+      "executableName": "workov"
+    }
+  },
+  "homepage": "https://github.com/tawfekov/workov"
+}
