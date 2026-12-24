@@ -25,7 +25,6 @@ const DENY_SHELL = [
   // a worktree holds the ticket's uncommitted work: only the reap scripts (which salvage first) may remove one, never a raw command
   /\bgit\s+worktree\s+(remove|prune)\b/i,
   /\b(rm\s+-[a-z]*r[a-z]*|rmdir\s+\/s|Remove-Item\b.*-Recurse)\b.*-\d{3}-/i,
-  /\b(curl|wget|Invoke-WebRequest)\b(?!.*\b(localhost|127\.0\.0\.1)\b)/i,
   /\b(npm|pnpm|yarn)\s+(add|install|i)\b\s+\S/i, // new dependencies need the owner
 ];
 const ALLOW_SHELL = [
@@ -35,7 +34,7 @@ const ALLOW_SHELL = [
   /^\s*(python3?|bash)\s+\.claude\/scripts\//i,
   /^\s*(ls|cat|head|tail|wc|grep|rg|find|pwd|echo|date|mkdir|cp|mv|touch|sed\s+-n|diff|sort|uniq|which|test)\b/i,
   /^\s*(Get-Command|Test-Path|Get-ChildItem|Get-Content|Get-Location|Select-String|where(\.exe)?|command\s+-v|type)\b/i, // read-only lookups
-  /^\s*curl\s+-s\s+http:\/\/(localhost|127\.0\.0\.1)/i,
+  /^\s*curl\s+-s\s+http:\/\/(localhost|127\.0\.0\.1)(?=[:\/\s]|$)/i,
 ];
 
 function mainRoot(cwd) {
@@ -47,11 +46,26 @@ function mainRoot(cwd) {
   }
 }
 
+// A web request may only go to this computer. Every address in it is read as an address: `localhost.evil.example`, `localhost@evil.example` and
+// a second address after a local one are not local, and neither is one that cannot be read (a variable) or a proxy.
+const WEB = /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)(\.exe)?\b/i;
+const VALUE_FLAG = /^(-[odHXwuFTbcAem]|--(output|data(-\w+)?|header|request|write-out|user|form|upload-file|cookie|cookie-jar|user-agent|referer|max-time)|-(OutFile|Method|Body|Headers|ContentType|TimeoutSec))$/i;
+const isLocal = (u) => { try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(u).hostname); } catch { return false; } };
+export function reachesOut(cmd) {
+  if (!WEB.test(cmd)) return false;
+  if (/(^|\s)(-x|-K|--proxy\S*|--preproxy|--socks\S*|--connect-to|--resolve|--config|-Proxy)(\s|=|$)/.test(cmd)) return true;
+  const words = cmd.slice(cmd.search(WEB)).split(/[\s'"`|;()<>]+/).filter(Boolean);
+  const urls = words.filter((w) => w.includes('://'));
+  const bare = words.filter((w, i) => !w.includes('://') && !VALUE_FLAG.test(words[i - 1] || '') && /^([\w-]+(\.[\w-]+)+|localhost)(:\d+)?([/?].*)?$/i.test(w) && !WEB.test(w));
+  const all = [...urls, ...bare.map((w) => 'http://' + w)];
+  return !all.length || !all.every(isLocal);
+}
+
 function policy(action, resources) {
   if (ALLOW_ACTIONS.has(action)) return 'allow';
   if (action === 'shell' || action === 'bash') {
     const cmds = resources.length ? resources : [''];
-    if (cmds.some((c) => DENY_SHELL.some((r) => r.test(c)))) return 'deny';
+    if (cmds.some((c) => reachesOut(c) || DENY_SHELL.some((r) => r.test(c)))) return 'deny';
     if (cmds.every((c) => ALLOW_SHELL.some((r) => r.test(c)))) return 'allow';
   }
   return 'ask';
