@@ -131,15 +131,24 @@ function frame(t) {
 }
 
 // ---------- microphone ----------
-let mic = null, micFor = '';
+let raw = null, mic = null, micFor = '';
 async function listen() {
-  const want = ears ? 'on:' + cfg.mic : ''; if (want === micFor) return; micFor = want; if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } if (!want) return;
+  const want = ears ? 'on:' + cfg.mic : ''; if (want === micFor) return; micFor = want; for (const m of [mic, raw]) if (m) { m.stream.getTracks().forEach((t) => t.stop()); m.ctx.close(); } mic = raw = null; if (!want) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(cfg.mic ? { deviceId: { ideal: cfg.mic } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); return; }
-    const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); mic = { stream, ctx: c };
+    const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); mic = { stream, ctx: c }; clapFeed();
     stream.getAudioTracks()[0].onended = () => { micFor = ''; setTimeout(listen, 2000); };
   } catch (e) { micFor = 'failed'; card('I can’t hear anything', e.name === 'NotAllowedError' ? 'Windows blocks the microphone. Allow it for desktop apps in Settings, Privacy, Microphone. You can double-click me to type.' : 'No microphone was found. Plug one in, or double-click me to type.'); }
+}
+// The speech feed has noise reduction, which wipes out a clap completely. Claps get a second feed without any processing.
+async function clapFeed() {
+  const m = mic; if (!m || raw) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: m.stream.getAudioTracks()[0].getSettings().deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    if (mic !== m) { stream.getTracks().forEach((t) => t.stop()); return; }
+    const c = new AudioContext({ sampleRate: 16000 }); raw = { stream, ctx: c }; await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => { if (cfg.clap && mode === 'listening') api.send('raw', e.data); }; c.createMediaStreamSource(stream).connect(n);
+  } catch { /* claps are for fun: speech still works */ }
 }
 navigator.mediaDevices.addEventListener('devicechange', () => { if (ears && !mic) { micFor = ''; listen(); } });
 function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group', 'aria-label': title }, mk('b', { dir: 'auto' }, title), mk('span', { class: 'what', dir: 'auto' }, text), acts || null)); if (!acts) setTimeout(() => { if (bubble.textContent.startsWith(title)) hide(); }, 9000); }
