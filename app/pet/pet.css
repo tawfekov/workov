@@ -27,7 +27,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-l
 @keyframes dot{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-5px);opacity:1}}
 .wave{display:flex;align-items:center;gap:3px;height:20px}.wave i{width:3px;height:100%;border-radius:2px;background:var(--accent);transform:scaleY(.2)}
 .hear{display:flex;align-items:center;gap:10px}
-.ask{width:290px}.ask b{display:block;margin-bottom:2px}.ask .what{color:var(--dim);font-size:13px}.ask .route{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-weight:600}.ask .route svg{width:16px;color:var(--accent)}
+.ask{width:290px}.ask b{display:block;margin-bottom:2px}.ask .what{display:block;color:var(--dim);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow-y:auto}.ask .route{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-weight:600}.ask .route svg{width:16px;color:var(--accent)}
 .acts{display:flex;gap:8px;margin-top:12px}.acts .btn{flex:1;justify-content:center}
 .ask .hint{margin-top:9px!important;color:var(--faint);font-size:12px}
 #typer{display:flex;gap:6px;width:270px}#typer input{flex:1;min-width:0}
