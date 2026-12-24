@@ -703,7 +703,7 @@ if [ "$START_SERVER" -eq 1 ]; then
 
   # Only /api/identity naming this project's root counts as started (a server
   # that lost a race for the port exits, and another process may now hold it).
-  if ! sd_py await "$PORT" "$REPO_ROOT" 10 2>/dev/null; then
+  if ! sd_py await "$PORT" "$REPO_ROOT" 30 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
     rm -f "$JOB_DIR/dashboard-server.pid"
     echo "start-dashboard.sh: error: the dashboard server did not start on :$PORT; see job/dashboard-server.log" >&2

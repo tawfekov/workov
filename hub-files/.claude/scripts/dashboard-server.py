@@ -42,6 +42,7 @@ import re
 import secrets
 import select
 import socket
+import socketserver
 import sqlite3
 import subprocess
 
@@ -8031,6 +8032,16 @@ for _wv_m in ("do_GET", "do_POST"):
 _wv_router_status_view = _wv_swr(4, 30)(wv_router_status)
 
 
+def _wv_bind(server):
+    """HTTPServer.server_bind without its look-up of this computer's full name: on macOS that can hang for half a minute, and nothing uses it"""
+    socketserver.TCPServer.server_bind(server)
+    server.server_name, server.server_port = "localhost", server.server_address[1]
+
+
+class FleetControlServerV4(http.server.ThreadingHTTPServer):
+    server_bind = _wv_bind
+
+
 class FleetControlServer(http.server.ThreadingHTTPServer):
     """Dual-stack server: binds IPv6 `::` with V6ONLY disabled so both IPv6
     clients (`::1`) and IPv4 clients (arriving as ::ffff:127.0.0.1 etc.)
@@ -8045,7 +8056,7 @@ class FleetControlServer(http.server.ThreadingHTTPServer):
             self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         except OSError:
             pass
-        super().server_bind()
+        _wv_bind(self)
 
 
 def _wv_same_folder(a, b):
@@ -8063,8 +8074,8 @@ def run_server(port: int = 3080):
         httpd = FleetControlServer(("::", port), FleetControlHandler)
     except OSError:
         # No IPv6 in this environment — fall back to IPv4-only.
-        httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), FleetControlHandler)
-    print(f"🚀 Workov server listening on http://127.0.0.1:{port}")
+        httpd = FleetControlServerV4(("0.0.0.0", port), FleetControlHandler)
+    print(f"🚀 Workov server listening on http://127.0.0.1:{port}", flush=True)
     warn_if_weak_token(get_auth_token())
     # Script-mode watchdog scheduler (ticket 017, FR-1): runs the first
     # watchdog-check.sh --json immediately on startup, then every
