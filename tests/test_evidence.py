@@ -60,7 +60,7 @@ class Evidence(unittest.TestCase):
 
     def test_landing_takes_the_parts_off_the_branch(self):
         scripts = self.root / ".claude" / "scripts"; scripts.mkdir(parents=True)
-        shutil.copy2(KIT / "overlay" / ".claude" / "scripts" / "land.cjs", scripts)
+        shutil.copy2(KIT / "hub-files" / ".claude" / "scripts" / "land.cjs", scripts)
         for _ in range(2):
             subprocess.run(["node", str(KIT / "patches" / "evidence-sheets.cjs")], cwd=self.root, check=True, capture_output=True)
         src = (scripts / "land.cjs").read_text(encoding="utf-8").replace("\r\n", "\n")
