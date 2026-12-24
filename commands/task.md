@@ -1,6 +1,6 @@
 ---
-description: Prepare and run a task of any project (Ejad, The Inspiring Woman, Personal, or any other) on the worker fleet. Ejad mode follows the Ejad rules file; other modes use a profile file that is created on first use.
-argument-hint: "[ejad | inspiring-women | personal | <profile name>] [task id or description] [headless | with <cli> | review | deliver | profile | other changes]"
+description: Prepare and run a task of any project (Ejad, Personal, or any other) on the worker fleet. Ejad mode follows the Ejad rules file; other modes use a profile file that is created on first use.
+argument-hint: "[ejad | personal | <profile name>] [task id or description] [headless | with <cli> | review | deliver | profile | other changes]"
 ---
 
 # /task — one command for every kind of work
@@ -16,7 +16,7 @@ The first word of my input names the mode. When it does not, decide from the cur
 | Folder contains | Mode |
 | --- | --- |
 | `\Ejad\` or a `specs/worker-fleet.config.json` with Plane settings | `ejad` |
-| `The Inspiring Woman` | `inspiring-women` |
+| a path under the `Repo:` of a profile in `~/.claude/task-profiles/` | that profile |
 | `\Personal\` | `personal` |
 | anything else | ask me which mode (offer the existing profiles plus "new") |
 

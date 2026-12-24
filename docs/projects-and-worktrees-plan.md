@@ -3,7 +3,7 @@
 Status: proposal, nothing built. Written for the Workeve owner.
 
 ## Goals
-1. A **project** is the thing a ticket belongs to: Ejad HR web app, Inspiring Women, a personal project. Every ticket has exactly one.
+1. A **project** is the thing a ticket belongs to: Ejad HR web app, a client site, a personal project. Every ticket has exactly one.
 2. Open a project and see its details, its tickets, and its **links**: Plane project, Ejad HR project, git remote / MR list, docs.
 3. Open a ticket and see its **worktree**: branch, what changed, files, diffs, commits, uncommitted work. Live while a worker is building.
 
