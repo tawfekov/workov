@@ -68,12 +68,22 @@ if [ "$IN_PLACE" = 0 ] && { [ ! -f "$TARGET/specs/worker-fleet.config.json" ] ||
   FLEETS_DIR="${WV_FLEETS_DIR:-$(wv_loc fleets)}"
   NAME="${WV_PROJECT_NAME:-$(basename "$TARGET")}"
   FOLDER="$(printf %s "$NAME" | sed -e "s/[^A-Za-z0-9._-]\{1,\}/-/g")"  # no spaces in the folder name: agents quote such paths badly
-  HOME_DIR="$FLEETS_DIR/$FOLDER"
   ORIGIN_URL="$(git -C "$TARGET" remote get-url origin 2>/dev/null || true)"
+  # Two projects may share a folder name: a home belongs to this repo only when it was made from it, else the next free name is used.
+  same_repo() { [ "$1" = "$2" ] || [ "$(printf %s "$1" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#/+$##; s#[.]git$##' | tr 'A-Z' 'a-z')" = "$(printf %s "$2" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#/+$##; s#[.]git$##' | tr 'A-Z' 'a-z')" ]; }
+  SRC="$(git -C "$TARGET" rev-parse --show-toplevel)"; BASE_NAME="$NAME"; BASE_FOLDER="$FOLDER"; N=1
+  while [ -d "$FLEETS_DIR/$FOLDER/.git" ]; do
+    HAS="$(git -C "$FLEETS_DIR/$FOLDER" config wv.source 2>/dev/null || true)"; ITS="$(git -C "$FLEETS_DIR/$FOLDER" remote get-url origin 2>/dev/null || true)"
+    if [ "$HAS" = "$SRC" ] || same_repo "$ITS" "${ORIGIN_URL:-$SRC}"; then break; fi
+    N=$((N + 1)); FOLDER="$BASE_FOLDER-$N"; NAME="$BASE_NAME-$N"
+  done
+  [ "$N" = 1 ] || { echo "another project is already called $BASE_NAME: this one is added as $NAME"; export WV_PROJECT_NAME="$NAME"; }
+  HOME_DIR="$FLEETS_DIR/$FOLDER"
   mkdir -p "$FLEETS_DIR"
   if [ ! -d "$HOME_DIR/.git" ]; then
     echo "creating the fleet home for $NAME at $HOME_DIR (your repo is not touched)"
     git clone --quiet "$TARGET" "$HOME_DIR"
+    git -C "$HOME_DIR" config wv.source "$SRC"
     [ -n "$ORIGIN_URL" ] && git -C "$HOME_DIR" remote set-url origin "$ORIGIN_URL"
   fi
   if [ -n "$ORIGIN_URL" ]; then
