@@ -93,6 +93,7 @@ function runFleet() {
   return new Promise((resolve) => {
     let fm = 'opencode-go/deepseek-v4-pro';
     try { fm = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8')).models.reviewer.opencode.model || fm; } catch {}
+    if (!/^[\w.-]+\/[\w.:\/-]+$/.test(fm)) fm = 'opencode-go/deepseek-v4-pro'; // it reaches a command line
     const pf = `job/review-prompt-${nnn}.md`;
     fs.writeFileSync(pf, `# Final review of ticket ${slug}\n\nBranch \`${branch}\`; its worktree: ${where}.\nRead \`CLAUDE.md\`, \`${tdir}/rd.md\` and \`${tdir}/eval.md\`, then review \`git diff origin/main...${branch}\` (ignore \`specs/tickets/\` except \`evidence/\`). Read each changed file in full and the callers of changed functions.\nLook for real defects only: wrong logic, null paths, unhandled errors, stale state, missing loading/empty/error states, wrong API use, missing translations, accessibility breaks, repo-rule violations, missing tests, behaviour that contradicts the ticket. Prove each with concrete inputs; drop what you cannot. Do not edit any file.\n\nYour final message must end with a line \`RESULT: clean\` or \`RESULT: findings\`, and for findings a numbered list placed AFTER that line: file:line, the scenario, the fix.\n`);
     line(`▶ fleet reviewer (${fm}) of ${branch}`);
