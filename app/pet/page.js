@@ -147,7 +147,7 @@ async function clapFeed() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: m.stream.getAudioTracks()[0].getSettings().deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
     if (mic !== m) { stream.getTracks().forEach((t) => t.stop()); return; }
-    const c = new AudioContext({ sampleRate: 16000 }); raw = { stream, ctx: c }; await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => { if (cfg.clap && mode === 'listening') api.send('raw', e.data); }; c.createMediaStreamSource(stream).connect(n);
+    const c = new AudioContext({ sampleRate: 16000 }); raw = { stream, ctx: c }; await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) api.send('raw', e.data); }; c.createMediaStreamSource(stream).connect(n);
   } catch { /* claps are for fun: speech still works */ }
 }
 navigator.mediaDevices.addEventListener('devicechange', () => { if (ears && !mic) { micFor = ''; listen(); } });
