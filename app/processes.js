@@ -101,4 +101,4 @@ async function stop(pid, start) {
   });
 }
 
-module.exports = { list, stop, classify, RULES };
+module.exports = { list, stop, classify, snapshot, RULES };

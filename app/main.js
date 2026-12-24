@@ -83,6 +83,7 @@ const get = (p) => request('GET', p);
 const act = (action, extra) => request('POST', '/api/action', { action, ...(extra || {}) });
 
 function startServices() {
+  if (quitting) return; // nothing is started again while Workov closes
   if (Date.now() - lastStart < 45000) return; // never hammer: start-dashboard.sh needs a moment
   const bash = gitBash();
   if (!bash || !fs.existsSync(path.join(cfg.fleet, '.claude', 'scripts', 'start-dashboard.sh'))) return;
@@ -129,8 +130,11 @@ async function watchTickets(o) {
   lastPending = key;
 }
 async function poll() {
+  if (quitting) return false;
   const r = await get('/api/wv/router');
   if (r.status !== 200 || !r.json) { status = { text: 'dashboard not running: starting it…', ok: false }; startServices(); updateTray(); return false; }
+  // the fleet was running when Workov was quit: switch it on again
+  if (cfg.resumeFleet && (await act('wv_fleet_start')).status === 200) { delete cfg.resumeFleet; saveCfg(); }
   const o = await get('/api/wv/overview');
   const working = (o.json && o.json.working) || [];
   const issue = o.json && o.json.issue;
@@ -172,10 +176,32 @@ function menu() {
     { label: 'Setup & checks…', click: openSetup },
     { label: 'About ' + APP_NAME, click: openAbout },
     { type: 'separator' },
-    { label: 'Quit (leaves the fleet running)', click: () => { quitting = true; app.quit(); } },
+    { label: 'Quit ' + APP_NAME + '…', click: () => confirmQuit() },
   ]);
 }
-function updateTray() { if (!tray) return; tray.setToolTip(APP_NAME + ': ' + status.text); tray.setContextMenu(menu()); }
+// ---------- quit: everything of Workov stops, after a warning ----------
+let askingQuit = false;
+async function confirmQuit(parent) {
+  if (askingQuit || quitting) return;
+  askingQuit = true;
+  const building = [...(wasWorking || [])];
+  const box = { type: 'warning', buttons: ['Cancel', 'Quit and stop everything'], defaultId: 0, cancelId: 0, noLink: true, title: 'Quit ' + APP_NAME, message: 'Quit ' + APP_NAME + ' and stop everything?',
+    detail: (building.length ? 'Building now: ' + building.join(', ') + '.\n\n' : '') + 'All agents, the router, the dashboard, the phone link and the OpenCode service will stop. Dev servers and tests running inside your project folders stop too.\n\nUnfinished work stays in its ticket folder, and the fleet continues the next time you open ' + APP_NAME + '.\n\nTo keep it working in the background, close the window instead.' };
+  const r = await (parent && parent.isVisible() ? dialog.showMessageBox(parent, box) : dialog.showMessageBox(box));
+  askingQuit = false;
+  if (r.response !== 1) return;
+  quitting = true;
+  toast('Closing ' + APP_NAME, 'Stopping the agents and services. This can take a minute.');
+  if (tray) { tray.setToolTip(APP_NAME + ': closing…'); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Closing ' + APP_NAME + '…', enabled: false }])); }
+  for (const w of BrowserWindow.getAllWindows()) w.hide();
+  await Promise.race([request('POST', '/api/ws/pty/killall', {}), new Promise((ok) => setTimeout(ok, 2000))]); // while the dashboard still answers
+  const res = await require('./quit-all').quitAll({ hub: cfg.fleet, port: port(), bash: gitBash(), home: require('node:os').homedir(), snapshot: procs.snapshot,
+    log: (l) => { try { fs.appendFileSync(path.join(path.dirname(CFG_FILE), 'launcher.log'), `[${new Date().toISOString()}] quit: ${l}\n`); } catch { /* best effort */ } } });
+  if (res.wasOn) { cfg.resumeFleet = true; saveCfg(); }
+  if (!res.agents || !res.left || res.left.length) await dialog.showMessageBox({ type: 'warning', title: APP_NAME, message: 'Some parts may still be running', detail: 'Details are in ' + path.join(path.dirname(CFG_FILE), 'launcher.log') + '. You can end them from the Task Manager.', buttons: ['Close'] });
+  app.quit();
+}
+function updateTray() { if (!tray || quitting) return; tray.setToolTip(APP_NAME + ': ' + status.text); tray.setContextMenu(menu()); }
 function applyLoginItem() { if (process.env.WV_NO_AUTOSTART) return; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!cfg.autostart, args: ['--hidden'] }); }
 // ---------- add a project: its fleet is created from the bundled kit; the repository is not touched ----------
 let addingProject = false;
@@ -382,6 +408,7 @@ function setupChat() {
     try { return 'data:image/jpeg;base64,' + (await chatView.webContents.capturePage()).toJPEG(85).toString('base64'); } catch { return null; }
   });
   ipcMain.handle('shell:openProcesses', (e) => { if (fromDashboard(e)) openProcesses(); });
+  ipcMain.handle('shell:quitAll', (e) => { if (fromDashboard(e)) confirmQuit(win); });
   ipcMain.handle('shell:addProject', async (e) => { if (fromDashboard(e)) return addProject(win); });
   ipcMain.handle('shell:chatHide', (e) => { if (fromDashboard(e)) hideChatView(); });
   // the Workspace page keeps the chat folder on the selected project / ticket worktree, and can put the current file or selection into the composer
