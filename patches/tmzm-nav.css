@@ -48,13 +48,15 @@
 #z-top #acts-wide #live-badge{min-width:76px}
 #z-top #acts-wide #auth-status:hover{background:var(--surface-3);color:var(--text)}
 #z-top #acts-wide .badge::before{content:"";width:8px;height:8px;border-radius:50%;flex:none;background:var(--lamp-off)}
-#z-top #acts-wide .badge-emerald::before{background:var(--lamp-run);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-run) 20%,transparent)}
+/* one green light: the fleet's. Live updates and Access appear only when they need attention; System always lists them */
+#z-top #acts-wide :is(#live-badge,#auth-status).badge-emerald{display:none}
 #z-top #acts-wide .badge-amber::before{background:var(--lamp-attn);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-attn) 20%,transparent)}
 #z-top #acts-wide .badge-rose::before{background:var(--lamp-stop);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-stop) 20%,transparent)}
 #z-top #acts-wide .badge-amber{color:var(--lamp-attn)}
 #z-top #acts-wide .badge-rose{color:var(--lamp-stop)}
+[data-slot]:has(>#live-badge)>.zn-mirror,[data-slot]:has(>#auth-status)>.zn-mirror{display:none}
 #z-top .zn-div{order:3;width:1px;height:24px;margin:0 4px;background:var(--line)}
-#z-top #acts-wide:not(:has(#live-badge)) .zn-div{display:none}
+#z-top #acts-wide:not(:has(:is(#live-badge,#auth-status):not(.badge-emerald))) .zn-div{display:none}
 #z-top #wv-pause-btn{order:4}
 #z-top #system-btn{order:6}
 #z-top .zn-fleet{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 10px;border:1px solid var(--line);border-radius:var(--r-control,6px);background:var(--surface-2);color:var(--text-2);font:500 13px/1 var(--font-ui);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
