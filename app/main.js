@@ -28,7 +28,7 @@ const CFG_FILE = path.join(process.env.WV_TEST_DIR || app.getPath('appData'), 'W
 // Where the data folders live is resolved once, first thing (WORKOV_HOME, else ~/.workov/location.json, else ~/Workov) and exported to every child process.
 const WORKOV = require('./workov-home').apply();
 const HUB_DIR = path.normalize(WORKOV.hub);
-const DEFAULTS = { fleet: HUB_DIR, autostart: true };
+const DEFAULTS = { fleet: HUB_DIR, autostart: false };
 
 // the app used to be called Workov Fleet: keep its settings
 const OLD_CFG = path.join(path.dirname(path.dirname(CFG_FILE)), 'EjadFleet', 'config.json');
@@ -217,7 +217,13 @@ async function confirmQuit(parent) {
   app.quit();
 }
 function updateTray() { if (!tray || quitting) return; tray.setToolTip(APP_NAME + ': ' + status.text); tray.setContextMenu(menu()); }
-function applyLoginItem() { if (process.env.WV_NO_AUTOSTART) return; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!cfg.autostart, args: ['--hidden'] }); }
+// On Windows it is always registered, switched on or off: that way Task Manager and Windows Settings list Workov under Startup apps even while it is off.
+function applyLoginItem() { if (process.env.WV_NO_AUTOSTART || !app.isPackaged) return; const on = !!cfg.autostart; app.setLoginItemSettings(process.platform === 'win32' ? { openAtLogin: true, enabled: on, args: ['--hidden'] } : { openAtLogin: on }); }
+// a change the owner made in Task Manager or Windows Settings counts
+function readLoginItem() {
+  if (process.platform !== 'win32' || process.env.WV_NO_AUTOSTART || !app.isPackaged) return; const same = (p) => path.normalize(String(p)).toLowerCase() === path.normalize(process.execPath).toLowerCase();
+  const it = (app.getLoginItemSettings({ args: ['--hidden'] }).launchItems || []).find((x) => x.scope === 'user' && same(x.path)); if (it && it.enabled !== !!cfg.autostart) { cfg.autostart = it.enabled; saveCfg(); }
+}
 // ---------- add a project: its fleet is created from the bundled kit; the repository is not touched ----------
 let addingProject = false;
 async function addProject(parent) {
@@ -591,7 +597,7 @@ app.whenReady().then(async () => {
   tray = new Tray(img.isEmpty() ? await app.getFileIcon(process.execPath, { size: 'small' }) : img.resize({ width: 32, height: 32, quality: 'best' }));
   tray.on('click', open); tray.on('double-click', open);
   app.setAppUserModelId('app.workeve');
-  setupChat(); setupIpc(); applyLoginItem(); createWindow(); startPet(); updateTray();
+  setupChat(); setupIpc(); readLoginItem(); applyLoginItem(); createWindow(); startPet(); updateTray();
   if (START_HIDDEN) { const first = setup.checks(cfg); if (!first.ready) toast(APP_NAME + ' needs setup', first.claude.loggedIn ? 'A required tool is missing. Open ' + APP_NAME + ' to finish.' : 'Sign in to Claude to use the chat and planner.', open); }
   if (process.argv.includes('--chat')) openChat();
   setInterval(poll, 15000);
