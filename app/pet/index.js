@@ -124,6 +124,7 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
   const on = {
     solid: (v) => { if (win) win.setIgnoreMouseEvents(!v, { forward: true }); }, focus: (v) => { if (!win) return; if (v) win.focus(); else win.blur(); },
     audio: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'audio', data: a }); },
+    raw: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'raw', data: a }); },
     typed: (t) => heard(String(t || '').trim().slice(0, 2000), true), answer: (v) => answer(v === true), wake, sleep, busy: () => { if (mode === 'listening') set('listening'); },
     typing: () => { if (mode === 'asleep') wake(); clearTimeout(timer); },
     spoken: (id) => { if (String(id).split(':')[0] !== String(turn)) return; open = Math.max(0, open - 1); finish(); }, hush: () => { stopTalk(); if (mode !== 'asleep') set('listening'); },
