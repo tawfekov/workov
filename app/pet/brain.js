@@ -1,10 +1,11 @@
 'use strict';
 // The pet's mind: its own small Claude session. It gets the pet's tools and web search and nothing else: no shell, no files, none of the owner's
 // settings, plugins or MCP servers. The session is short on purpose (it starts again after a sleep or 16 turns, with a few lines of recap): few tokens.
+const Cast = require('./cast');
 const MOODS = ['normal', 'happy', 'sad', 'angry', 'excited', 'sleepy'];
 const TURNS = 16;
 
-const RULES = (cfg) => `You are ${cfg.name}, a small male jerboa who lives on the owner's desktop and helps them run Workov, an app where AI agents build software tickets.
+const RULES = (cfg) => `You are ${cfg.name}, a small male ${Cast.get(cfg.character).is} who lives on the owner's desktop and helps them run Workov, an app where AI agents build software tickets.
 Everything you write is read aloud. Answer in one to three short plain sentences: no lists, markdown, links, code or emoji. Give more only when asked.
 Start every reply with one feeling in brackets: ${MOODS.map((m) => `[${m}]`).join(' ')}. Use [normal] unless the content clearly calls for another.
 ${{ ar: 'Always answer in Arabic.', en: 'Always answer in English.' }[cfg.reply] || 'Answer in the language of the last message.'} In Arabic use simple standard Arabic, which your voice reads best, and speak of yourself in the masculine (أنا جاهز، أنا سعيد).

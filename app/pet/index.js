@@ -121,7 +121,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (win) win.setAlwaysOnTop(cfg.onTop, 'floating');
     if (['wakeName', 'wake', 'clap', 'clapLevel', 'language', 'onlyMe'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) earMode();
-    if (['prompt', 'name', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
+    if (['prompt', 'name', 'character', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
     if (cfg.sleepAfter !== was.sleepAfter && mode === 'listening') set('listening');
     pushStatus();
   }
