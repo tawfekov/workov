@@ -22,7 +22,7 @@ let audio = null, queue = [], now = null, reply = null;
 const ctx = () => (audio ||= new AudioContext());
 function say(d) { queue.push({ ...d, clip: null }); if (!d.voice) queue.at(-1).clip = 'none'; next(); }
 function next() {
-  if (now || !queue.length || !queue[0].clip) return; const s = now = queue.shift(); rig.mood(s.mood); rig.stop();
+  if (now || !queue.length || !queue[0].clip) return; const s = now = queue.shift(); rig.mood(s.mood);
   if (!reply || !reply.isConnected) { reply = mk('p', { class: 'say', dir: 'auto' }); show(mk('div', {}, reply), s.mood); }
   s.said = mk('span'); s.rest = mk('span', { class: 'soon' }, (reply.textContent ? ' ' : '') + s.text); s.full = s.rest.textContent; reply.append(s.said, s.rest); place(); s.t = 0;
   if (s.clip === 'none') { s.len = Math.max(1.2, s.text.length / 15); return; }
@@ -37,9 +37,13 @@ function speak(dt) {
 function hush() { if (now && now.src) { try { now.src.stop(); } catch { /* ended */ } } now = null; queue = []; reply = null; rig.mouth(0); }
 
 // ---------- moves ----------
-function act(name) {
-  if (['left', 'right', 'center'].includes(name)) { phys.goTo(name); return; }
-  phys.stop(); if (name === 'jump') { rig.play('jump', () => phys.jump(calm() ? 420 : 950)); return; } if (name === 'whip') { whip(); return; } rig.play(name);
+// One after another, so "jump and then flip" does both. Talking does not stop a move.
+let moves = [];
+function act(name) { if (moves.length < 6) moves.push(name); }
+function nextMove() {
+  if (!moves.length || rig.moving || crack || grab || phys.body.goal != null || (cfg.gravity && !phys.body.grounded)) return; const name = moves.shift(), a = phys.area(); restT = 0;
+  if (['left', 'right', 'center'].includes(name)) phys.goTo(name); else if (name === 'walk') phys.goTo(phys.body.x > a.x + a.width / 2 ? a.x + a.width * 0.25 : a.x + a.width * 0.75);
+  else if (name === 'jump') rig.play('jump', () => phys.jump(calm() ? 420 : 950)); else if (name === 'flip') { rig.play('jump', () => { phys.jump(calm() ? 420 : 1050); rig.play('spin'); }); } else if (name === 'whip') whip(); else rig.play(name);
 }
 let crack = null;
 function whip() { hide(); rig.stop(); rig.play('whip'); crack = { t: 0, hit: false, side: at().x > innerWidth - 420 * BASE * cfg.size ? -1 : 1 }; if (!cfg.sounds) return; try { const c = ctx(), d = PetWhip.sound(c.sampleRate), b = c.createBuffer(1, d.length, c.sampleRate), s = c.createBufferSource(), g = c.createGain(); b.copyToChannel(d, 0); g.gain.value = cfg.volume; s.buffer = b; s.connect(g).connect(c.destination); s.start(); } catch { /* no sound device */ } }
@@ -119,7 +123,7 @@ function frame(t) {
   const dt = Math.min(0.15, (t - last) / 1000); last = t; if (dt <= 0) return;
   for (const e of phys.tick(dt)) if (e.type === 'land' || e.type === 'wall') rig.land(e.speed);
   const a = phys.area(); if (a.x !== origin.x || a.y !== origin.y) api.send('area', a);
-  rig.sway((b.x - px) / dt); px = b.x; rig.body(b.held ? 'held' : cfg.gravity && !b.grounded ? 'air' : '');
+  nextMove(); rig.sway((b.x - px) / dt); px = b.x; rig.body(b.held ? 'held' : cfg.gravity && !b.grounded ? 'air' : '');
   if (now) speak(dt); if (mode === 'listening' && bubble.hidden && cfg.wander && calmNow && (wanderAt -= dt) < 0) { wanderAt = 6 + Math.random() * 9; phys.goTo(a.x + Math.random() * a.width); }
   if (calmNow && (restT += dt) > 2) { restT = 0; const s = Math.round(b.x) + ',' + Math.round(b.y); if (s !== lastAt) { lastAt = s; api.send('at', { x: b.x, y: b.y }); } }
   const wave = bubble.hidden ? null : bubble.querySelectorAll('.wave i'); if (wave) wave.forEach((n, i) => { n.style.transform = `scaleY(${0.2 + 0.75 * Math.abs(Math.sin(t / 170 + i * 0.9) * Math.sin(t / 410 + i))})`; });
@@ -145,7 +149,7 @@ const on = {
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
   cfg(d) { const g = cfg.gravity; cfg = d.cfg; ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); $('#muteBadge').hidden = !cfg.muted; listen(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },
-  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); rig.stop(); phys.stop(); } },
+  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } },
   voice(v) { if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
   note(t) { if (!t) { if (!bubble.querySelector('input,.ask')) hide(); } else show(mk('div', {}, dots())); },
   heard(t) { hush(); show(mk('div', {}, mk('p', { class: 'heard', dir: 'auto' }, 'You: ' + t), dots())); },

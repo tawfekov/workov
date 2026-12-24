@@ -32,7 +32,7 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
     if (!text) { if (!typed) send('note', ''); return; }
     if (asking) { const a = Words.answer(text); if (a !== null) { answer(a); return; } if (!typed) return; answer(false); }
     if (mode === 'asleep') wake();
-    const m = Words.match(text); if (m) { send('note', ''); if (m === 'sleep') sleep(); else send('act', m); if (mode !== 'asleep') set('listening'); return; }
+    const m = Words.match(text, cfg.name); if (m) { send('note', ''); if (m === 'sleep') sleep(); else send('act', m); if (mode !== 'asleep') set('listening'); return; }
     if (thinking || open > 0) stopTalk();
     thinking = true; since = Date.now(); marks = {}; const t = ++turn; set('thinking'); send('heard', text);
     let where = ''; const w = main(); if (w && w.isVisible()) where = await Promise.race([w.webContents.executeJavaScript(WHERE).catch(() => ''), new Promise((r) => setTimeout(r, 400, ''))]);

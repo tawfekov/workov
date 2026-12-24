@@ -15,7 +15,7 @@ const pick = (k, opts, num) => { const s = mk('select', { on: { change: () => ch
 const field = (k, max) => { const i = mk('input', { type: 'text', maxlength: max, dir: 'auto', on: { change: () => change({ [k]: i.value }) } }), f = () => { i.value = cfg[k]; }; refs.push(f); f(); return i; };
 const btn = (t, f) => mk('button', { class: 'btn', on: { click: f } }, t), pct = (v) => Math.round(v * 100) + '%';
 const tries = (...l) => mk('div', { class: 'tries' }, ...l.map(([t, n]) => btn(t, () => api.send('act', n))));
-const MOVES = [['Laugh', 'laugh'], ['Cry', 'cry'], ['Jump', 'jump'], ['Spin', 'spin'], ['Go left', 'left'], ['Go to center', 'center'], ['Go right', 'right'], ['Sleep', 'sleep'], ['Wake', 'wake']];
+const MOVES = [['Laugh', 'laugh'], ['Cry', 'cry'], ['Jump', 'jump'], ['Flip', 'flip'], ['Spin', 'spin'], ['Go left', 'left'], ['Go to center', 'center'], ['Go right', 'right'], ['Sleep', 'sleep'], ['Wake', 'wake']];
 
 const MOODS = [['Normal', 'Hello, I am ready when you are.', 'مرحبا، أنا جاهز متى أردت.'], ['Ticket news', 'Good news! The ticket is finished and the checks are green.', 'خبر جميل! انتهت التذكرة ونجحت كل الفحوصات.']];
 function voiceList(k, label) {

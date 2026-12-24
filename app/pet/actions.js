@@ -6,7 +6,7 @@ const path = require('node:path');
 const driver = require('./driver');
 const PAGES = { board: 'kanban', projects: 'projects', workspace: 'workspace', chat: 'chat', providers: 'providers', telemetry: 'telemetry', ring: 'ring', graph: 'graph', ports: 'ports', audit: 'audit', office: 'office' };
 const RUNNING = ['in-progress', 'delivering', 'specifying', 'designing'];
-const MOVES = ['laugh', 'cry', 'spin', 'jump', 'left', 'right', 'center', 'whip'];
+const MOVES = ['laugh', 'cry', 'flip', 'spin', 'jump', 'walk', 'left', 'right', 'center', 'whip'];
 const one = (s, n = 120) => String(s || '').replace(/[\r\n|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---------- files: archive, restore and new drafts (the board has no action for these) ----------
@@ -50,7 +50,7 @@ function create({ home, get, act, run, show, chat, confirm, pet, memory, addProj
 
   // z is zod: handed in because the SDK that needs it is loaded late
   return (z) => { const s = z.string(), S = (d) => z.string().describe(d); return [
-    { name: 'pet_move', about: 'Do a movement on the desktop.', input: { move: z.enum(MOVES) }, run: ({ move }) => { pet.move(move); return 'ok'; } },
+    { name: 'pet_move', about: 'Do a movement on the desktop. Call it every time the owner asks you to move, jump, flip, spin, walk, laugh or cry; saying it is not doing it.', input: { move: z.enum(MOVES) }, run: ({ move }) => { pet.move(move); return 'ok'; } },
     { name: 'pet_sleep', about: 'Go to sleep, when the owner says goodbye or good night.', run: () => { pet.sleep(); return 'ok'; } },
     { name: 'open_page', about: 'Open a Workov page.', input: { page: z.enum([...Object.keys(PAGES), 'system']) }, run: async ({ page }) => { show(); await run(page === 'system' ? "document.getElementById('system-btn').click();0" : `(()=>{const b=document.querySelector('.tab-btn[data-tab="${PAGES[page]}"]');window.switchMainTab?switchMainTab('${PAGES[page]}'):b&&b.click()})();0`); return 'Opened ' + page + '.'; } },
     { name: 'open_workspace', about: "Open a project's code workspace (files, git, terminal), or that of one ticket.", input: { project: s.optional(), ticket: s.optional() }, run: async (a) => { let p, wt = ''; if (a.ticket) { const [q, t] = await ticket(a.ticket); p = q; show(); const j = await run("fetch('/api/ws/projects',{headers:{Authorization:'Bearer '+(localStorage.getItem('worker_fleet_token')||'')}}).then(r=>r.json()).catch(()=>({}))"); const w = (j && j.projects) || []; const m = Array.isArray(w) && w.find((x) => x.name === q.name); wt = ((m && m.worktrees) || []).find((x) => String(x).startsWith(t.id)) || ''; } else p = await project(a.project); show(); await run(`window.wvWorkspace.open(${JSON.stringify(p.name)},${JSON.stringify(wt)});0`); return `Opened the workspace of ${p.name}${wt ? ', ' + wt : a.ticket ? ' (this ticket has no own worktree)' : ''}.`; } },
