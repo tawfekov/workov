@@ -23,6 +23,8 @@ jobs:
         with: { python-version: '3.12' }
       - name: Install the app's packages
         run: cd app && npm ci --no-audit --no-fund
+      - name: Install the picture library the evidence sheets use
+        run: python -m pip install --quiet pillow
       - name: Tests
         run: |
           fails=0
