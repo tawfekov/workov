@@ -1,22 +1,30 @@
 'use strict';
 // The desktop pet, main-process side: its floating window, settings window, microphone rule, and who is doing what when.
 // asleep -> (wake name or click) -> listening -> thinking -> talking -> listening ... -> asleep after a quiet while.
-const path = require('node:path'), os = require('node:os');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { BrowserWindow, ipcMain, screen, session, utilityProcess, nativeTheme } = require('electron');
 const Config = require('./config'), Words = require('./words'), { langOf } = require('./speech-core');
 const { WHERE } = require('./actions');
 
 function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
-  const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), memory = require('./memory').create(path.join(dir, 'memory.json'));
+  const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), ME = path.join(dir, 'voice.json'), memory = require('./memory').create(path.join(dir, 'memory.json'));
   let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', timer = null, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, loud = null, since = 0, marks = {}, used = null;
   const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
-  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, facts: memory.all(), voices: Config.VOICES });
+  // the owner's voice, as numbers it cannot be played back from; kept only on this PC
+  let me = null, enrolling = false; try { const v = JSON.parse(fs.readFileSync(ME, 'utf8')); if (Array.isArray(v) && v.length > 100 && v.every(Number.isFinite)) me = v; } catch { /* not learned yet */ }
+  function learned(v) { enrolling = false; me = v; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(ME, JSON.stringify(v)); } catch (e) { log('pet voice: ' + e.message); } send('act', 'laugh'); set('listening'); tell('enrol', 1); pushStatus(); }
+  function enrol(on) {
+    if (!on) { enrolling = false; if (ears) ears.postMessage({ kind: 'enrol', data: false }); if (mode === 'listening') set('listening'); return; }
+    if (!packs.has('ears')) return; if (!cfg.enabled || !cfg.listen || cfg.muted) change({ enabled: true, listen: true, muted: false });
+    setTimeout(() => { if (mode === 'asleep') wake(); if (mode !== 'listening') { stopTalk(); set('listening'); } enrolling = true; clearTimeout(timer); if (ears) ears.postMessage({ kind: 'enrol', data: true }); }, win ? 0 : 2500);
+  }
+  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, knowsMe: !!me, facts: memory.all(), voices: Config.VOICES });
   const pushStatus = () => { send('cfg', { cfg, ears: canHear() }); tell('status', status()); };
 
   // ---------- states ----------
   const canHear = () => cfg.listen && !cfg.muted && packs.has('ears');
-  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening' && cfg.sleepAfter) timer = setTimeout(sleep, cfg.sleepAfter * 1000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening' && cfg.sleepAfter && !enrolling) timer = setTimeout(sleep, cfg.sleepAfter * 1000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
   function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); brain.end(); earMode(); }
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
   function warm() { brain.warm(); if (ears && cfg.speak && packs.has('voice')) ears.postMessage({ kind: 'warm' }); }
@@ -70,6 +78,8 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     p.on('message', ({ kind, data }) => {
       if (kind === 'ready') { earsOk = !!(data && data.wake); tell('status', status()); }
       else if (kind === 'wake') wake(); else if (kind === 'clap') { if (cfg.clap && mode === 'listening') { set('listening'); send('act', 'whip'); } }
+      else if (kind === 'enrol') tell('enrol', data); else if (kind === 'enrolled') learned(data);
+      else if (kind === 'stranger') { near = false; if (mode === 'listening') { set('listening'); send('voice', false); } }
       else if (kind === 'voice') { near = data; if (data && mode === 'listening') { clearTimeout(timer); send('voice', true); } else if (!data) send('voice', false); }
       else if (kind === 'hearing') send('note', '…'); else if (kind === 'heard') { if (mode === 'listening') set('listening'); heard(data.text); }
       else if (kind === 'audio') { if (data.id.startsWith('test:')) tell('audio', data); else { mark('sound'); send('audio', data); } }
@@ -78,7 +88,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     p.on('exit', (c) => { if (ears === p) { ears = null; earsOk = false; log('pet speech stopped: ' + c); if (cfg.enabled && c) setTimeout(() => { if (cfg.enabled) startEars(); }, 5000); } });
     earsSet(); earMode();
   }
-  function earsSet() { if (ears) ears.postMessage({ kind: 'set', data: { wakeName: cfg.wakeName, wake: cfg.wake, clap: cfg.clap, clapLevel: cfg.clapLevel, language: cfg.language } }); }
+  function earsSet() { if (ears) ears.postMessage({ kind: 'set', data: { wakeName: cfg.wakeName, wake: cfg.wake, clap: cfg.clap, clapLevel: cfg.clapLevel, language: cfg.language, onlyMe: cfg.onlyMe, me } }); }
   function stopEars() { const p = ears; ears = null; earsOk = false; if (p) p.kill(); }
 
   // ---------- windows ----------
@@ -106,7 +116,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     const was = cfg, at = cfg.at; cfg = Config.patch(cfg, c); if (at) cfg.at = at; saveCfg(cfg);
     if (cfg.enabled !== was.enabled) { if (cfg.enabled) start(); else stop(); }
     if (win) win.setAlwaysOnTop(cfg.onTop, 'floating');
-    if (['wakeName', 'wake', 'clap', 'clapLevel', 'language'].some((k) => cfg[k] !== was[k])) earsSet();
+    if (['wakeName', 'wake', 'clap', 'clapLevel', 'language', 'onlyMe'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) earMode();
     if (['prompt', 'name', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
     if (cfg.sleepAfter !== was.sleepAfter && mode === 'listening') set('listening');
@@ -125,6 +135,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     solid: (v) => { if (win) win.setIgnoreMouseEvents(!v, { forward: true }); }, focus: (v) => { if (!win) return; if (v) win.focus(); else win.blur(); },
     audio: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'audio', data: a }); },
     raw: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'raw', data: a }); },
+    enrol: (v) => enrol(v === true), forgetVoice: () => { me = null; fs.rmSync(ME, { force: true }); earsSet(); pushStatus(); },
     typed: (t) => heard(String(t || '').trim().slice(0, 2000), true), answer: (v) => answer(v === true), wake, sleep, busy: () => { if (mode === 'listening') set('listening'); },
     typing: () => { if (mode === 'asleep') wake(); clearTimeout(timer); },
     spoken: (id) => { if (String(id).split(':')[0] !== String(turn)) return; open = Math.max(0, open - 1); finish(); }, hush: () => { stopTalk(); if (mode !== 'asleep') set('listening'); },
