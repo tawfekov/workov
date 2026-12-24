@@ -61,4 +61,10 @@ function openTerminal(exe) {
   const full = path.isAbsolute(exe) ? exe : which(exe); if (!full) return false; if (MAC) return go('open', ['-a', 'Terminal', full]);
   const t = ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'].find(has); return t ? go(t, t === 'gnome-terminal' ? ['--', full] : ['-e', full]) : false;
 }
-module.exports = { WIN, MAC, fixPath, which, has, python, bash, snapshot, parsePs, family, killTree, openTerminal };
+// a temp folder only this user can read; on Linux and macOS /tmp is shared, so the name carries the user and a folder of somebody else is refused
+function ownTemp(name) {
+  const dir = path.join(os.tmpdir(), WIN ? name : `${name}-${process.getuid()}`); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!WIN) { const s = fs.lstatSync(dir); if (!s.isDirectory() || s.uid !== process.getuid()) throw new Error('The temp folder ' + dir + ' belongs to somebody else.'); fs.chmodSync(dir, 0o700); }
+  return dir;
+}
+module.exports = { ownTemp, WIN, MAC, fixPath, which, has, python, bash, snapshot, parsePs, family, killTree, openTerminal };

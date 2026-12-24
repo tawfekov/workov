@@ -13,7 +13,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
   // the owner's voice, as numbers it cannot be played back from; kept only on this PC
   let me = null, enrolling = false; try { const v = JSON.parse(fs.readFileSync(ME, 'utf8')); if (Array.isArray(v) && v.length > 100 && v.every(Number.isFinite)) me = v; } catch { /* not learned yet */ }
-  function learned(v) { enrolling = false; me = v; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(ME, JSON.stringify(v)); } catch (e) { log('pet voice: ' + e.message); } send('act', 'laugh'); set('listening'); tell('enrol', 1); pushStatus(); }
+  function learned(v) { enrolling = false; me = v; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(ME, JSON.stringify(v), { mode: 0o600 }); } catch (e) { log('pet voice: ' + e.message); } send('act', 'laugh'); set('listening'); tell('enrol', 1); pushStatus(); }
   function enrol(on) {
     if (!on) { enrolling = false; if (ears) ears.postMessage({ kind: 'enrol', data: false }); if (mode === 'listening') set('listening'); return; }
     if (!packs.has('ears')) return; if (!cfg.enabled || !cfg.listen || cfg.muted) change({ enabled: true, listen: true, muted: false });
