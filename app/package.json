@@ -9,7 +9,7 @@
     "icon": "node make-icon.js",
     "start": "electron .",
     "selftest": "electron . --selftest",
-    "pack": "node make-icon.js && node build.js",
+    "pack": "node make-icon.js && electron-builder --dir",
     "dist": "node make-icon.js && electron-builder --win nsis",
     "postinstall": "node native/apply.js",
     "dist:mac": "node make-icon.js && electron-builder --mac",
