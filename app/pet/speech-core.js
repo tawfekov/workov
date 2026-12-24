@@ -64,7 +64,7 @@ const ENGLISH = /\b(the|a|an|i|you|it|is|are|was|do|does|did|can|could|will|woul
 const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—…]/.test(t) || (t.trim().split(/\s+/).length > 2 && !ENGLISH.test(t)));
 
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
-  let judge = null; try { judge = soundJudge(sherpa); } catch { /* without it, only the rule decides */ }
+  let hear; const judge = (x) => { if (hear === undefined) { try { hear = soundJudge(sherpa); } catch { hear = null; /* without it, only the rule decides */ } } return hear && hear(x); };
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
   let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
