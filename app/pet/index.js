@@ -25,7 +25,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   // ---------- states ----------
   const canHear = () => cfg.listen && !cfg.muted && packs.has('ears');
   function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening' && cfg.sleepAfter && !enrolling) timer = setTimeout(sleep, cfg.sleepAfter * 1000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
-  function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); brain.end(); earMode(); }
+  function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
   function warm() { brain.warm(); if (ears && cfg.speak && packs.has('voice')) ears.postMessage({ kind: 'warm' }); }
   function earMode() { if (ears) ears.postMessage({ kind: 'mode', data: !canHear() ? 'off' : mode === 'asleep' ? 'asleep' : 'awake' }); }
@@ -89,7 +89,8 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     earsSet(); earMode();
   }
   function earsSet() { if (ears) ears.postMessage({ kind: 'set', data: { wakeName: cfg.wakeName, wake: cfg.wake, clap: cfg.clap, clapLevel: cfg.clapLevel, language: cfg.language, onlyMe: cfg.onlyMe, me } }); }
-  function stopEars() { const p = ears; ears = null; earsOk = false; if (p) p.kill(); }
+  // It closes itself: that gives its memory back at once. A killed process can hold on to 1 GB for minutes, so that is only for one that does not answer.
+  function stopEars() { const p = ears; ears = null; earsOk = false; if (!p) return; const late = setTimeout(() => { try { p.kill(); } catch { /* already gone */ } }, 8000); p.once('exit', () => clearTimeout(late)); p.postMessage({ kind: 'exit' }); }
 
   // ---------- windows ----------
   const PREFS = { preload: path.join(__dirname, 'preload.js'), partition: 'pet', sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' };
