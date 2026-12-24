@@ -107,7 +107,10 @@ class Flow(unittest.TestCase):
         self.assertEqual(status(r, "001"), "designing")
         S.act(rr, "001", "design", hooks=c)
         self.assertEqual(c.log, [("design", "001")])
+        (r / "specs/tickets/001-t/mockup.html").write_text("<p>mockup</p>")     # what the designer leaves behind
         self.assertEqual(S.event(rr, "001", "design_done")[0], 200)
+        self.assertEqual(status(r, "001"), "designing")                       # the mockup waits for the owner
+        self.assertEqual(S.act(rr, "001", "approve_design")[0], 200)
         self.assertEqual(status(r, "001"), "todo")
         S.act(rr, "001", "dispatch")
         self.assertEqual(status(r, "001"), "ready")
