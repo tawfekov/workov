@@ -52,11 +52,15 @@ function create({ sdk, claudePath, dir, cfg, memory, tools, emit }) {
     try {
       for await (const m of r.q) {
         if (r.over) return;
+        if (r.cut) { // the rest of an interrupted turn: none of it is said, and its end does not end the question asked after it
+          if (m.type === 'result') { r.cut--; r.turns++; cut.end(); r.said = ''; if (!r.busy) emit('done', { usage: m.usage }); }
+          continue;
+        }
         if (m.type === 'stream_event' && m.event.type === 'content_block_delta' && m.event.delta.type === 'text_delta') cut.add(m.event.delta.text);
         else if (m.type === 'stream_event' && m.event.type === 'content_block_stop') cut.next();
         else if (m.type === 'result') {
           cut.end(); if (r.said) { recap.push(`Owner: ${lastText.slice(0, 160)}`, `You: ${r.said.slice(0, 200)}`); recap = recap.slice(-8); }
-          const bad = m.is_error && !r.said; r.said = ''; r.turns++; emit(bad ? 'failed' : 'done', bad ? String(m.result || (m.errors || []).join(' ') || m.subtype) : { usage: m.usage });
+          const bad = m.is_error && !r.said; r.said = ''; r.busy = false; r.turns++; emit(bad ? 'failed' : 'done', bad ? String(m.result || (m.errors || []).join(' ') || m.subtype) : { usage: m.usage });
           if (r.turns >= TURNS || bad) end();
         }
       }
@@ -73,9 +77,9 @@ function create({ sdk, claudePath, dir, cfg, memory, tools, emit }) {
       try { r = await ready(text); } catch (e) { emit('failed', String((e && e.message) || e)); return; }
       const extra = !r.turns && !r.asked && cfg().remember ? memory.find(text, 5).map((f) => f.text).filter((x) => !r.facts.includes(x)) : [], first = !r.asked; r.asked = true;
       const intro = (extra.length ? `<you_also_remember>\n${extra.join('\n')}\n</you_also_remember>\n` : '') + (first && recap.length ? `<earlier>\n${recap.join('\n')}\n</earlier>\n` : '');
-      r.inbox.push({ type: 'user', message: { role: 'user', content: intro + (where ? `<workov_now>${where}</workov_now>\n` : '') + text }, parent_tool_use_id: null });
+      r.busy = true; r.inbox.push({ type: 'user', message: { role: 'user', content: intro + (where ? `<workov_now>${where}</workov_now>\n` : '') + text }, parent_tool_use_id: null });
     },
-    stop() { if (run) { const r = run; r.q.interrupt().catch(() => {}); } }, end, forget() { recap = []; end(); },
+    stop() { if (run && run.busy) { const r = run; r.busy = false; r.cut = (r.cut || 0) + 1; r.q.interrupt().catch(() => {}); } }, end, forget() { recap = []; end(); },
   };
 }
 module.exports = { create, system, splitter, clean, MOODS };
