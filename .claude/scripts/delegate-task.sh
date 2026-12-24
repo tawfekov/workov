@@ -43,6 +43,13 @@ fi
 
 case "$TARGET" in
   codex)
+    # Codex sets CODEX_THREAD_ID in its tool calls. A nested codex cannot start
+    # inside Codex's sandbox (it fails writing ~/.codex), so skip cleanly; the
+    # worker and reviewer already fall back to doing the task themselves.
+    if [ -n "${CODEX_THREAD_ID:-}" ]; then
+      echo "delegate-task.sh: skipped: already running inside Codex (a nested codex cannot start in its sandbox); do the task yourself." >&2
+      exit 75
+    fi
     if ! command -v codex >/dev/null 2>&1; then
       echo "ERROR: OpenAI Codex CLI ('codex') is not installed or not in PATH." >&2
       echo "Please install codex or set delegateCli: "none" in specs/workov.config.json." >&2
@@ -50,9 +57,13 @@ case "$TARGET" in
     fi
 
     if [ "$ACTION" = "exec" ]; then
-      codex exec --full-auto "$FULL_PROMPT"
+      # --full-auto was removed in codex-cli 0.179; -s workspace-write is the same sandbox
+      # (writes limited to the working tree) without the old flag.
+      codex exec -s workspace-write "$FULL_PROMPT"
     else
-      codex exec --sandbox read-only "$FULL_PROMPT" 2>/dev/null || codex exec "$FULL_PROMPT"
+      # A review must stay read-only: no fallback to an unsandboxed run, and
+      # Codex's own errors stay visible on stderr.
+      codex exec --sandbox read-only "$FULL_PROMPT"
     fi
     ;;
 

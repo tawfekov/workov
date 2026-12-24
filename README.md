@@ -103,13 +103,19 @@ It prints the local URL (`http://127.0.0.1:3080/` by default) and the access tok
 
 <img src="docs/images/ticket-draft-approve-light.png" width="520" alt="Ticket drawer of a draft ticket in the light theme: the requirements rendered from rd.md and an 'Approve & mark ready' button in the action bar">
 
-**5. Run the router.**
+**5. Run the router.** Commit your approved tickets first (workers build in git worktrees, which contain only committed files), then:
 
 ```bash
-claude --agent router --name router --permission-mode auto
+bash .claude/scripts/workov-run.sh claude     # or: codex, opencode
 ```
 
-Then say: `Build all ready tickets on the board.` With OpenCode, run `opencode --agent router`. If the dashboard is not running, the router starts it (`dashboard.autoStartWithRouter`).
+`workov-run.sh` refuses when `specs/tickets/` has uncommitted changes, starts the dashboard from your shell (so it outlives the agent session), warns about models that have no price, and launches the router. For Codex it also checks that the project is trusted (asking once if not) and gives the router permission to commit in this repository, so a no-commit rule in a global `AGENTS.md` does not stop the workers. `--dry-run` prints what it would do.
+
+To start the router by hand instead: `claude --agent router --name router --permission-mode auto`, then say `Build all ready tickets on the board.` With OpenCode, run `opencode --agent router`. In the Claude desktop app, or any session not started with `--agent router`, type `/router Build all ready tickets on the board.` In Codex, run `codex '$router Build all ready tickets on the board.'` and trust the project when Codex asks. If the dashboard is not running, the router starts it (`dashboard.autoStartWithRouter`).
+
+`claude --agent router` shows `router` as the session's agent. The desktop app and Codex have no such label, so there the router's first line is `workov router active · <harness> · <project>`.
+
+**If your global `~/.claude/CLAUDE.md` forbids commits,** add an exception for workov projects before you start. Workers and the merger follow that file and cannot see permission you give in chat. The text to add is in [Worker or merger refuses to commit](TROUBLESHOOTING.md#worker-or-merger-refuses-to-commit).
 
 **6. Watch it land.** The router dispatches the ticket to a worker. The worker builds, has the tester and the reviewer check the work, writes `results.md`, `results.json` and `evidence/`, and commits on its branch. The router verifies `results.json` against `eval.md`, the merger merges the branch into `main`, keeps the merge only if your project's lint and build pass, and marks the ticket `done`. The checker then walks the merged feature on `main`.
 
@@ -196,6 +202,7 @@ Skills live in `.claude/skills/` (`.agents/skills` is a symlink to the same fold
 | Skill | What it does |
 | --- | --- |
 | `/write-tickets` | Turns feature requests into tickets: `rd.md`, `eval.md`, a board row, and `contract.md` for team tickets. Seeds `specs/regression.md` when the repository has none. |
+| `/router` | Makes the current session the router when it was not started with `--agent router`: the Claude desktop app, Codex (`$router`) or another harness. It maps the router's tool names to the harness and names the fallbacks where one is missing. |
 | `/setup` | Configures the workflow by interview or by flags (`/setup harness=both preset=hybrid-bridge max_workers=4 dashboard=on tunnel=local`), and installs it into another repository with `install_into=<path>`. |
 
 ## Fleet Control dashboard
@@ -234,7 +241,7 @@ Open work laid out by its `Runs` dependencies: rows by state (Stopped, In flight
 
 ### Telemetry
 
-Token use and estimated cost, read from the Claude Code session logs (`~/.claude/projects/`), the OpenCode database (`~/.local/share/opencode/opencode.db`) and the Codex session logs (`~/.codex/sessions/`), priced with the `telemetry.rates` table in the config. Every figure is an estimate. The window can be this run, today or all time.
+Token use and estimated cost, read from the Claude Code session logs (`~/.claude/projects/`), the OpenCode database (`~/.local/share/opencode/opencode.db`) and the Codex session logs (`~/.codex/sessions/`), priced with the `telemetry.rates` table in the config. A model that matches no entry is priced at the most expensive rate and listed as an unknown-rate model; set its price with `python3 .claude/scripts/apply-setup.py --rate <model>=<in>/<out>` (`workov-run.sh` lists such models before each run). Every figure is an estimate. The window can be this run, today or all time.
 
 ![Telemetry view: total tokens, estimated cost, cache savings and sessions, an hourly cost trend, cost by agent role, and a per-ticket table with the spend counted against each budget](docs/images/telemetry-desktop-dark.png)
 
@@ -306,6 +313,7 @@ A visitor who is not on the machine itself and has no token sees only a sign-in 
 | `--regression-every-n-merges N` | Regression sweep cadence |
 | `--worker-delegate none\|codex\|opencode` | Let workers delegate listed subtasks |
 | `--notify-ntfy TOPIC` | Add or update an ntfy provider |
+| `--rate MODEL=IN/OUT[/CACHE]` | Set a model's price in `telemetry.rates`, USD per 1M tokens (repeatable; cache defaults to 10% of IN) |
 | `--regenerate-token`, `--show-token` | Rotate the dashboard token; print it in full |
 
 ### Presets and models
@@ -394,7 +402,8 @@ If you paste a secret inline, the next `apply-setup.py` run moves it into `job/n
 | --- | --- |
 | **Claude Code** | Runs the router and every agent. Team tickets use agent teams, which `.claude/settings.json` switches on. The router arms `.claude/scripts/router-wake.sh` in the background, so an approval, a dashboard action or a decision wakes an idle router within seconds without a chat message and without spending tokens while it waits. |
 | **OpenCode** | Runs the router (`opencode --agent router`) from the generated `.opencode/agents/` and `opencode.json`. The wake watcher is not available, so dashboard changes are picked up when you next message the router. |
-| **Codex CLI** | A delegate, not a router. With `--worker-delegate codex` a worker may hand subtasks that the ticket lists under `## Delegatable subtasks` to `delegate-task.sh codex exec`, and a reviewer may ask for a second opinion with `delegate-task.sh codex review`. The worker reviews every delegated diff and the tester and reviewer gates stay the same. `--worker-delegate opencode` does the same through OpenCode. |
+| **Claude desktop app** | Runs the router through the `/router` skill, because the app has no `--agent` flag. It follows the same `router.md` and starts the same agents as Claude Code. Differences: no `router` label (the first line of the reply says `workov router active`), and the router runs on the model and effort picked in the app, not the ones configured for the router. |
+| **Codex CLI** | Runs the router through the `router` skill (`codex '$router Build all ready tickets'`), which maps the router's tools to Codex's `spawn_agent`, `send_message` and `interrupt_agent`. The project's `.codex/config.toml` lets the sandbox write to `.git` and open local ports. Codex reads it only once you trust the project. Limits: no wake watcher (dashboard approvals are picked up when you next message the router), the turn cap is cooperative rather than a hard stop, and workers create their own worktrees. When Codex is the router, a worker or reviewer call to `delegate-task.sh codex` is skipped (exit 75), because a nested Codex cannot start inside its sandbox. Codex is also a delegate. With `--worker-delegate codex` a worker may hand subtasks that the ticket lists under `## Delegatable subtasks` to `delegate-task.sh codex exec`, and a reviewer may ask for a second opinion with `delegate-task.sh codex review`. The worker reviews every delegated diff and the tester and reviewer gates stay the same. `--worker-delegate opencode` does the same through OpenCode. |
 
 ## Safety limits
 

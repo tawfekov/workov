@@ -1,0 +1,17 @@
+# workov: project settings for the Codex CLI.
+#
+# Codex reads this file only once you trust the project (Codex asks on the
+# first run in this folder, or run `codex exec --trust ...` once).
+#
+# The workov router, workers and merger need two things that Codex's default
+# workspace-write sandbox blocks:
+#   - writing to .git, for worktrees, commits and merges;
+#   - opening local ports, for the Fleet Control dashboard and dev servers.
+# Everything else stays sandboxed: writes outside this repository are still
+# refused.
+
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+network_access = true
+writable_roots = ["../.git"]   # relative to this .codex/ folder

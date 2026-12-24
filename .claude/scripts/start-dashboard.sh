@@ -252,8 +252,28 @@ def listen_pids(port):
     return seen
 
 
+def socket_blocked():
+    # A sandbox (the Codex CLI's default, for example) can forbid sockets
+    # outright. Probe with an ephemeral loopback bind so that case is reported
+    # as "blocked" instead of crashing into the "other process" fallback.
+    try:
+        s = socket.socket()
+        try:
+            s.bind(("127.0.0.1", 0))
+        finally:
+            s.close()
+    except PermissionError as e:
+        return str(e) or "permission denied"
+    return None
+
+
 def cmd_holder(port, root, pidfile):
     port = int(port)
+    blocked = socket_blocked()
+    if blocked:
+        print("blocked")
+        print(clean(blocked))
+        return
     if not listening(port):
         print("free")
         return
@@ -585,6 +605,10 @@ esac
 START_SERVER=0
 MOVED=0
 case "$HOLDER_KIND" in
+  blocked)
+    echo "start-dashboard.sh: error: this session may not open network ports ($HOLDER_DESC), so the dashboard cannot start here. This is a sandbox, not a busy port: start the dashboard from a normal terminal, or allow network access (Codex: trust the project so .codex/config.toml applies)." >&2
+    exit 1
+    ;;
   free)
     START_SERVER=1
     ;;
@@ -631,6 +655,15 @@ fi
 # token write leaves no pid file behind (the next --stop then works).
 if [ -n "${LISTENER_PID:-}" ]; then
   echo "$LISTENER_PID" > "$JOB_DIR/dashboard-server.pid"
+fi
+
+if [ "$START_SERVER" -eq 1 ] && [ -n "${CODEX_THREAD_ID:-}" ]; then
+  # Codex sets CODEX_THREAD_ID in its tool calls. A background server started
+  # there is killed when the tool call ends (and its pid is not a host pid),
+  # so do not start one that would silently vanish. A running dashboard of
+  # this project is still reused above (holder "own").
+  echo "Dashboard not started: inside Codex a background server is killed when this command ends. Start it from a terminal (bash .claude/scripts/start-dashboard.sh), or use bash .claude/scripts/workov-run.sh codex, which does it for you." >&2
+  exit 75
 fi
 
 if [ "$START_SERVER" -eq 1 ]; then

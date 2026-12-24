@@ -424,6 +424,7 @@ MANIFEST=(
   .opencode/agents
   .agents/skills
   opencode.json
+  .codex/config.toml
 )
 
 echo "installing workov v$VERSION"
@@ -630,6 +631,9 @@ echo "  2. Write your first tickets:        /write-tickets"
 echo "  3. Launch the router:"
 echo "       Claude Code:  claude --agent router --name router --permission-mode auto"
 echo "       OpenCode:     opencode --agent router"
+echo "       Codex:        codex '\$router Build all ready tickets'   (trust the project when Codex asks)"
+echo "       or, for any of them, one command: bash .claude/scripts/workov-run.sh <codex|claude|opencode>"
+echo "       Claude Desktop or any other session: type /router"
 echo "  4. Start the Fleet Control Dashboard:"
 echo "       bash .claude/scripts/start-dashboard.sh"
 

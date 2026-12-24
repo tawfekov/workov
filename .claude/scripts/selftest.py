@@ -1852,6 +1852,220 @@ def check_scripts_python_isolated(ctx: Ctx):
     return PASS, "{} python3 commands in .claude/scripts/*.sh are isolated".format(total)
 
 
+def check_router_skill_reachable(ctx: Ctx):
+    """The router skill exists and Codex can reach it through .agents/skills."""
+    skill = REPO_ROOT / ".claude" / "skills" / "router" / "SKILL.md"
+    if not skill.is_file():
+        return FAIL, ".claude/skills/router/SKILL.md is missing"
+    text = skill.read_text(encoding="utf-8", errors="ignore")
+    if not re.search(r"(?m)^name:\s*router\s*$", text):
+        return FAIL, "router SKILL.md has no 'name: router' frontmatter"
+    if ".claude/agents/router.md" not in text:
+        return FAIL, "router SKILL.md does not point to .claude/agents/router.md"
+    if "workov router active" not in text:
+        return FAIL, "router SKILL.md does not announce the role ('workov router active')"
+    if "# Git Permission Check" not in text:
+        return FAIL, "router SKILL.md does not point to router.md's Git Permission Check"
+    via_link = REPO_ROOT / ".agents" / "skills" / "router" / "SKILL.md"
+    if not via_link.is_file():
+        return FAIL, ".agents/skills/router/SKILL.md does not resolve (Codex cannot see the skill)"
+    router_md = (REPO_ROOT / ".claude" / "agents" / "router.md").read_text(encoding="utf-8", errors="ignore")
+    if ".claude/skills/router/SKILL.md" not in router_md:
+        return FAIL, "router.md does not point to the router skill's tool map"
+    check = re.search(r"(?ms)^# Git Permission Check\n(.*?)^# ", router_md)
+    if not check or "Exception: workov projects." not in check.group(1):
+        return FAIL, "router.md has no '# Git Permission Check' section with the exception text"
+    return PASS, "router skill present, reachable via .agents/skills, announces the role, and runs the git permission check"
+
+
+def check_unknown_model_priced_high(ctx: Ctx):
+    """An unknown model is priced at the most expensive configured rate."""
+    import importlib.util
+    path = REPO_ROOT / ".claude" / "scripts" / "telemetry.py"
+    spec = importlib.util.spec_from_file_location("selftest_telemetry_price", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rates = {"cheap": {"in": 1e-7, "out": 2e-7, "cache": 1e-8},
+             "dear": {"in": 1.5e-5, "out": 7.5e-5, "cache": 1.5e-6}}
+    key, rate = mod._price("some-future-model", rates)
+    if key != "unknown" or rate is not rates["dear"]:
+        return FAIL, "unknown model priced as {!r} at {!r}, want 'unknown' at the dearest rate".format(key, rate)
+    key, rate = mod._price("model-cheap-1", rates)
+    if key != "cheap" or rate is not rates["cheap"]:
+        return FAIL, "a known model was priced as {!r}".format(key)
+    return PASS, "unknown model -> dearest rate (flagged 'unknown'); known model -> its own rate"
+
+
+def check_dashboard_reports_blocked_sockets(ctx: Ctx):
+    """start-dashboard.sh's holder probe says 'blocked' when sockets are forbidden."""
+    src = (REPO_ROOT / ".claude" / "scripts" / "start-dashboard.sh").read_text(encoding="utf-8")
+    m = re.search(r"read -r -d '' SD_PY <<'PYEOF' \|\| true\n(.*?)\nPYEOF\n", src, re.S)
+    if not m:
+        return FAIL, "cannot find the embedded SD_PY block"
+    if 'blocked)' not in src:
+        return FAIL, "start-dashboard.sh has no 'blocked' holder case"
+    driver = (
+        "import socket, sys\n"
+        "src = sys.stdin.read()\n"
+        "class Boom(socket.socket):\n"
+        "    def __init__(self, *a, **k):\n"
+        "        raise PermissionError(1, 'Operation not permitted')\n"
+        "socket.socket = Boom\n"
+        "sys.argv = ['sd', 'holder', '3080', '/nonexistent', '/nonexistent/pid']\n"
+        "exec(compile(src, 'sd_py', 'exec'), {'__name__': '__main__'})\n"
+    )
+    proc = subprocess.run([sys.executable, "-I", "-c", driver], input=m.group(1),
+                          capture_output=True, text=True, timeout=20)
+    first = (proc.stdout.splitlines() or [""])[0]
+    if proc.returncode != 0 or first != "blocked":
+        return FAIL, "holder with forbidden sockets printed {!r} (exit {}), want 'blocked'".format(
+            proc.stdout.strip()[:120], proc.returncode)
+    return PASS, "holder probe prints 'blocked' when socket() raises EPERM, and the shell handles that case"
+
+
+def check_codex_harness_files(ctx: Ctx):
+    """Codex support: project config shipped, and delegate-task.sh uses valid, safe flags."""
+    cfg = REPO_ROOT / ".codex" / "config.toml"
+    if not cfg.is_file():
+        return FAIL, ".codex/config.toml is missing"
+    text = cfg.read_text(encoding="utf-8")
+    for needle in ("network_access = true", 'writable_roots = ["../.git"]'):
+        if needle not in text:
+            return FAIL, ".codex/config.toml lacks {}".format(needle)
+    install = (REPO_ROOT / ".claude" / "scripts" / "install.sh").read_text(encoding="utf-8")
+    manifest = re.search(r"MANIFEST=\((.*?)\)", install, re.S)
+    if not manifest or ".codex/config.toml" not in manifest.group(1).split():
+        return FAIL, "install.sh MANIFEST does not include .codex/config.toml"
+    delegate = (REPO_ROOT / ".claude" / "scripts" / "delegate-task.sh").read_text(encoding="utf-8")
+    code = "\n".join(l for l in delegate.splitlines() if not l.lstrip().startswith("#"))
+    if "--full-auto" in code:
+        return FAIL, "delegate-task.sh still passes --full-auto (removed in codex-cli 0.179)"
+    review = [l for l in code.splitlines() if "--sandbox read-only" in l]
+    if not review or any("||" in l or "2>/dev/null" in l for l in review):
+        return FAIL, "codex review must run read-only with no unsandboxed fallback and visible errors"
+    return PASS, ".codex/config.toml shipped and installed; delegate-task.sh codex flags valid and review stays read-only"
+
+
+def check_delegate_skips_inside_codex(ctx: Ctx):
+    """delegate-task.sh codex skips (exit 75) inside Codex and never starts a nested codex."""
+    import tempfile
+    script = REPO_ROOT / ".claude" / "scripts" / "delegate-task.sh"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        marker = tmp / "called"
+        fake = tmp / "codex"
+        fake.write_text("#!/bin/sh\ntouch '{}'\nexit 0\n".format(marker))
+        fake.chmod(0o755)
+        env = dict(os.environ, PATH="{}:{}".format(tmp, os.environ.get("PATH", "")),
+                   CODEX_THREAD_ID="selftest")
+        for action in ("review", "exec"):
+            proc = subprocess.run(["bash", str(script), "codex", action, "x"], cwd=str(tmp),
+                                  env=env, capture_output=True, text=True, timeout=20)
+            if proc.returncode != 75 or "already running inside Codex" not in proc.stderr:
+                return FAIL, "{}: exit {} stderr {!r}, want exit 75 and the skip message".format(
+                    action, proc.returncode, proc.stderr.strip()[:160])
+            if marker.exists():
+                return FAIL, "{}: the nested codex was started".format(action)
+        env.pop("CODEX_THREAD_ID")
+        proc = subprocess.run(["bash", str(script), "codex", "review", "x"], cwd=str(tmp),
+                              env=env, capture_output=True, text=True, timeout=20)
+        if proc.returncode != 0 or not marker.exists():
+            return FAIL, "outside Codex the delegate did not run (exit {})".format(proc.returncode)
+    return PASS, "inside Codex: review and exec exit 75 with the skip message and no nested codex; outside: codex runs"
+
+
+def _fixture_copy(ctx: Ctx, tmp: Path) -> Path:
+    """A private copy of the fixture's scripts, specs and agent-free tree."""
+    dst = tmp / "repo"
+    shutil.copytree(str(ctx.fixture / ".claude"), str(dst / ".claude"))
+    shutil.copytree(str(ctx.fixture / "specs"), str(dst / "specs"))
+    return dst
+
+
+def _git(repo: Path, *args):
+    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
+                          cwd=str(repo), capture_output=True, text=True, timeout=30)
+
+
+def check_run_dry_run(ctx: Ctx):
+    """workov-run.sh codex --dry-run: override in the prompt; uncommitted tickets refused."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        repo = _fixture_copy(ctx, tmp)
+        board = repo / "specs" / "tickets" / "BOARD.md"
+        board.write_text(board.read_text(encoding="utf-8")
+                         + "| 123 | Selftest ready ticket | ready | solo | P1 | alongside |\n", encoding="utf-8")
+        (repo / ".gitignore").write_text("job/\n__pycache__/\n", encoding="utf-8")
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        if _git(repo, "commit", "-q", "-m", "fixture").returncode != 0:
+            return FAIL, "could not commit the fixture copy"
+        bindir = tmp / "bin"
+        bindir.mkdir()
+        (bindir / "codex").write_text("#!/bin/sh\nexit 0\n")
+        (bindir / "codex").chmod(0o755)
+        env = dict(os.environ, PATH="{}:{}".format(bindir, os.environ.get("PATH", "")),
+                   HOME=str(tmp / "home"), CODEX_HOME=str(tmp / "home" / ".codex"))
+        env.pop("CODEX_THREAD_ID", None)
+        script = repo / ".claude" / "scripts" / "workov-run.sh"
+        proc = subprocess.run(["bash", str(script), "codex", "--dry-run"], cwd=str(repo),
+                              env=env, capture_output=True, text=True, timeout=90)
+        out = proc.stdout + proc.stderr
+        if proc.returncode != 0:
+            return FAIL, "dry run exit {}: {}".format(proc.returncode, out.strip()[-200:])
+        line = next((l for l in out.splitlines() if "would run:" in l), "")
+        if "codex exec --subagents" not in line or "router" not in line or "no-commit" not in line:
+            return FAIL, "dry-run command lacks codex exec --subagents, $router or the override: {!r}".format(line[:200])
+        (repo / "specs" / "tickets" / "124-untracked").mkdir()
+        (repo / "specs" / "tickets" / "124-untracked" / "rd.md").write_text("x\n")
+        proc = subprocess.run(["bash", str(script), "codex", "--dry-run"], cwd=str(repo),
+                              env=env, capture_output=True, text=True, timeout=90)
+        if proc.returncode != 1 or "not committed" not in proc.stderr:
+            return FAIL, "an untracked ticket was not refused (exit {})".format(proc.returncode)
+    return PASS, "dry run prints codex exec --subagents with $router and the commit override; uncommitted tickets -> exit 1"
+
+
+def check_dashboard_refuses_inside_codex(ctx: Ctx):
+    """start-dashboard.sh inside Codex exits 75 instead of starting a doomed server."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _fixture_copy(ctx, Path(tmp))
+        port = pick_ephemeral_port()
+        env = dict(os.environ, CODEX_THREAD_ID="selftest")
+        proc = subprocess.run(["bash", str(repo / ".claude" / "scripts" / "start-dashboard.sh"),
+                               "--port", str(port), "--tunnel", "local"], cwd=str(repo),
+                              env=env, capture_output=True, text=True, timeout=60)
+        if proc.returncode != 75 or "inside Codex" not in proc.stderr:
+            return FAIL, "exit {} stderr {!r}, want exit 75 and the Codex message".format(
+                proc.returncode, proc.stderr.strip()[-160:])
+        if port_listening(port):
+            return FAIL, "something listens on :{} after the refusal".format(port)
+    return PASS, "inside Codex: exit 75 with the message, nothing listening on :{}".format(port)
+
+
+def check_apply_setup_rate_flag(ctx: Ctx):
+    """apply-setup.py --rate writes one telemetry rate; a bad value exits 2 and writes nothing."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _fixture_copy(ctx, Path(tmp))
+        script = repo / ".claude" / "scripts" / "apply-setup.py"
+        cfg = repo / "specs" / "workov.config.json"
+        ok = subprocess.run([sys.executable, str(script), "--config", str(cfg), "--rate", "foo-model=2/8"],
+                            cwd=str(repo), capture_output=True, text=True, timeout=60)
+        if ok.returncode != 0:
+            return FAIL, "--rate foo-model=2/8 exited {}".format(ok.returncode)
+        rate = json.loads(cfg.read_text(encoding="utf-8"))["telemetry"]["rates"].get("foo-model")
+        if rate != {"in": 2.0, "out": 8.0, "cache": 0.2}:
+            return FAIL, "foo-model rate is {!r}".format(rate)
+        before = cfg.read_bytes()
+        bad = subprocess.run([sys.executable, str(script), "--config", str(cfg), "--rate", "bad=x/1"],
+                             cwd=str(repo), capture_output=True, text=True, timeout=60)
+        if bad.returncode != 2 or cfg.read_bytes() != before:
+            return FAIL, "--rate bad=x/1 exited {} (want 2) or changed the config".format(bad.returncode)
+    return PASS, "--rate foo-model=2/8 -> in 2, out 8, cache 0.2; --rate bad=x/1 -> exit 2, config unchanged"
+
+
 # --- runner ------------------------------------------------------------------
 # FR-1 inventory. Execution order matters: auth_lockout runs LAST among the
 # server checks (it locks the client IP for 10 minutes), and apply-setup /
@@ -1892,6 +2106,14 @@ RUN_ORDER = [
     ("no_live_token_in_files", check_no_live_token_in_files),
     ("no_provider_secrets_in_files", check_no_provider_secrets_in_files),
     ("scripts_python_isolated", check_scripts_python_isolated),
+    ("router_skill_reachable", check_router_skill_reachable),
+    ("unknown_model_priced_high", check_unknown_model_priced_high),
+    ("dashboard_reports_blocked_sockets", check_dashboard_reports_blocked_sockets),
+    ("codex_harness_files", check_codex_harness_files),
+    ("delegate_skips_inside_codex", check_delegate_skips_inside_codex),
+    ("run_dry_run", check_run_dry_run),
+    ("dashboard_refuses_inside_codex", check_dashboard_refuses_inside_codex),
+    ("apply_setup_rate_flag", check_apply_setup_rate_flag),
 ]
 CHECK_NAMES = [name for name, _ in RUN_ORDER]
 SERVER_CHECKS = {

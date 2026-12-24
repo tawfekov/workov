@@ -27,7 +27,8 @@ read_baseline() / write_baseline()
 Every cost figure is an ESTIMATE: tokens x the rates in
 specs/workov.config.json `telemetry.rates` (USD per 1M tokens, keys are
 matched as substrings of the model name, longest key first). A model that
-matches no key is priced at the CHEAPEST configured rate and reported with
+matches no key is priced at the MOST EXPENSIVE configured rate (so budget
+caps err on the side of stopping early) and reported with
 `"rate": "unknown"` in `byModel` (and listed in `unknownModels`) - it is never
 dropped. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
 
@@ -649,8 +650,10 @@ def _price(model: str, rates: dict):
     for key in sorted(rates, key=len, reverse=True):
         if key in m:
             return key, rates[key]
-    cheapest = min(rates.values(), key=lambda r: r["in"] + r["out"])
-    return "unknown", cheapest
+    # Unknown model: price it at the most expensive rate, so a budget cap stops
+    # too early rather than too late. Add the model to telemetry.rates to fix it.
+    dearest = max(rates.values(), key=lambda r: r["in"] + r["out"])
+    return "unknown", dearest
 
 
 # --------------------------------------------------------------------------- #
