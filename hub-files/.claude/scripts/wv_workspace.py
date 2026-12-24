@@ -301,8 +301,11 @@ def safe_path(base, rel, secrets_ok=True):
     full = os.path.realpath(os.path.join(base, *parts)) if parts else os.path.realpath(base)
     if not _within(full, base):
         raise WsError(403, "That path leaves the project folder.")
-    # a symlink in the middle of the path that points elsewhere is caught above; refuse a final secret-looking name too
-    if not secrets_ok and parts and _DENY_NAMES.search(parts[-1]):
+    # the checks count for the file that is really opened, not only for the name as typed: a link, or a Windows short name (ENV~1, GIT~1)
+    real = os.path.relpath(full, os.path.realpath(base)).replace("\\", "/").split("/")
+    if any(p.lower() == ".git" for p in real):
+        raise WsError(403, "The .git folder is not reachable from here.")
+    if not secrets_ok and parts and (_DENY_NAMES.search(parts[-1]) or _DENY_NAMES.search(real[-1])):
         raise WsError(403, "Files that hold secrets are not opened here. Use your own editor for " + parts[-1] + ".")
     return full, "/".join(parts)
 
@@ -994,10 +997,28 @@ def op_status(base):
     return {"info": info, "entries": entries, "stashes": stashes}
 
 
+def is_secret(path):
+    return bool(_DENY_NAMES.search(str(path).strip().strip('"').rsplit("/", 1)[-1]))
+
+
+def without_secrets(diff):
+    """a diff without the files that hold secrets: they are not opened here, so their changes are not shown either"""
+    keep = []
+    for part in re.split(r"(?m)^(?=diff --(?:git|cc|combined) )", diff):
+        names = []
+        for ln in part.split("\n@@", 1)[0].splitlines():
+            m = re.match(r"(?:diff --(?:git|cc|combined)|---|\+\+\+|rename (?:from|to)|copy (?:from|to)) (.+)$", ln)
+            if m:
+                names += [m.group(1).split("\t")[0]] + (re.split(r"\s+(?=\"?[a-z]/)", m.group(1)) if ln.startswith("diff ") else [])
+        if not (part.startswith("diff ") and any(is_secret(n) for n in names)):
+            keep.append(part)
+    return "".join(keep)
+
+
 def op_diff(base, qs):
     need_repo(base)
     sha = _q(qs, "sha")
-    _, rel = safe_path(base, _q(qs, "path")) if _q(qs, "path") else (None, "")
+    _, rel = safe_path(base, _q(qs, "path"), secrets_ok=False) if _q(qs, "path") else (None, "")
     if sha:
         args = ["show", "--no-color", "--format=", "-U3", _ref(sha)]
     else:
@@ -1008,7 +1029,7 @@ def op_diff(base, qs):
         if base_ref:
             args = ["diff", "--no-color", "-U3", _ref(base_ref) + "...HEAD"]
     out, _ = git(base, *args, *(["--", rel] if rel else []), limit=MAX_DIFF)
-    return {"diff": _txt(out), "truncated": len(out) >= MAX_DIFF}
+    return {"diff": without_secrets(_txt(out)), "truncated": len(out) >= MAX_DIFF}
 
 
 def op_blob(base, qs):
@@ -1081,7 +1102,7 @@ def op_search(base, qs):
     res = []
     for ln in _txt(out).splitlines():
         m = re.match(r"^(.*?):(\d+):(.*)$", ln)
-        if m:
+        if m and not is_secret(m.group(1)):
             res.append({"path": m.group(1), "line": int(m.group(2)), "text": m.group(3)[:300]})
         if len(res) >= MAX_SEARCH:
             break
@@ -1476,6 +1497,8 @@ def route(handler, parsed, method):
                 _send_asset(handler, sub[4:] or "index.html")
                 return
             qs = urllib.parse.parse_qs(parsed.query)
+            if sub in ("pty/read", "pty/stream", "pty/list", "browse", "roots") and handler._is_viewer():
+                raise WsError(403, "The read-only link does not show terminals or the folders of this computer.")
             if sub in ("pty/read", "pty/stream", "pty/list"):
                 if not handler._check_auth(require_token=True, header_only=True):
                     return
