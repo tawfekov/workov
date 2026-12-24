@@ -155,6 +155,7 @@ function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group',
 
 // ---------- orders from index.js ----------
 const on = {
+  cursor(p) { if (!solid) touch(p.x, p.y); },
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
   cfg(d) { const g = cfg.gravity; cfg = d.cfg; ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); $('#muteBadge').hidden = !cfg.muted; listen(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },

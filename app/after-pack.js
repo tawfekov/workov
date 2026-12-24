@@ -5,6 +5,7 @@
 const path = require('node:path');
 exports.default = async function afterPack(ctx) {
   for (const f of ['icon.png', 'icon.ico']) if (!require('node:fs').existsSync(path.join(__dirname, f))) throw new Error(f + ' is missing: run "npm run icon" first, or the tray shows no logo.');
+  if (ctx.electronPlatformName !== 'win32') return; // only a Windows exe is stamped
   const rcedit = require('rcedit');
   const exe = path.join(ctx.appOutDir, ctx.packager.appInfo.productFilename + '.exe');
   await (rcedit.rcedit || rcedit)(exe, {

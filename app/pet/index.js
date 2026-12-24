@@ -104,6 +104,8 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     win = new BrowserWindow({ x: at.x, y: at.y, width: at.width, height: at.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, title: cfg.name, webPreferences: { ...PREFS, backgroundThrottling: false } });
     win.setIgnoreMouseEvents(true, { forward: true }); win.setAlwaysOnTop(cfg.onTop, 'floating'); lock(win);
     win.loadFile(path.join(__dirname, 'pet.html')); win.on('closed', () => { win = null; }); const w = win;
+    // Linux tells a click-through window nothing about the mouse, so the pet asks where it is; Windows and macOS forward it
+    if (process.platform === 'linux') { let was = ''; const t = setInterval(() => { if (w.isDestroyed()) { clearInterval(t); return; } const p = screen.getCursorScreenPoint(), b = w.getBounds(), k = p.x + ',' + p.y; if (k !== was) { was = k; send('cursor', { x: p.x - b.x, y: p.y - b.y }); } }, 60); }
     w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set('listening'); startEars(); earMode(); warm(); });
     w.webContents.on('render-process-gone', (_e, d) => { log('pet window gone: ' + d.reason); if (!w.isDestroyed()) w.destroy(); });
   }

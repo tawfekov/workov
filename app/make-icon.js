@@ -3,7 +3,7 @@
 'use strict';
 const fs = require('node:fs');
 const zlib = require('node:zlib');
-const N = 256, K = N / 64; // drawn on a 64 grid, scaled up: the installer needs at least 256 px
+const N = Number(process.argv[2]) || 256, K = N / 64; // drawn on a 64 grid, scaled up: the installer needs at least 256 px
 const px = Buffer.alloc(N * N * 4);
 const set = (x, y, r, g, b, a = 255) => { if (x < 0 || y < 0 || x >= N || y >= N) return; const i = (y * N + x) * 4; px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = a; };
 // rounded ink tile
@@ -25,8 +25,10 @@ const raw = Buffer.alloc((N * 4 + 1) * N);
 for (let y = 0; y < N; y++) { raw[y * (N * 4 + 1)] = 0; px.copy(raw, y * (N * 4 + 1) + 1, y * N * 4, (y + 1) * N * 4); }
 const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(N, 0); ihdr.writeUInt32BE(N, 4); ihdr[8] = 8; ihdr[9] = 6;
 const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+if (N !== 256) { fs.writeFileSync('icon-' + N + '.png', png); process.exit(0); } // macOS and Linux packages want 512
 fs.writeFileSync('icon.png', png);
 const head = Buffer.alloc(22); head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(1, 4);
 head[6] = N % 256; head[7] = N % 256; head.writeUInt16LE(1, 10); head.writeUInt16LE(32, 12); head.writeUInt32LE(png.length, 14); head.writeUInt32LE(22, 18);
 fs.writeFileSync('icon.ico', Buffer.concat([head, png]));
 console.log('icon.png and icon.ico written (' + png.length + ' bytes)');
+require('node:child_process').execFileSync(process.execPath, [__filename, '512']);

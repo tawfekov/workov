@@ -23,7 +23,8 @@ const size = (n) => PACKS[n].reduce((a, f) => a + f.bytes, 0);
 
 function create(dir, { get = fetch } = {}) {
   const busy = {}; const mark = (n) => path.join(dir, n + (n === 'ears' ? '-2' : '') + '.ok');
-  const has = (n) => fs.existsSync(mark(n));
+  const can = (n) => n !== 'ears' || process.platform === 'win32'; // the speech model needs a newer sherpa-onnx than npm has; only the Windows build of it is bundled (native/)
+  const has = (n) => can(n) && fs.existsSync(mark(n));
   async function one(f, tick, signal) {
     const out = path.join(dir, f.to), part = out + '.part'; fs.mkdirSync(path.dirname(out), { recursive: true });
     const r = await get(f.url, { signal }); if (!r.ok) throw new Error('The download answered ' + r.status + '.');
@@ -32,12 +33,13 @@ function create(dir, { get = fetch } = {}) {
     if (n !== f.bytes || hash.digest('hex') !== f.sha) { fs.rmSync(part, { force: true }); throw new Error('The download was damaged. Try again.'); }
     if (!f.unpack) { fs.renameSync(part, out); return; }
     fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-    await new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xjf', part, '-C', out, '--strip-components', '1'], { windowsHide: true }, (e) => (e ? no(new Error('The download could not be unpacked.')) : ok())));
+    await new Promise((ok, no) => execFile(process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xjf', part, '-C', out, '--strip-components', '1'], { windowsHide: true }, (e) => (e ? no(new Error('The download could not be unpacked.')) : ok())));
     fs.rmSync(part, { force: true });
   }
   return {
     has, size, busy: (n) => !!busy[n],
     async install(n, progress = () => {}) {
+      if (!can(n)) throw new Error('Hearing works on Windows only for now. Moves and the voice work here.');
       if (busy[n]) return false; const ac = busy[n] = new AbortController(); let done = 0, last = 0; const total = size(n);
       try { for (const f of PACKS[n]) await one(f, (k) => { done += k; if (Date.now() - last > 200) { last = Date.now(); progress(done, total); } }, ac.signal); fs.writeFileSync(mark(n), new Date().toISOString()); return true; } finally { delete busy[n]; }
     },

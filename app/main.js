@@ -50,18 +50,18 @@ function token() { const a = fleetJson('job/dashboard-auth.json'); return a && a
 // (?token=... -> stored in localStorage, then stripped from the URL by the page itself), so it opens already signed
 // in instead of showing PIN REQUIRED. Never done for a remote visitor — this only ever runs inside this app.
 function dashboardUrl() { const t = token(); return `http://127.0.0.1:${port()}/` + (t ? `?token=${encodeURIComponent(t)}` : ''); }
-function gitBash() { return ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe'].find((p) => fs.existsSync(p)) || null; }
+const plat = require('./platform'); plat.fixPath(); const gitBash = plat.bash;
 
 function prerequisites() {
-  const has = (exe) => spawnSync('where.exe', [exe], { encoding: 'utf8', windowsHide: true }).status === 0;
+  const { has } = plat;
   return [
     ['Fleet folder', fs.existsSync(path.join(cfg.fleet, 'specs', 'worker-fleet.config.json')), 'Pick the fleet folder (tray menu)'],
-    ['Git Bash', !!gitBash(), 'Install Git for Windows'],
-    ['Python', has('python.exe') || has('python3.exe'), 'Install Python 3'],
-    ['Node', has('node.exe'), 'Install Node.js'],
-    ['OpenCode', has('opencode.cmd') || has('opencode.exe') || has('opencode'), 'Install OpenCode (pnpm add -g opencode)'],
-    ['Claude Code', has('claude.exe') || has('claude'), 'Install Claude Code (needed for chat, planner, designer)'],
-    ['cloudflared', has('cloudflared.exe'), 'Install cloudflared (only for the phone link)'],
+    ['Git and bash', !!gitBash(), 'Install Git'],
+    ['Python', has(plat.python()), 'Install Python 3'],
+    ['Node', has('node'), 'Install Node.js'],
+    ['OpenCode', has('opencode'), 'Install OpenCode (pnpm add -g opencode)'],
+    ['Claude Code', has('claude'), 'Install Claude Code (needed for chat, planner, designer)'],
+    ['cloudflared', has('cloudflared'), 'Install cloudflared (only for the phone link)'],
   ].map(([name, ok, hint]) => ({ name, ok, hint }));
 }
 
@@ -171,7 +171,7 @@ function menu() {
     { label: 'Start fleet', click: () => act('wv_fleet_start') },
     { label: 'Restart router (fresh session)', click: () => act('wv_router_restart') },
     { type: 'separator' },
-    { label: 'Start with Windows', type: 'checkbox', checked: !!cfg.autostart, click: (i) => { cfg.autostart = i.checked; saveCfg(); applyLoginItem(); } },
+    { label: plat.WIN ? 'Start with Windows' : 'Start when I sign in', type: 'checkbox', checked: !!cfg.autostart, click: (i) => { cfg.autostart = i.checked; saveCfg(); applyLoginItem(); } },
     { label: 'Add project…', click: () => addProject(win) },
     { label: 'Choose fleet folder…', click: chooseFleet },
     { label: 'Chat from the phone link', type: 'checkbox', checked: cfg.remoteChat !== false, click: (i) => { cfg.remoteChat = i.checked; saveCfg(); } },
@@ -213,7 +213,7 @@ async function confirmQuit(parent) {
   const res = await require('./quit-all').quitAll({ hub: cfg.fleet, port: port(), bash: gitBash(), home: require('node:os').homedir(), snapshot: procs.snapshot,
     log: (l) => { try { fs.appendFileSync(path.join(path.dirname(CFG_FILE), 'launcher.log'), `[${new Date().toISOString()}] quit: ${l}\n`); } catch { /* best effort */ } } });
   if (res.wasOn) { cfg.resumeFleet = true; saveCfg(); }
-  if (!res.agents || !res.left || res.left.length) await dialog.showMessageBox({ type: 'warning', title: APP_NAME, message: 'Some parts may still be running', detail: 'Details are in ' + path.join(path.dirname(CFG_FILE), 'launcher.log') + '. You can end them from the Task Manager.', buttons: ['Close'] });
+  if (!res.agents || !res.left || res.left.length) await dialog.showMessageBox({ type: 'warning', title: APP_NAME, message: 'Some parts may still be running', detail: 'Details are in ' + path.join(path.dirname(CFG_FILE), 'launcher.log') + '. You can end them from the ' + (plat.MAC ? 'Activity Monitor.' : plat.WIN ? 'Task Manager.' : 'system monitor.'), buttons: ['Close'] });
   app.quit();
 }
 function updateTray() { if (!tray || quitting) return; tray.setToolTip(APP_NAME + ': ' + status.text); tray.setContextMenu(menu()); }
@@ -230,7 +230,7 @@ async function addProject(parent) {
   if (addingProject) return { ok: false, error: 'A project is already being added.' };
   const ap = require('./add-project');
   const bash = require('./setup').gitBash();
-  if (!bash) { dialog.showErrorBox('Git Bash is missing', 'Install Git for Windows first (the fleet scripts run in Git Bash).'); return { ok: false }; }
+  if (!bash) { dialog.showErrorBox('Git is missing', 'Install Git first (the fleet scripts need git and bash).'); return { ok: false }; }
   const r = await dialog.showOpenDialog(parent || undefined, { title: 'Choose the project folder (a git repository)', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
   const repo = r.filePaths[0];
@@ -302,7 +302,7 @@ function openChat() {
   chatWin.loadFile(path.join(__dirname, 'chat.html'), { query: { name: APP_NAME } });
 }
 // inside the installed app the bundled Claude binary sits next to app.asar, not inside it
-function bundledClaude() { try { const p = require.resolve('@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe').replace('app.asar', 'app.asar.unpacked'); return fs.existsSync(p) ? p : ''; } catch { return ''; } }
+function bundledClaude() { try { const p = require.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude${plat.WIN ? '.exe' : ''}`).replace('app.asar', 'app.asar.unpacked'); return fs.existsSync(p) ? p : ''; } catch { return ''; } }
 function rememberFolder(p) { cfg.chatCwd = p; cfg.chatRecent = [p, ...(cfg.chatRecent || []).filter((x) => x !== p)].slice(0, 8); saveCfg(); }
 function setupChat() {
   const push = (kind, data) => {
