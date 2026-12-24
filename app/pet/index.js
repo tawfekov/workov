@@ -77,7 +77,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     p.on('spawn', () => { try { os.setPriority(p.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* it only starts to talk later */ } });
     p.on('message', ({ kind, data }) => {
       if (kind === 'ready') { earsOk = !!(data && data.wake); tell('status', status()); }
-      else if (kind === 'wake') wake(); else if (kind === 'clap') { if (cfg.clap && mode === 'listening') { set('listening'); send('act', 'whip'); } }
+      else if (kind === 'wake') wake(); else if (kind === 'clap') { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) { if (mode === 'listening') set('listening'); send('act', 'whip'); } }
       else if (kind === 'enrol') tell('enrol', data); else if (kind === 'enrolled') learned(data);
       else if (kind === 'stranger') { near = false; if (mode === 'listening') { set('listening'); send('voice', false); } }
       else if (kind === 'voice') { near = data; if (data && mode === 'listening') { clearTimeout(timer); send('voice', true); } else if (!data) send('voice', false); }

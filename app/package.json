@@ -39,6 +39,7 @@
       "processes.js",
       "quit-all.js",
       "pet/**/*",
+      "native/clap/**/*",
       "processes.html",
       "processes-page.js",
       "processes-preload.js",
@@ -64,7 +65,8 @@
     ],
     "asarUnpack": [
       "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**",
-      "node_modules/sherpa-onnx-*/**"
+      "node_modules/sherpa-onnx-*/**",
+      "native/clap/**"
     ],
     "win": {
       "target": "nsis",

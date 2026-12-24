@@ -15,23 +15,34 @@ function pieces(name, tokens) {
   return out.length ? out.join(' ') : null;
 }
 
-// One hand clap, from the unprocessed microphone. It looks at fast changes only (treble), where a clap towers over voices and fans.
-// A clap stands alone; keys and mouse clicks come in rows, so anything with a neighbour is ignored.
-function clapper(level = 0.5) {
-  const W = 80, min = 0.25 - 0.22 * level; let bg = 0.002, buf = [], prev = 0, hot = null, since = 999, wait = 0, d0 = 0;
-  return (samples) => {
-    let hit = false;
-    for (const s of samples) {
-      buf.push(s); if (buf.length < W) continue;
-      let e = 0, d = 0; for (const x of buf) { e += x * x; d += (x - prev) * (x - prev); prev = x; } e = Math.sqrt(e / W); d = Math.sqrt(d / W); buf = []; since++;
-      if (wait && !--wait) hit = true;
-      const jump = d > bg * 7 && d > 0.012 && d > e * 0.6;
-      if (hot) { hot.n++; hot.d = Math.max(hot.d, d); if (d < hot.d * 0.4) { if (hot.n >= 2 && hot.n <= 10 && hot.d > min && hot.alone) { wait = 50; d0 = hot.d; } hot = null; since = 0; } else if (hot.n > 10) { hot = null; since = 0; wait = 0; } }
-      else if (jump && since > 12) { if (wait && d > d0 * 0.3) wait = 0; hot = { d, n: 0, alone: since > 90 }; }
-      bg += (Math.min(d, bg * 2 + 0.0005) - bg) * 0.04;
+// Hand claps, from the unprocessed microphone. It looks at fast changes only (treble), where a clap towers over voices and fans.
+// A clap rings on in the room for a moment; a key or a mouse click is over at once. A small sound model (judge) then rules out
+// typing, knocks, voices and coughs, and knows repeated clapping. Tuned on real recordings, half of them kept aside to check it.
+function clapper(level = 0.5, judge = null) {
+  const W = 80, KEEP = 14400, min = Math.max(0.02, 0.095 - 0.09 * level); let bg = 0.002, part = [], prev = 0, n = 0, last = -999, rest = 0, open = [], near = [], hist = [0, 0, 0], past = new Float32Array(0);
+  const real = (c) => { const sum = (a, b, k) => c.b.slice(a, b).reduce((x, y) => x + y[k], 0), pk = Math.max(...c.b.slice(0, 5).map((x) => x[0])), p = c.b.findIndex((x) => x[0] === pk), tail = sum(p + 4, p + 12, 0) / 8 / pk, bright = Math.sqrt(sum(p, p + 4, 1) / (sum(p, p + 4, 2) + 1e-12)); return pk > min && tail > 0.12 && tail < 0.9 && bright > 0.42 && bright < 1.1; };
+  return (samples, talking) => {
+    let hit = false; const all = new Float32Array(past.length + samples.length); all.set(past); all.set(samples, past.length);
+    for (let i = 0; i < samples.length; i++) {
+      part.push(samples[i]); if (part.length < W) continue;
+      let e = 0, q = 0; for (const x of part) { e += x * x; q += (x - prev) * (x - prev); prev = x; } const d = Math.sqrt(q / W); part = []; n++; if (rest) rest--;
+      for (const c of open) c.b.push([d, q, e]);
+      if (d > bg * 4 && d > 0.02 && d > hist[0] * 2.5 && n - last > 16) { last = n; near.push(n); open.push({ b: [[d, q, e]] }); }
+      bg += (Math.min(d, bg * 2 + 0.0005) - bg) * 0.04; hist = [hist[1], hist[2], d];
+      if (open.length && open[0].b.length >= 60) { // 0.3 seconds later the whole sound is known
+        const c = open.shift(); near = near.filter((x) => n - x < 260); if (rest) continue; const ok = !talking && near.length < 5 && real(c), // five in a row is typing or steps
+          end = past.length + i + 1, j = judge && judge(all.slice(Math.max(0, end - KEEP), end));
+        if (j ? j.clap > 0.15 || (ok && Math.log((j.hands + 1e-6) / (j.other + 1e-6)) > -5.2) : ok) { hit = true; rest = 200; }
+      }
     }
-    return hit;
+    past = all.slice(-KEEP); return hit;
   };
+}
+// what the sound model hears in 0.9 seconds
+const HANDS = ['Clapping', 'Applause', 'Hands', 'Finger snapping', 'Slap, smack'], OTHER = ['Speech', 'Laughter', 'Cough', 'Sneeze', 'Breathing', 'Walk, footsteps', 'Typing', 'Computer keyboard', 'Door', 'Creak', 'Wood', 'Animal'];
+function soundJudge(sherpa) {
+  const dir = path.join(__dirname, '..', 'native', 'clap').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'), t = new sherpa.AudioTagging({ model: { ced: path.join(dir, 'model.int8.onnx'), numThreads: 1, debug: 0, provider: 'cpu' }, labels: path.join(dir, 'class_labels_indices.csv'), topK: 527 });
+  return (samples) => { const st = t.createStream(); st.acceptWaveform({ samples, sampleRate: RATE }); const r = { clap: 0, hands: 0, other: 0 }; for (const e of t.compute(st, 527)) { if (e.name === 'Clapping' || e.name === 'Applause') r.clap = Math.max(r.clap, e.prob); if (HANDS.includes(e.name)) r.hands = Math.max(r.hands, e.prob); else if (OTHER.includes(e.name)) r.other = Math.max(r.other, e.prob); } return r; };
 }
 
 // what a speech model writes when it hears only noise
@@ -45,8 +56,9 @@ const ENGLISH = /\b(the|a|an|i|you|it|is|are|was|do|does|did|can|could|will|woul
 const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—…]/.test(t) || (t.trim().split(/\s+/).length > 2 && !ENGLISH.test(t)));
 
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
+  let judge = null; try { judge = soundJudge(sherpa); } catch { /* without it, only the rule decides */ }
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, tail = [], sure = 0, talk = [], shown = false, tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, tail = [], sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
@@ -87,7 +99,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
     for (; i + 512 <= all.length; i += 512) vad.acceptWaveform(all.subarray(i, i + 512));
     left = all.slice(i);
-    const on = vad.isDetected(); if (on !== voiced) { voiced = on; talk = []; if (!on && shown) { shown = false; emit('voice', false); } }
+    const on = vad.isDetected(); if (on !== voiced) { voiced = on; spoke = Date.now(); talk = []; if (!on && shown) { shown = false; emit('voice', false); } }
     // "Listening" appears once it is clear that it is speech, and the owner's
     if (on && !shown) { talk.push(chunk); if (talk.length === (guard() ? 10 : 4) && (!guard() || like(joined(talk)) > 0.25)) { shown = true; emit('voice', true); } }
     while (!vad.isEmpty()) {
@@ -103,11 +115,11 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = shown = false; talk = []; tail = []; }
   return {
     // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
-    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (me && !who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false }); if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel); if (mode === 'awake') ears(); return { wake: !!kws }; },
+    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (me && !who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false }); if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
     hold(b) { held = b; clear(); },
     audio, transcribe,
-    raw(chunk) { if (mode === 'awake' && opts.clap && clap && clap(chunk)) emit('clap'); },
+    raw(chunk) { if (mode === 'awake' && opts.clap && clap && clap(chunk, voiced || Date.now() - spoke < 700)) emit('clap'); },
     enrol(on) { enrol = on ? [] : null; if (on) { ears(); emit('enrol', 0); } },
     speak({ id, text, sid, speed }) {
       const born = Date.now();
