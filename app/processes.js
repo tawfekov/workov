@@ -1,14 +1,13 @@
 'use strict';
 // Lists what runs in the background for the fleet (dashboards, router, agents, test runs, tunnels, chat engine) and
-// stops one on request. Windows only: the list comes from WMI, a stop is `taskkill /T /F`. Nothing is stopped without
+// stops one on request. The list and the stop come from platform.js (Windows, macOS, Linux). Nothing is stopped without
 // the caller having confirmed it, and a stop re-reads the live list first so a reused pid can never be hit by mistake.
-const { execFile } = require('child_process');
 const path = require('path');
 
-const PS = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,@{n='Start';e={$_.CreationDate.ToString('o')}},CommandLine,WorkingSetSize | ConvertTo-Json -Compress";
+const { snapshot, killTree } = require('./platform');
 
 const folderOf = (cmd) => {
-  const m = /([A-Za-z]:[\\/][^"]*?)[\\/](?:\.claude|node_modules|\.opencode)[\\/]/.exec(cmd || '');
+  const m = /((?:[A-Za-z]:[\\/]|(?<![^\s"'=])\/)[^"]*?)[\\/](?:\.claude|node_modules|\.opencode)[\\/]/.exec(cmd || '');
   return m && !/AppData/i.test(m[1]) ? path.basename(m[1].replace(/[\\/]+$/, '')) : '';
 };
 
@@ -35,7 +34,7 @@ const RULES = [
   { id: 'tunnel', test: (p) => /^cloudflared(\.exe)?$/i.test(p.Name),
     group: 'Network', label: (p) => { const m = /127\.0\.0\.1:(\d+)/.exec(p.CommandLine || ''); return 'Cloudflare tunnel' + dot(m && ':' + m[1]); },
     risk: 'Remote and phone access through the tunnel goes offline. Nothing else is affected.' },
-  { id: 'chat-engine', test: (p) => /^claude(\.exe)?$/i.test(p.Name) && /Programs[\\/]Workov|workov[\\/]app/i.test(p.ExecutablePath || p.CommandLine || ''),
+  { id: 'chat-engine', test: (p) => /^claude(\.exe)?$/i.test(p.Name) && /Programs[\\/]Workov|workov[\\/]app|Workov\.app\/|\/opt\/Workov\/|\.mount_Workov/i.test(p.ExecutablePath || p.CommandLine || ''),
     group: 'Chat', label: () => 'Claude chat engine',
     risk: 'The chat reply being written stops. The conversation itself is kept.' },
 ];
@@ -47,17 +46,6 @@ function heavyLabel(p) {
   return (what === 'test run' ? 'Test run' : what[0].toUpperCase() + what.slice(1)) + dot(folderOf(c));
 }
 
-function snapshot() {
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS], { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 30000 }, (err, out) => {
-      if (err) return reject(err);
-      try { const j = JSON.parse(out); resolve(Array.isArray(j) ? j : [j]); } catch (e) { reject(e); }
-    });
-  });
-}
-
-// Pure: turns a raw process list into the rows the window shows. Children of a shown process fold into it and add their
-// memory, so one test run shows once with its browser and bundler included.
 function classify(all, selfPid) {
   const byPid = new Map(all.map((p) => [p.ProcessId, p]));
   const kids = new Map();
@@ -96,9 +84,7 @@ async function stop(pid, start) {
   const rows = classify(await snapshot(), process.pid);
   const row = rows.find((r) => r.pid === pid && r.start === start);
   if (!row) return { ok: false, error: 'That process has already ended or changed.' };
-  return new Promise((resolve) => {
-    execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 20000 }, (err) => resolve(err ? { ok: false, error: String(err.message || err).slice(0, 200) } : { ok: true }));
-  });
+  return killTree(pid);
 }
 
 module.exports = { list, stop, classify, snapshot, RULES };

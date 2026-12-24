@@ -11,7 +11,9 @@
     "selftest": "electron . --selftest",
     "pack": "node make-icon.js && node build.js",
     "dist": "node make-icon.js && electron-builder --win nsis",
-    "postinstall": "node native/apply.js"
+    "postinstall": "node native/apply.js",
+    "dist:mac": "node make-icon.js && electron-builder --mac",
+    "dist:linux": "node make-icon.js && electron-builder --linux"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -33,6 +35,7 @@
     "electronVersion": "33.4.11",
     "files": [
       "main.js",
+      "platform.js",
       "chat-engine.js",
       "preload.js",
       "shell-preload.js",
@@ -64,7 +67,7 @@
       "accounts.js"
     ],
     "asarUnpack": [
-      "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**",
+      "node_modules/@anthropic-ai/claude-agent-sdk-*/**",
       "node_modules/sherpa-onnx-*/**",
       "native/clap/**"
     ],
@@ -105,6 +108,29 @@
           "!**/__pycache__/**"
         ]
       }
-    ]
-  }
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "icon-512.png",
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "The desktop pet listens for its name and your orders. Everything is understood on this computer."
+      }
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "icon-512.png",
+      "category": "Development",
+      "maintainer": "Workov",
+      "executableName": "workov"
+    }
+  },
+  "homepage": "https://github.com/tawfekov/workov"
 }

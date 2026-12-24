@@ -11,7 +11,7 @@ const others = [P(4, 'python.exe', 'python C:/other/hub/.claude/scripts/dashboar
   assert.deepStrictEqual(leftovers([...mine, ...others], hub, 3082).map((p) => p.ProcessId), [1, 2, 3]);
   let alive = [...mine, ...others]; const calls = [];
   const exec = async (cmd, args) => { const line = [path.basename(cmd), ...args.map((a) => path.basename(a))].join(' '); calls.push(line); if (/wv-stop/.test(line)) assert(fs.existsSync(path.join(hub, 'job', 'fleet-off')), 'nothing new may start before the agents stop'); if (/^taskkill/.test(line)) alive = alive.filter((p) => String(p.ProcessId) !== args[1]); return { ok: true, out: '' }; };
-  const o = { hub, port: 3082, bash: 'bash', home, snapshot: async () => alive, exec };
+  const o = { hub, port: 3082, bash: 'bash', home, snapshot: async () => alive, exec, win: true };
   assert.deepStrictEqual(await quitAll(o), { wasOn: true, agents: true, left: [] });
   assert.deepStrictEqual(calls.map((c) => (/wv-stop|service stop|--stop|taskkill/.exec(c) || [])[0]), ['wv-stop', 'service stop', '--stop', 'taskkill', 'taskkill', 'taskkill']);
   assert.deepStrictEqual(alive, others);
