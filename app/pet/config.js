@@ -11,7 +11,7 @@
     gravity: bool(true), bounce: num(0, 0.8, 0.35), wander: bool(false), calm: bool(false),
     speak: bool(true), voiceKind: one(['any', 'male', 'female'], 'any'), voice: num(0, 9, 0), twoVoices: bool(false), voiceAr: num(0, 9, 2), reply: one(['same', 'ar', 'en'], 'same'), feeling: bool(true), rate: num(0.7, 1.4, 1), volume: num(0, 1, 0.8),
     mic: text(200, '', true), muted: bool(false), language: one(['both', 'ar', 'en'], 'both'), wake: num(0, 1, 0.5), sleepAfter: one([30, 60, 120, 300, 0], 60),
-    listen: bool(true), wakeName: text(24, 'Hey Pico'), prompt: text(1500, '', true), remember: bool(true),
+    onlyMe: bool(true), listen: bool(true), wakeName: text(24, 'Hey Pico'), prompt: text(1500, '', true), remember: bool(true),
     clap: bool(true), clapLevel: num(0, 1, 0.5), word: text(12, 'WORK!'), sounds: bool(true),
   };
   function clean(raw) {

@@ -1,5 +1,5 @@
 'use strict';
-// The pet's ears and voice, all on this PC (sherpa-onnx): wake name, voice detection, speech to text, clap, and the Supertonic voices.
+// The pet's ears and voice, all on this PC (sherpa-onnx): wake name, voice detection, speech to text, whose voice it is, clap, and the Supertonic voices.
 // Runs in its own process (speech-worker.js) because every one of these calls blocks. Nothing here writes audio anywhere.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -46,7 +46,7 @@ const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—
 
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, tail = [], sure = 0, talk = [], shown = false, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
@@ -59,9 +59,16 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
       maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: 2, keywordsThreshold: Math.max(0.03, s), keywordsBuf: `${p} @wake\n`, keywordsBufSize: Buffer.byteLength(`${p} @wake\n`) });
   }
   function ears() {
-    if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.5, minSpeechDuration: 0.25, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
+    if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.6, minSpeechDuration: 0.3, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
     if (!asr) asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { cohereTranscribe: { encoder: at('speech', 'cohere-encoder.int8.onnx'), decoder: at('speech', 'cohere-decoder.int8.onnx'), usePunct: true, useItn: true }, tokens: at('speech', 'tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } });
+    if (!who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false });
   }
+  // a voice as a list of numbers; two recordings of one person point the same way (1 = same, about 0.15 = strangers)
+  function print(samples) { const st = who.createStream(); st.acceptWaveform({ samples, sampleRate: RATE }); const v = who.compute(st, false), n = Math.hypot(...v) || 1; return Array.from(v, (x) => x / n); }
+  const like = (samples) => print(samples).reduce((a, x, i) => a + x * me[i], 0);
+  const guard = () => !!(opts.onlyMe && me && who);
+  // the shorter the sound, the less it proves; just after a sure match, a short "yes" is trusted a little more
+  function mine(samples) { if (!guard()) return true; const sec = samples.length / RATE, p = like(samples), need = sec >= 1.5 ? 0.42 : sec >= 0.8 ? 0.35 : Date.now() - sure < 20000 ? 0.24 : 0.33; if (p >= 0.42) sure = Date.now(); return p >= need; }
   function voice() {
     if (!tts) { const f = (n) => at('voice', n); tts = new sherpa.OfflineTts({ model: { supertonic: { durationPredictor: f('duration_predictor.int8.onnx'), textEncoder: f('text_encoder.int8.onnx'), vectorEstimator: f('vector_estimator.int8.onnx'), vocoder: f('vocoder.int8.onnx'), ttsJson: f('tts.json'), unicodeIndexer: f('unicode_indexer.bin'), voiceStyle: f('voice.bin') }, numThreads: threads, provider: 'cpu', debug: 0 }, maxNumSentences: 1 }); }
   }
@@ -73,24 +80,35 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   function audio(chunk) {
     if (held || mode === 'off') return;
     if (mode === 'asleep') {
-      if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
-      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); emit('wake'); return; } }
+      tail.push(chunk); if (tail.length > 15) tail.shift(); if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
+      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); if (guard() && like(joined(tail)) < 0.28) { emit('stranger'); return; } emit('wake'); return; } }
       return;
     }
     const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
     for (; i + 512 <= all.length; i += 512) vad.acceptWaveform(all.subarray(i, i + 512));
     left = all.slice(i);
-    if (vad.isDetected() !== voiced) { voiced = !voiced; emit('voice', voiced); }
-    while (!vad.isEmpty()) { const seg = vad.front(false); vad.pop(); emit('hearing'); const text = transcribe(seg.samples); emit('heard', { text }); }
+    const on = vad.isDetected(); if (on !== voiced) { voiced = on; talk = []; if (!on && shown) { shown = false; emit('voice', false); } }
+    // "Listening" appears once it is clear that it is speech, and the owner's
+    if (on && !shown) { talk.push(chunk); if (talk.length === (guard() ? 10 : 4) && (!guard() || like(joined(talk)) > 0.25)) { shown = true; emit('voice', true); } }
+    while (!vad.isEmpty()) {
+      const seg = vad.front(false).samples; vad.pop();
+      if (enrol) { enrol.push(seg); const sec = enrol.reduce((a, x) => a + x.length, 0) / RATE; if (sec >= 12) { const v = print(joined(enrol)); enrol = null; me = v; sure = Date.now(); emit('enrolled', v); } else emit('enrol', sec / 12); continue; }
+      if (level(seg) < 0.008 || !mine(seg)) { emit('stranger'); continue; }
+      emit('hearing'); emit('heard', { text: transcribe(seg) });
+    }
   }
-  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = false; }
+  // loudness of the loudest fifth, so pauses do not count
+  function level(x) { const e = []; for (let i = 0; i + 320 <= x.length; i += 320) { let s = 0; for (let k = i; k < i + 320; k++) s += x[k] * x[k]; e.push(Math.sqrt(s / 320)); } e.sort((a, b) => b - a); return e[Math.floor(e.length / 5)] || 0; }
+  function joined(list) { const out = new Float32Array(list.reduce((a, x) => a + x.length, 0)); let n = 0; for (const x of list) { out.set(x, n); n += x.length; } return out; }
+  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = shown = false; talk = []; tail = []; }
   return {
     // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
-    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel); if (mode === 'awake') ears(); return { wake: !!kws }; },
+    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (me && !who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false }); if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
     hold(b) { held = b; clear(); },
     audio, transcribe,
     raw(chunk) { if (mode === 'awake' && opts.clap && clap && clap(chunk)) emit('clap'); },
+    enrol(on) { enrol = on ? [] : null; if (on) { ears(); emit('enrol', 0); } },
     speak({ id, text, sid, speed }) {
       const born = Date.now();
       speaking = speaking.then(async () => {

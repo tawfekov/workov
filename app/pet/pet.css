@@ -76,3 +76,4 @@ textarea{width:100%;min-height:120px;padding:10px 12px;border:1px solid var(--li
 .none{color:var(--dim);padding:14px 0}.under{display:flex;gap:8px;align-items:center;margin-top:8px}.under input{flex:1;min-width:0}.count{color:var(--faint);font-size:12.5px;flex:1}.warn{color:var(--bad);font-size:13px;margin:6px 0 0}
 #bubble .say{max-height:42vh;overflow:auto}
 @media(max-width:640px){.split{grid-template-columns:1fr;grid-template-rows:auto 1fr}.tabs{flex-direction:row;overflow:auto;padding:8px;border:0;border-bottom:1px solid var(--line)}.tabs button{white-space:nowrap}.row{grid-template-columns:1fr;gap:8px}.row>.ctl{justify-self:start}.cast>*{min-height:190px}.cast svg{height:120px}}
+.learn{align-items:flex-start}.learn .acts{display:flex;gap:8px}.read{margin:10px 0;line-height:1.7}.read span{display:block}.learn .meter{margin-top:8px}.pack+.pack{margin-top:10px}

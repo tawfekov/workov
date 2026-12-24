@@ -14,6 +14,8 @@ const PACKS = {
     { url: CO + 'cohere-encoder.int8.onnx', to: 'speech/cohere-encoder.int8.onnx', bytes: 754558826, sha: '7625f9d004119645e2060e4838ac89eeece62b7908d69b210a4d33af56723104' },
     { url: CO + 'cohere-decoder.int8.onnx', to: 'speech/cohere-decoder.int8.onnx', bytes: 199935724, sha: '2cf352c3c11f894d5bee528a5adbaa66751dd541655996085e3fb0d7a52ed706' },
     { url: CO + 'tokens.txt', to: 'speech/tokens.txt', bytes: 207432, sha: '21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899' },
+    // tells the owner's voice from other people's
+    { url: GH + 'speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx', to: 'speaker.onnx', bytes: 26530589, sha: 'ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b' },
   ],
   voice: [{ url: GH + 'tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2', to: 'voice', unpack: true, bytes: 128774318, sha: '82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427' }],
 };
