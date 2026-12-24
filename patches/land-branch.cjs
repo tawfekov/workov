@@ -14,8 +14,8 @@ const must = (a) => { if (!s.includes(a)) throw new Error('anchor missing in lan
 if (!s.includes('function landOnBranch')) {
   const sub = (a, b) => { must(a); s = s.replace(a, () => b); };
   sub('function withoutTickets(branch, ticketDir) {', "function withoutTickets(branch, ticketDir, baseRef) {");
-  sub("  sh('git', ['fetch', '-q', 'origin', 'main']);\n  const base = sh('git', ['merge-base', branch, 'origin/main']);",
-    "  const baseName = (baseRef || 'origin/main').replace(/^origin\\//, '');\n  sh('git', ['fetch', '-q', 'origin', baseName]);\n  const base = sh('git', ['merge-base', branch, baseRef || 'origin/main']);");
+  sub("  shRetry('git', ['fetch', '-q', 'origin', 'main']);\n  const base = sh('git', ['merge-base', branch, 'origin/main']);",
+    "  const baseName = (baseRef || 'origin/main').replace(/^origin\\//, '');\n  shRetry('git', ['fetch', '-q', 'origin', baseName]);\n  const base = sh('git', ['merge-base', branch, baseRef || 'origin/main']);");
   sub('async function land(nnn, branch) {\n  const url = await openMr(ticket(nnn), branch, true);\n  log(`MR_URL ${url}`);\n}',
 `async function land(nnn, branch) {
   const landing = branchLanding(nnn);
