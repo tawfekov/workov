@@ -80,7 +80,7 @@ def header_layer(text):
 def backup(stamp, path):
     path = Path(path)
     if path.exists():
-        dst = HOME / "backups" / ("settings-" + stamp) / path.drive.replace(":", "") / Path(*path.parts[1:] if path.drive else path.parts)
+        dst = HOME / "backups" / ("settings-" + stamp) / path.drive.replace(":", "") / Path(*path.parts[1:] if path.anchor else path.parts)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dst)
 
