@@ -9,7 +9,7 @@ const PetRig = (() => {
   const lerp = (a, b, t) => a + (b - a) * t, cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), S = Math.sin;
   const ease = (t) => 1 - Math.pow(1 - cl(t), 4);
   // resting pose. y up; angles in degrees, ears and arms measured outward from straight up / straight down
-  const REST = { y: 0, x: 0, sx: 1, sy: 1, rot: 0, tilt: 0, hx: 0, hy: 0, earL: 17, earR: 17, bend: 0, armL: 14, armR: 14, footL: 0, footR: 0, toe: 0, eye: 1, happy: 0, lx: 0, ly: 0, brow: 0, smile: 0.55, open: 0, blush: 0.45, tail: 0, tears: 0, sweat: 0, lap: 0, zzz: 0 };
+  const REST = { y: 0, x: 0, sx: 1, sy: 1, rot: 0, tilt: 0, hx: 0, hy: 0, earL: 17, earR: 17, bend: 0, armL: 14, armR: 14, footL: 0, footR: 0, toe: 0, eye: 1, happy: 0, lx: 0, ly: 0, brow: 0, smile: 0.55, open: 0, blush: 0.2, tail: 0, tears: 0, sweat: 0, lap: 0, zzz: 0 };
   const SPRING = { earL: [110, 11], earR: [110, 11], bend: [80, 8], tail: [38, 6], sx: [300, 21], sy: [300, 21], rot: [130, 16], tilt: [90, 16], hy: [120, 18], hx: [120, 18], eye: [900, 52], open: [900, 50], lx: [200, 24], ly: [200, 24], lap: [300, 26], armL: [420, 26], armR: [420, 26], y: [500, 30] };
   const POSE = {
     idle: (t) => ({ sy: 1 + 0.011 * S(t * 1.5), sx: 1 - 0.006 * S(t * 1.5), hy: 0.8 * S(t * 1.5 - 0.6), tilt: 2.2 * S(t * 0.45), tail: 9 * S(t * 0.7), eye: 0.93, earL: 15 + 2 * S(t * 0.7) + (S(t * 0.55) > 0.99 ? 16 : 0), earR: 15 + 2 * S(t * 0.7 + 1) }),
@@ -17,7 +17,7 @@ const PetRig = (() => {
     thinking: (t) => ({ earL: 44, earR: 5 + 3 * S(t * 1.2), tilt: -6, lx: 0.7 * S(t * 0.6), ly: -0.8, armR: -122, smile: 0.1, brow: 0.3, tail: 14 * S(t * 1.5) }),
     talking: (t) => ({ earL: 14 + 3 * S(t * 3), earR: 14 + 3 * S(t * 3 + 1), tilt: 3 * S(t * 1.4), hy: -1 * Math.abs(S(t * 3)), armR: 34 + 14 * S(t * 1.7), smile: 0.7, tail: 10 * S(t * 1.3) }),
     asking: (t) => ({ earL: 8, earR: 30, tilt: 7, armL: 48, armR: 48, brow: 0.3, smile: 0.3, eye: 1.04, tail: 6 * S(t * 1.2) }),
-    asleep: (t) => ({ earL: 114, earR: 110, hy: 15 + 1.8 * S(t * 1.1), tilt: 5, eye: 0, sy: 0.91 + 0.016 * S(t * 1.1), sx: 1.06 - 0.009 * S(t * 1.1), armL: 4, armR: 4, smile: 0.4, tail: -46, zzz: 0.8, blush: 0.8 }),
+    asleep: (t) => ({ earL: 114, earR: 110, hy: 15 + 1.8 * S(t * 1.1), tilt: 5, eye: 0, sy: 0.91 + 0.016 * S(t * 1.1), sx: 1.06 - 0.009 * S(t * 1.1), armL: 4, armR: 4, smile: 0.4, tail: -46, zzz: 0.8, blush: 0.35 }),
     held: (t) => ({ earL: 30, earR: 30, armL: 118 + 10 * S(t * 15), armR: 118 - 10 * S(t * 15), footL: -9 + 5 * S(t * 13), footR: -9 - 5 * S(t * 13), toe: 34, eye: 1.18, smile: 0, open: 0.35, sy: 1.07, sx: 0.95 }),
     air: () => ({ earL: 34, earR: 34, armL: 96, armR: 96, footL: -5, footR: -5, toe: 28, eye: 1.12, open: 0.3, sy: 1.06, sx: 0.96 }),
   };
@@ -67,12 +67,14 @@ const PetRig = (() => {
     const eL = ear(), eR = ear();
     el('path', { d: 'M0,-77 C31,-77 51,-59 53,-38 C54,-31 60,-25 57,-19 C55,-15 51,-15 49,-12 C40,-3 22,0 0,0 C-22,0 -40,-3 -49,-12 C-51,-15 -55,-15 -57,-19 C-60,-25 -54,-31 -53,-38 C-51,-59 -31,-77 0,-77Z', fill: FUR, ...line }, head);
     el('path', { d: 'M0,-74 C4,-67 5,-59 0,-52 C-5,-59 -4,-67 0,-74Z', fill: C.shade, opacity: 0.6 }, head);
-    const flower = el('g', { transform: 'translate(36,-68) rotate(14)' }, head); for (let i = 0; i < 5; i++) el('path', { d: 'M0,-2 C-7,-6 -6,-15 0,-14 C6,-15 7,-6 0,-2Z', transform: `rotate(${i * 72})`, fill: '#fffaf3', stroke: C.ink, 'stroke-width': 1.5 }, flower); el('circle', { r: 3.4, fill: '#eebf6a', stroke: C.ink, 'stroke-width': 1.3 }, flower);
+    // a short ruffled tuft of hair between the ears
+    el('path', { d: 'M-19,-73 C-21,-82 -17,-89 -10,-92 C-11,-87 -9,-84 -6,-83 C-5,-92 1,-99 10,-101 C7,-95 8,-90 11,-87 C14,-91 18,-93 23,-93 C19,-88 20,-80 17,-72 C8,-66 4,-61 1,-59 C-1,-64 -9,-68 -19,-73Z', fill: C.dark, ...line }, head);
+    el('path', { d: 'M-6,-78 C-3,-83 0,-88 4,-91 M6,-76 C8,-80 11,-83 14,-85', ...line, 'stroke-width': 1.4, fill: 'none', opacity: 0.55 }, head);
     const face = el('g', {}, head);
     el('path', { d: 'M0,-30 C13,-32 26,-25 26,-15 C25,-6 13,-3 0,-3 C-13,-3 -25,-6 -26,-15 C-26,-25 -13,-32 0,-30Z', fill: C.cream, opacity: 0.9 }, face);
     const blushes = [-1, 1].map((s) => el('ellipse', { cx: s * 38, cy: -19, rx: 12, ry: 8, fill: `url(#${id}c)` }, face));
-    const eyes = [-1, 1].map((s) => { const g = el('g', {}, face), ball = el('g', {}, g); el('ellipse', { rx: 8.6, ry: 10.8, fill: C.eye }, ball); el('ellipse', { cy: 4.6, rx: 5.8, ry: 4.6, fill: '#a87058', opacity: 0.7 }, ball); el('path', { d: 'M-9.5,-4 C-7,-12.5 5,-13.5 9.5,-5.5 L13,-8.5', transform: `scale(${s},1)`, fill: 'none', stroke: C.eye, 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, ball); const shine = el('g', {}, ball); el('circle', { cx: 3, cy: -4.5, r: 2.9, fill: '#fff' }, shine); el('circle', { cx: -3, cy: 4, r: 1.3, fill: '#fff', opacity: 0.8 }, shine); return { g, ball, shine, lid: el('path', { fill: 'none', ...line }, g), s }; });
-    const brows = [-1, 1].map((s) => ({ s, p: el('path', { fill: 'none', ...line, 'stroke-width': 2.2 }, face) }));
+    const eyes = [-1, 1].map((s) => { const g = el('g', {}, face), ball = el('g', {}, g); el('ellipse', { rx: 8.6, ry: 10.8, fill: C.eye }, ball); el('ellipse', { cy: 4.6, rx: 5.8, ry: 4.6, fill: '#a87058', opacity: 0.7 }, ball); el('path', { d: 'M-9,-5 C-6.5,-12 5,-12.5 9,-5.5', transform: `scale(${s},1)`, fill: 'none', stroke: C.eye, 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, ball); const shine = el('g', {}, ball); el('circle', { cx: 3, cy: -4.5, r: 2.9, fill: '#fff' }, shine); el('circle', { cx: -3, cy: 4, r: 1.3, fill: '#fff', opacity: 0.8 }, shine); return { g, ball, shine, lid: el('path', { fill: 'none', ...line }, g), s }; });
+    const brows = [-1, 1].map((s) => ({ s, p: el('path', { fill: 'none', ...line, stroke: C.dark, 'stroke-width': 4.4 }, face) }));
     el('path', { d: 'M-4.5,-25 Q0,-28 4.5,-25 Q3.5,-20.5 0,-19.5 Q-3.5,-20.5 -4.5,-25Z', fill: '#e59a8c', ...line, 'stroke-width': 1.5 }, face);
     const mouth = el('path', { fill: '#a8584f', ...line, 'stroke-width': 2.1 }, face);
     const whisk = el('path', { fill: 'none', ...line, 'stroke-width': 1.1, opacity: 0.45 }, face);
@@ -102,9 +104,9 @@ const PetRig = (() => {
       for (const e of eyes) {
         const shut = p.eye < 0.18 || p.happy > 0.5; e.g.setAttribute('transform', `translate(${e.s * 26 + p.lx * 2},${-37 + p.ly * 1.5})`);
         e.ball.setAttribute('transform', `scale(${Math.min(1.12, 0.94 + p.eye * 0.06)},${Math.max(0.05, p.eye)})`); e.ball.setAttribute('visibility', shut ? 'hidden' : 'visible'); e.shine.setAttribute('transform', `translate(${p.lx * 2},${p.ly * 2})`);
-        e.lid.setAttribute('visibility', shut ? 'visible' : 'hidden'); e.lid.setAttribute('d', p.happy > 0.5 ? 'M-9,4 Q0,-9 9,4' : `M-9,-1 Q0,7 9,-1 M${e.s * 8},1 L${e.s * 12},4`);
+        e.lid.setAttribute('visibility', shut ? 'visible' : 'hidden'); e.lid.setAttribute('d', p.happy > 0.5 ? 'M-9,4 Q0,-9 9,4' : `M-9,-1 Q0,7 9,-1`);
       }
-      for (const b of brows) { const on = Math.abs(p.brow) > 0.12; b.p.setAttribute('opacity', on ? 1 : 0); b.p.setAttribute('d', `M${b.s * 17},${-60 - p.brow * 5} L${b.s * 32},${-60 + p.brow * 4}`); }
+      for (const b of brows) b.p.setAttribute('d', `M${b.s * 17},${-55.5 - p.brow * 5} Q${b.s * 26},${-59.5 - p.brow} ${b.s * 34},${-54.5 + p.brow * 4}`);
       const o = cl(p.open, 0, 1.1), w = 6.5 + 2.5 * Math.abs(p.smile) - (p.smile === 0 ? 2 : 0), c = p.smile * 4.5;
       mouth.setAttribute('fill', o > 0.08 ? '#a8584f' : 'none'); mouth.setAttribute('d', o > 0.08 ? `M${-w},${-15 - c * 0.2} Q0,${-15 + c * 0.5 - (p.smile < 0 ? 6 : 0)} ${w},${-15 - c * 0.2} Q${w * 0.8},${-12 + o * 10} 0,${-12 + o * 11} Q${-w * 0.8},${-12 + o * 10} ${-w},${-15 - c * 0.2}Z` : `M${-w},${-14 - c * 0.4} Q${-w / 2},${-14 + c} 0,${-16 + c * 0.35} Q${w / 2},${-14 + c} ${w},${-14 - c * 0.4}`);
       const q = p.bend * 0.25; whisk.setAttribute('d', `M-31,-19 L${-62 + q},${-25} M-31,-13 L${-61 + q},-9 M31,-19 L${62 + q},-25 M31,-13 L${61 + q},-9`);
