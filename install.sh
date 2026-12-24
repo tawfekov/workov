@@ -144,6 +144,7 @@ fi
 
 # 4. the Workov layer: overlay files, then patches (after setup, which regenerates agent files)
 cp -R "$HERE/overlay/." "$TARGET/"
+cp -R "$HERE/hub-files/." "$TARGET/"
 # The agent files are written by the setup above for the chosen models, so these steps edit them in place.
 for p in agents worker agent-implementer resource-rules ask-before-skip never-discard router-no-heavy designer worker-worktree router-drafts-wait router-projects router-gate-skips agent-stages worker-no-agents evidence-sheets; do
   ( cd "$TARGET" && node "$HERE/patches/$p.cjs" )
@@ -204,7 +205,7 @@ if [ "$DO_COMMAND" = 1 ]; then
   cp "$HERE/overlay/.opencode/plugins/approvals.js" "$HOME/.config/opencode/plugins/approvals.js"
   # Headless runs in repos without worker-fleet use land.cjs from here.
   mkdir -p "$HOME/.claude/wv-fleet"
-  cp "$HERE/overlay/.claude/scripts/land.cjs" "$HOME/.claude/wv-fleet/land.cjs"
+  cp "$HERE/hub-files/.claude/scripts/land.cjs" "$HOME/.claude/wv-fleet/land.cjs"
   # pnpm/npm wrappers: heavy commands (test, lint, build, install) wait their turn machine-wide. router-loop.sh puts this
   # folder first on PATH for the agents it starts.
   mkdir -p "$HOME/.wv-bin" && cp "$HERE"/wv-bin/* "$HOME/.wv-bin/" && chmod +x "$HOME/.wv-bin/"*

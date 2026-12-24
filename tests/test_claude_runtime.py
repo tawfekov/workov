@@ -367,7 +367,7 @@ class RouterLoop(unittest.TestCase):
         for p in (self.home / ".workov", self.home / ".wv-bin", self.hub / "specs", self.hub / "job", self.hub / ".claude" / "scripts",
                   self.hub / ".claude" / "agents", self.hub / ".opencode" / "agents", self.hub / ".opencode" / "plugins", self.stubs, self.neutral):
             p.mkdir(parents=True)
-        shutil.copy(KIT / "overlay" / ".claude" / "scripts" / "router-loop.sh", self.hub / ".claude" / "scripts" / "router-loop.sh")
+        shutil.copy(KIT / "hub-files" / ".claude" / "scripts" / "router-loop.sh", self.hub / ".claude" / "scripts" / "router-loop.sh")
         (self.hub / ".claude" / "agents" / "router.md").write_text(AGENT % ("router", "sonnet"), encoding="utf-8")
         (self.hub / "opencode.json").write_text("{}", encoding="utf-8")
         (self.home / ".workov" / "hub.json").write_text(json.dumps({"root": str(self.hub).replace("\\", "/")}), encoding="utf-8")
@@ -379,6 +379,8 @@ class RouterLoop(unittest.TestCase):
             "import os, sys\nf = os.path.join(os.path.dirname(__file__), 'turns')\nn = int(open(f).read()) if os.path.exists(f) else 0\nopen(f, 'w').write(str(n + 1))\n"
             "print('run\\tproj\\t%s' % os.environ['PROJ_ROOT'] if n < int(os.environ['CYCLES']) else 'idle')\n", encoding="utf-8")
         self.calls = t / "calls.txt"
+        for n in ("opencode", "claude"):  # commands must be executable outside Windows
+            (self.stubs / n).touch(mode=0o755)
         (self.stubs / "opencode").write_text('#!/usr/bin/env bash\necho "opencode $*" >> "$CALLS"\n', encoding="utf-8")
         (self.stubs / "claude").write_text(
             '#!/usr/bin/env bash\necho "claude $*" >> "$CALLS"\n'
