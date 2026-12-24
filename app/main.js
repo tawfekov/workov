@@ -400,7 +400,7 @@ function setupChat() {
   // a pasted screenshot has no file on disk: keep it as one so it travels like any attached file
   h('saveClip', (a) => {
     const ext = ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' })[String(a && a.type)] || path.extname(String((a && a.name) || '')) || '.png';
-    const dir = path.join(require('node:os').tmpdir(), 'workeve-clips'); fs.mkdirSync(dir, { recursive: true });
+    const dir = plat.ownTemp('workeve-clips');
     const file = path.join(dir, 'pasted-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + ext);
     fs.writeFileSync(file, Buffer.from(String((a && a.data) || ''), 'base64')); return file;
   });
@@ -539,7 +539,7 @@ function createWindow() {
     wc.once('destroyed', () => { chatGuests.delete(wc); });
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || url.startsWith(local)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith(require('node:url').pathToFileURL(__dirname).href + '/')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); hiddenAt = Date.now(); if (pet) pet.mainHidden(); } });
   win.on('closed', () => { win = null; chatViewShown = false; });
   win.loadFile(path.join(__dirname, 'start.html'), { query: { name: APP_NAME } });

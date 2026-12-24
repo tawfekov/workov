@@ -9,7 +9,7 @@ const SECRET = /(password|passcode|api[ _-]?key|token|secret|كلمة (السر|
 
 function create(file) {
   let list = []; try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); if (Array.isArray(d)) list = d.filter((f) => f && typeof f.text === 'string'); } catch { /* nothing remembered yet */ }
-  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(list, null, 1)); fs.renameSync(file + '.tmp', file); };
+  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(list, null, 1), { mode: 0o600 }); fs.renameSync(file + '.tmp', file); };
   const overlap = (f, w) => { let n = 0; for (const x of words(f.text)) if (w.has(x)) n++; return n; };
   return {
     all: () => list.map((f) => ({ ...f })),

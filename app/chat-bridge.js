@@ -37,7 +37,7 @@ function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
 
   // files from the phone arrive as {name,type,data}: they are written to a temp folder and handed on as paths
   function normalizeFiles(files) {
-    const dir = path.join(os.tmpdir(), 'workeve-chat-uploads'); fs.mkdirSync(dir, { recursive: true });
+    const dir = require('./platform').ownTemp('workeve-chat-uploads');
     return (Array.isArray(files) ? files : []).slice(0, 8).map((f) => {
       if (typeof f === 'string') return null; // a path from the phone means nothing on this computer
       if (!f || typeof f.data !== 'string') return null;
@@ -99,7 +99,7 @@ function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
       return new Promise((resolve) => {
         server = http.createServer(handler);
         server.listen(0, '127.0.0.1', () => {
-          try { bridgeFile = path.join(fleetDir(), 'job', 'chat-bridge.json'); fs.mkdirSync(path.dirname(bridgeFile), { recursive: true }); fs.writeFileSync(bridgeFile, JSON.stringify({ port: server.address().port, secret, pid: process.pid })); } catch { /* no fleet folder yet */ }
+          try { bridgeFile = path.join(fleetDir(), 'job', 'chat-bridge.json'); fs.mkdirSync(path.dirname(bridgeFile), { recursive: true }); fs.rmSync(bridgeFile, { force: true }); fs.writeFileSync(bridgeFile, JSON.stringify({ port: server.address().port, secret, pid: process.pid }), { mode: 0o600 }); } catch { /* no fleet folder yet */ }
           resolve();
         });
       });
