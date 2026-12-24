@@ -6,12 +6,12 @@ const { BrowserWindow, ipcMain, screen, session, utilityProcess, nativeTheme } =
 const Config = require('./config'), Words = require('./words'), { langOf } = require('./speech-core');
 const { WHERE } = require('./actions');
 
-function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
-  const dir = path.join(dataDir, 'pet'), packs = require('./packs').create(path.join(dir, 'models')), memory = require('./memory').create(path.join(dir, 'memory.json'));
+function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
+  const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), memory = require('./memory').create(path.join(dir, 'memory.json'));
   let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', timer = null, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, loud = null, since = 0, marks = {}, used = null;
   const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
-  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'small', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, facts: memory.all(), voices: Config.VOICES });
+  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, facts: memory.all(), voices: Config.VOICES });
   const pushStatus = () => { send('cfg', { cfg, ears: canHear() }); tell('status', status()); };
 
   // ---------- states ----------
@@ -65,7 +65,7 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
   // ---------- ears and voice process ----------
   function startEars() {
     if (ears || !(packs.has('ears') || packs.has('voice'))) return;
-    const p = ears = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [path.join(dir, 'models')], { serviceName: 'Workov pet speech', stdio: 'ignore' });
+    const p = ears = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [models], { serviceName: 'Workov pet speech', stdio: 'ignore' });
     p.on('spawn', () => { try { os.setPriority(p.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* it only starts to talk later */ } });
     p.on('message', ({ kind, data }) => {
       if (kind === 'ready') { earsOk = !!(data && data.wake); tell('status', status()); }
@@ -78,7 +78,7 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
     p.on('exit', (c) => { if (ears === p) { ears = null; earsOk = false; log('pet speech stopped: ' + c); if (cfg.enabled && c) setTimeout(() => { if (cfg.enabled) startEars(); }, 5000); } });
     earsSet(); earMode();
   }
-  function earsSet() { if (ears) ears.postMessage({ kind: 'set', data: { wakeName: cfg.wakeName, wake: cfg.wake, clap: cfg.clap, clapLevel: cfg.clapLevel, language: cfg.language, ears: cfg.ears === 'small' && packs.has('small') ? 'small' : 'base' } }); }
+  function earsSet() { if (ears) ears.postMessage({ kind: 'set', data: { wakeName: cfg.wakeName, wake: cfg.wake, clap: cfg.clap, clapLevel: cfg.clapLevel, language: cfg.language } }); }
   function stopEars() { const p = ears; ears = null; earsOk = false; if (p) p.kill(); }
 
   // ---------- windows ----------
@@ -106,16 +106,16 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
     const was = cfg, at = cfg.at; cfg = Config.patch(cfg, c); if (at) cfg.at = at; saveCfg(cfg);
     if (cfg.enabled !== was.enabled) { if (cfg.enabled) start(); else stop(); }
     if (win) win.setAlwaysOnTop(cfg.onTop, 'floating');
-    if (['wakeName', 'wake', 'clap', 'clapLevel', 'language', 'ears'].some((k) => cfg[k] !== was[k])) earsSet();
+    if (['wakeName', 'wake', 'clap', 'clapLevel', 'language'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) earMode();
     if (['prompt', 'name', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
     if (cfg.sleepAfter !== was.sleepAfter && mode === 'listening') set('listening');
     pushStatus();
   }
   async function install(n) {
-    if (!['ears', 'small', 'voice'].includes(n) || packs.busy(n)) return;
+    if (!['ears', 'voice'].includes(n) || packs.busy(n)) return;
     tell('progress', { n, done: 0, total: packs.size(n) });
-    try { stopEars(); await packs.install(n, (done, total) => tell('progress', { n, done, total })); if (n === 'small') change({ ears: 'small' }); } catch (e) { tell('packError', { n, message: e.name === 'AbortError' ? '' : String(e.message || e) }); log('pet pack ' + n + ': ' + e.message); }
+    try { stopEars(); await packs.install(n, (done, total) => tell('progress', { n, done, total })); } catch (e) { tell('packError', { n, message: e.name === 'AbortError' ? '' : String(e.message || e) }); log('pet pack ' + n + ': ' + e.message); }
     if (cfg.enabled) startEars(); pushStatus();
   }
 
@@ -129,7 +129,7 @@ function createPet({ dataDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, m
     typing: () => { if (mode === 'asleep') wake(); clearTimeout(timer); },
     spoken: (id) => { if (String(id).split(':')[0] !== String(turn)) return; open = Math.max(0, open - 1); finish(); }, hush: () => { stopTalk(); if (mode !== 'asleep') set('listening'); },
     area: (a) => { const x = areas().find((b) => a && b.x === a.x && b.y === a.y); if (x) place(x); }, at: (p) => { if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { cfg.at = { x: Math.round(p.x), y: Math.round(p.y) }; saveCfg(cfg); } },
-    settings, change: (c) => change(c && typeof c === 'object' ? c : {}), install, cancel: (n) => packs.cancel(n), remove: (n) => { if (!['ears', 'small', 'voice'].includes(n) || packs.busy(n)) return; stopEars(); setTimeout(() => { try { packs.remove(n); } catch (e) { log('pet pack: ' + e.message); } if (cfg.ears === 'small' && n === 'small') change({ ears: 'base' }); if (cfg.enabled) startEars(); pushStatus(); }, 400); },
+    settings, change: (c) => change(c && typeof c === 'object' ? c : {}), install, cancel: (n) => packs.cancel(n), remove: (n) => { if (!['ears', 'voice'].includes(n) || packs.busy(n)) return; stopEars(); setTimeout(() => { try { packs.remove(n); } catch (e) { log('pet pack: ' + e.message); } if (cfg.enabled) startEars(); pushStatus(); }, 400); },
     status: () => pushStatus(), addFact: (t) => { const r = memory.add(t, 'preference'); if (r && r.refused) tell('memoryNote', 'That looks like a password or key, so it was not saved.'); brain.forget(); tell('status', status()); }, removeFact: (i) => { memory.remove(String(i)); brain.forget(); tell('status', status()); }, clearFacts: () => { memory.clear(); brain.forget(); tell('status', status()); },
     test: (t) => { if (!packs.has('voice')) return; startEars(); ears.postMessage({ kind: 'speak', data: { id: 'test:1', text: String(t.text).slice(0, 200), sid: Number(t.sid) || 0, speed: cfg.rate } }); }, act: (m) => { if (!cfg.enabled) change({ enabled: true }); setTimeout(() => { if (mode === 'asleep' && m !== 'sleep') wake(); if (m === 'sleep') sleep(); else send('act', String(m)); }, win ? 0 : 1200); },
   };
