@@ -1,0 +1,103 @@
+'use strict';
+// The pet's ears and voice, all on this PC (sherpa-onnx): wake name, voice detection, Whisper, clap, and the Supertonic voices.
+// Runs in its own process (speech-worker.js) because every one of these calls blocks. Nothing here writes audio anywhere.
+const fs = require('node:fs');
+const path = require('node:path');
+const RATE = 16000;
+
+// The wake-name model knows word pieces ("▁P", "IC", "O"). Any split of the name into known pieces works, longest first.
+function pieces(name, tokens) {
+  const out = [];
+  for (const word of String(name).toUpperCase().replace(/[^A-Z' ]/g, ' ').trim().split(/\s+/).filter(Boolean)) {
+    let rest = '▁' + word;
+    while (rest) { let n = rest.length; while (n && !tokens.has(rest.slice(0, n))) n--; if (!n) return null; out.push(rest.slice(0, n)); rest = rest.slice(n); }
+  }
+  return out.length ? out.join(' ') : null;
+}
+
+// One hand clap: a sudden, bright, very short burst. Speech rises slower and lasts longer, a door is dull, typing is quiet.
+function clapper(level = 0.5) {
+  const W = 160; let bg = 0.003, buf = [], prev = 0, hot = null, rest = 0;
+  const min = 0.32 - 0.24 * level; // the peak it takes
+  return (samples) => {
+    let hit = false;
+    for (const s of samples) {
+      buf.push(s); if (buf.length < W) continue;
+      let e = 0, d = 0, peak = 0; for (const x of buf) { e += x * x; d += (x - prev) * (x - prev); prev = x; peak = Math.max(peak, Math.abs(x)); }
+      e = Math.sqrt(e / W); const bright = Math.sqrt(d / W) / (e + 1e-6); buf = []; rest = Math.max(0, rest - 1);
+      if (hot) { hot.n++; if (e < hot.e * 0.22) { if (hot.n <= 11) { hit = true; rest = 60; } hot = null; } else if (hot.n > 11) { hot = null; rest = 30; } else hot.e = Math.max(hot.e, e); } else if (!rest && peak > min && e > bg * 9 && bright > 0.55) hot = { e, n: 0 };
+      bg += (Math.min(e, bg * 3 + 0.001) - bg) * 0.05;
+    }
+    return hit;
+  };
+}
+
+// what Whisper writes when it hears only noise
+const NOISE = /^(\W*|you|thank you|thanks for watching|bye|\W*(music|موسيقى|applause|تصفيق|blank_audio|silence)\W*|.*(اشتركوا في القناة|نانسي قنقر|ترجمة).*)[.!]*$/i;
+// Whisper sometimes says a short sentence again and again: keep the first
+function once(t) { const w = t.split(/\s+/); for (let n = 2; n <= w.length / 2; n++) { const a = w.slice(0, n).join(' '); if (w.slice(n, 2 * n).join(' ') === a && w.slice(2 * n).join(' ').split(a).join('').trim().length < a.length) return a; } return t; }
+const langOf = (t) => (/[\u0600-\u06ff]/.test(t) ? 'ar' : 'en');
+
+function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
+  const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, asrKey = '', tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let speaking = Promise.resolve(), stopAt = 0;
+
+  function wakeUp() {
+    const model = (n) => at('wake', `${n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx`), tokens = at('wake', 'tokens.txt');
+    if (!fs.existsSync(tokens)) return null;
+    const known = new Set(fs.readFileSync(tokens, 'utf8').split('\n').map((l) => l.split(' ')[0]));
+    const p = pieces(opts.wakeName || 'Hey Pico', known); if (!p) return null;
+    const s = 0.22 - 0.2 * (opts.wake ?? 0.5); // sensitivity 0..1 -> how sure it must be
+    return new sherpa.KeywordSpotter({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: model('encoder'), decoder: model('decoder'), joiner: model('joiner') }, tokens, numThreads: 1, provider: 'cpu', debug: 0 },
+      maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: 2, keywordsThreshold: Math.max(0.03, s), keywordsBuf: `${p} @wake\n`, keywordsBufSize: Buffer.byteLength(`${p} @wake\n`) });
+  }
+  function ears() {
+    if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.5, minSpeechDuration: 0.25, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
+    const m = opts.ears || 'base', key = m + (opts.language || 'both');
+    if (asrKey !== key) { const f = (n) => at('whisper-' + m, `${m}-${n}`); asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { whisper: { encoder: f('encoder.int8.onnx'), decoder: f('decoder.int8.onnx'), language: { ar: 'ar', en: 'en' }[opts.language] || '', task: 'transcribe', tailPaddings: 300 }, tokens: f('tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } }); asrKey = key; }
+  }
+  function voice() {
+    if (!tts) { const f = (n) => at('voice', n); tts = new sherpa.OfflineTts({ model: { supertonic: { durationPredictor: f('duration_predictor.int8.onnx'), textEncoder: f('text_encoder.int8.onnx'), vectorEstimator: f('vector_estimator.int8.onnx'), vocoder: f('vocoder.int8.onnx'), ttsJson: f('tts.json'), unicodeIndexer: f('unicode_indexer.bin'), voiceStyle: f('voice.bin') }, numThreads: threads, provider: 'cpu', debug: 0 }, maxNumSentences: 1 }); }
+  }
+  function transcribe(samples) {
+    const go = (lang) => { const st = asr.createStream(); st.setOption('max_tokens_per_second', '14'); if (lang) st.setOption('language', lang); st.acceptWaveform({ samples, sampleRate: RATE }); asr.decode(st); return asr.getResult(st); };
+    let r = go(); if (r.lang && !['ar', 'en'].includes(r.lang)) r = go('ar'); // short Arabic is sometimes taken for a neighbour language
+    const text = once(String(r.text || '').trim()); return NOISE.test(text) ? '' : text;
+  }
+  function audio(chunk) {
+    if (held || mode === 'off') return;
+    if (mode === 'asleep') {
+      if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
+      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); emit('wake'); return; } }
+      return;
+    }
+    if (clap && opts.clap && clap(chunk)) emit('clap');
+    const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
+    for (; i + 512 <= all.length; i += 512) vad.acceptWaveform(all.subarray(i, i + 512));
+    left = all.slice(i);
+    if (vad.isDetected() !== voiced) { voiced = !voiced; emit('voice', voiced); }
+    while (!vad.isEmpty()) { const seg = vad.front(false); vad.pop(); emit('hearing'); const text = transcribe(seg.samples); emit('heard', { text }); }
+  }
+  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = false; }
+  return {
+    // the wake model is cheap and always ready; Whisper is only loaded when the pet is awake
+    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel); if (mode === 'awake') ears(); return { wake: !!kws }; },
+    mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
+    hold(b) { held = b; clear(); },
+    audio, transcribe,
+    speak({ id, text, sid, speed }) {
+      const born = Date.now();
+      speaking = speaking.then(async () => {
+        if (born < stopAt) return;
+        voice();
+        const a = await tts.generateAsync({ text, sid, speed, enableExternalBuffer: false, generationConfig: { sid, speed, numSteps: 5, extra: { lang: langOf(text) } } });
+        if (born >= stopAt) emit('audio', { id, samples: a.samples, rate: a.sampleRate });
+      }).catch((e) => emit('error', { id, message: String((e && e.message) || e) }));
+      return speaking;
+    },
+    warm() { voice(); },
+    quiet() { stopAt = Date.now() + 1; },
+  };
+}
+module.exports = { create, pieces, clapper, langOf, once, NOISE };
