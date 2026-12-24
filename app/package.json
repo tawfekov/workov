@@ -10,7 +10,8 @@
     "start": "electron .",
     "selftest": "electron . --selftest",
     "pack": "node make-icon.js && node build.js",
-    "dist": "node make-icon.js && electron-builder --win nsis"
+    "dist": "node make-icon.js && electron-builder --win nsis",
+    "postinstall": "node native/apply.js"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -19,7 +20,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.325",
-    "sherpa-onnx-node": "^2.0.4",
+    "sherpa-onnx-node": "2.0.4",
     "zod": "4.6.7"
   },
   "build": {

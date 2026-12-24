@@ -188,7 +188,7 @@ let askingQuit = false;
 function startPet() {
   try {
     pet = require('./pet').createPet({
-      dataDir: path.dirname(CFG_FILE), home: require('node:os').homedir(), cfgOf: () => cfg.pet, saveCfg: (c) => { cfg.pet = c; saveCfg(); updateTray(); },
+      dataDir: path.dirname(CFG_FILE), modelsDir: path.join(WORKOV.root, 'pet-models'), home: require('node:os').homedir(), cfgOf: () => cfg.pet, saveCfg: (c) => { cfg.pet = c; saveCfg(); updateTray(); },
       sdk: () => import('@anthropic-ai/claude-agent-sdk'), claudePath: bundledClaude(), get, act, main: () => (win && !win.isDestroyed() && /^http:\/\/127\.0\.0\.1:/.test(win.webContents.getURL()) ? win : null), chatPage: () => (chatView && chatViewShown && win && win.isVisible() && !chatView.webContents.isDestroyed() ? chatView.webContents : null), showMain: () => { if (!win || !win.isVisible() || win.isMinimized()) open(); },
       chat: async (text) => { await new Promise((r) => setTimeout(r, 900)); if (!engine) throw new Error('Chat is not ready.'); await engine.say({ text }); }, addProject: () => addProject(win),
       log: (l) => { try { fs.appendFileSync(path.join(path.dirname(CFG_FILE), 'launcher.log'), `[${new Date().toISOString()}] ${l}\n`); } catch { /* best effort */ } },

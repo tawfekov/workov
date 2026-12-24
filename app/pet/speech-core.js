@@ -1,5 +1,5 @@
 'use strict';
-// The pet's ears and voice, all on this PC (sherpa-onnx): wake name, voice detection, Whisper, clap, and the Supertonic voices.
+// The pet's ears and voice, all on this PC (sherpa-onnx): wake name, voice detection, speech to text, clap, and the Supertonic voices.
 // Runs in its own process (speech-worker.js) because every one of these calls blocks. Nothing here writes audio anywhere.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,15 +34,19 @@ function clapper(level = 0.5) {
   };
 }
 
-// what Whisper writes when it hears only noise
-const NOISE = /^(\W*|you|thank you|thanks for watching|bye|\W*(music|موسيقى|applause|تصفيق|blank_audio|silence)\W*|.*(اشتركوا في القناة|نانسي قنقر|ترجمة).*)[.!]*$/i;
-// Whisper sometimes says a short sentence again and again: keep the first
+// what a speech model writes when it hears only noise
+const X = '[^\\p{L}\\p{N}]*'; // anything but letters and digits, of any alphabet (\W would match every Arabic word)
+const NOISE = new RegExp(`^(${X}|you|thank you|thanks for watching|bye|${X}(music|موسيقى|applause|تصفيق|blank_audio|silence)${X}|.*(اشتركوا في القناة|نانسي قنقر|ترجمة نانسي).*)[.!]*$`, 'iu');
+// a speech model sometimes says a short sentence again and again: keep the first
 function once(t) { const w = t.split(/\s+/); for (let n = 2; n <= w.length / 2; n++) { const a = w.slice(0, n).join(' '); if (w.slice(n, 2 * n).join(' ') === a && w.slice(2 * n).join(' ').split(a).join('').trim().length < a.length) return a; } return t; }
 const langOf = (t) => (/[\u0600-\u06ff]/.test(t) ? 'ar' : 'en');
+// Very short Arabic is sometimes written as French or Portuguese. English has none of their accents, and a longer English sentence has at least one of these words.
+const ENGLISH = /\b(the|a|an|i|you|it|is|are|was|do|does|did|can|could|will|would|what|which|who|when|where|why|how|to|of|in|on|and|or|my|me|your|this|that|not|no|yes|please|go|open|show|stop|start|make|tell|have|has|all|for|with|hey|hi|hello|ok|okay|pico|ticket|project|page|workspace|chat)\b/i;
+const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—…]/.test(t) || (t.trim().split(/\s+/).length > 2 && !ENGLISH.test(t)));
 
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, asrKey = '', tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
@@ -56,16 +60,15 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   }
   function ears() {
     if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.5, minSpeechDuration: 0.25, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
-    const m = opts.ears || 'base', key = m + (opts.language || 'both');
-    if (asrKey !== key) { const f = (n) => at('whisper-' + m, `${m}-${n}`); asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { whisper: { encoder: f('encoder.int8.onnx'), decoder: f('decoder.int8.onnx'), language: { ar: 'ar', en: 'en' }[opts.language] || '', task: 'transcribe', tailPaddings: 300 }, tokens: f('tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } }); asrKey = key; }
+    if (!asr) asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { cohereTranscribe: { encoder: at('speech', 'cohere-encoder.int8.onnx'), decoder: at('speech', 'cohere-decoder.int8.onnx'), usePunct: true, useItn: true }, tokens: at('speech', 'tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } });
   }
   function voice() {
     if (!tts) { const f = (n) => at('voice', n); tts = new sherpa.OfflineTts({ model: { supertonic: { durationPredictor: f('duration_predictor.int8.onnx'), textEncoder: f('text_encoder.int8.onnx'), vectorEstimator: f('vector_estimator.int8.onnx'), vocoder: f('vocoder.int8.onnx'), ttsJson: f('tts.json'), unicodeIndexer: f('unicode_indexer.bin'), voiceStyle: f('voice.bin') }, numThreads: threads, provider: 'cpu', debug: 0 }, maxNumSentences: 1 }); }
   }
   function transcribe(samples) {
-    const go = (lang) => { const st = asr.createStream(); st.setOption('max_tokens_per_second', '14'); if (lang) st.setOption('language', lang); st.acceptWaveform({ samples, sampleRate: RATE }); asr.decode(st); return asr.getResult(st); };
-    let r = go(); if (r.lang && !['ar', 'en'].includes(r.lang)) r = go('ar'); // short Arabic is sometimes taken for a neighbour language
-    const text = once(String(r.text || '').trim()); return NOISE.test(text) ? '' : text;
+    const go = (lang) => { const st = asr.createStream(); st.setOption('language', lang); st.acceptWaveform({ samples, sampleRate: RATE }); asr.decode(st); return once(String(asr.getResult(st).text || '').trim()); };
+    let text = go({ ar: 'ar', en: 'en' }[opts.language] || 'auto'); if (text && !['ar', 'en'].includes(opts.language) && foreign(text)) text = go('ar');
+    return NOISE.test(text) ? '' : text;
   }
   function audio(chunk) {
     if (held || mode === 'off') return;
@@ -82,7 +85,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   }
   function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = false; }
   return {
-    // the wake model is cheap and always ready; Whisper is only loaded when the pet is awake
+    // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
     set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
     hold(b) { held = b; clear(); },
@@ -102,4 +105,4 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     quiet() { stopAt = Date.now() + 1; },
   };
 }
-module.exports = { create, pieces, clapper, langOf, once, NOISE };
+module.exports = { create, pieces, clapper, langOf, foreign, once, NOISE };
