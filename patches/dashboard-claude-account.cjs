@@ -111,7 +111,7 @@ def wv_claude_login(email):
     cmd = ["claude", "auth", "login", "--claudeai"]
     email = str(email or "").strip()
     if email:
-        if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,120}", email):
+        if not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,120}", email):
             return 400, {"error": "That does not look like an email address."}
         cmd += ["--email", email]
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=(os.name == "nt"), creationflags=WV_DETACH if os.name == "nt" else 0)

@@ -77,6 +77,8 @@ def wv_probe_model(model):
 
 def _wv_probe_raw(model):
     """One-word prompt through OpenCode: (ok, seconds). Uses free tokens only."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._:/-]+", str(model or "")):  # it reaches a command line
+        return False, 0.0
     t0 = time.time()
     try:
         r = subprocess.run(["opencode", "run", "-m", model, "reply with: ok"], capture_output=True, text=True, timeout=55, shell=(os.name == "nt"), creationflags=WV_NOWIN, cwd=str(REPO_ROOT))
