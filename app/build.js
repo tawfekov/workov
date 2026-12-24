@@ -20,6 +20,8 @@ const app = path.join(out, 'resources', 'app');
 fs.mkdirSync(app, { recursive: true });
 for (const f of ['main.js', 'chat-engine.js', 'chat-bridge.js', 'chat-web.js', 'preload.js', 'shell-preload.js', 'setup.js', 'processes.js', 'quit-all.js', 'start.html', 'start-page.js', 'chat.html', 'chat.css', 'chat.js', 'chat-activity.js', 'chat-md.js', 'chat-boot.js', 'package.json', 'icon.png']) fs.copyFileSync(f, path.join(app, f));
 
+fs.cpSync('pet', path.join(app, 'pet'), { recursive: true });
+
 (async () => {
   try {
     const rcedit = require('rcedit');

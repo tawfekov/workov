@@ -39,6 +39,7 @@ try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) }; }
 if (path.normalize(String(cfg.fleet || '')).toLowerCase() === path.normalize(WORKOV.legacyHub).toLowerCase()) cfg.fleet = HUB_DIR;
 const saveCfg = () => { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); };
 
+let pet = null; // the desktop pet (pet/index.js)
 let win = null, tray = null, quitting = false, lastStart = 0, lastNotified = '', status = { text: 'starting…', ok: false };
 
 // ---------- the fleet folder ----------
@@ -156,7 +157,9 @@ function open() {
   const stale = hiddenAt && Date.now() - hiddenAt > STALE_MS;
   if (stale && /^http:\/\/127\.0\.0\.1:/.test(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
   hiddenAt = 0;
+  if (win.isMinimized()) win.restore();
   win.show(); win.focus();
+  if (pet) pet.mainShown();
 }
 function menu() {
   return Menu.buildFromTemplate([
@@ -173,6 +176,7 @@ function menu() {
     { label: 'Choose fleet folder…', click: chooseFleet },
     { label: 'Chat from the phone link', type: 'checkbox', checked: cfg.remoteChat !== false, click: (i) => { cfg.remoteChat = i.checked; saveCfg(); } },
     { label: 'Background processes…', click: openProcesses },
+    ...(pet ? [{ label: 'Desktop pet', type: 'checkbox', checked: pet.cfg().enabled, click: (i) => { pet.change({ enabled: i.checked }); if (i.checked && !cfg.petSeen) { cfg.petSeen = true; saveCfg(); pet.settings('Voice'); } } }, { label: 'Pet settings…', click: () => pet.settings() }] : []),
     { label: 'Setup & checks…', click: openSetup },
     { label: 'About ' + APP_NAME, click: openAbout },
     { type: 'separator' },
@@ -181,6 +185,16 @@ function menu() {
 }
 // ---------- quit: everything of Workov stops, after a warning ----------
 let askingQuit = false;
+function startPet() {
+  try {
+    pet = require('./pet').createPet({
+      dataDir: path.dirname(CFG_FILE), home: require('node:os').homedir(), cfgOf: () => cfg.pet, saveCfg: (c) => { cfg.pet = c; saveCfg(); updateTray(); },
+      sdk: () => import('@anthropic-ai/claude-agent-sdk'), claudePath: bundledClaude(), get, act, main: () => (win && !win.isDestroyed() && /^http:\/\/127\.0\.0\.1:/.test(win.webContents.getURL()) ? win : null), chatPage: () => (chatView && chatViewShown && win && win.isVisible() && !chatView.webContents.isDestroyed() ? chatView.webContents : null), showMain: () => { if (!win || !win.isVisible() || win.isMinimized()) open(); },
+      chat: async (text) => { await new Promise((r) => setTimeout(r, 900)); if (!engine) throw new Error('Chat is not ready.'); await engine.say({ text }); }, addProject: () => addProject(win),
+      log: (l) => { try { fs.appendFileSync(path.join(path.dirname(CFG_FILE), 'launcher.log'), `[${new Date().toISOString()}] ${l}\n`); } catch { /* best effort */ } },
+    });
+  } catch (e) { pet = null; console.error('pet: ' + ((e && e.stack) || e)); } // the app works without it
+}
 async function confirmQuit(parent) {
   if (askingQuit || quitting) return;
   askingQuit = true;
@@ -193,6 +207,7 @@ async function confirmQuit(parent) {
   quitting = true;
   toast('Closing ' + APP_NAME, 'Stopping the agents and services. This can take a minute.');
   if (tray) { tray.setToolTip(APP_NAME + ': closing…'); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Closing ' + APP_NAME + '…', enabled: false }])); }
+  if (pet) pet.stop();
   for (const w of BrowserWindow.getAllWindows()) w.hide();
   await Promise.race([request('POST', '/api/ws/pty/killall', {}), new Promise((ok) => setTimeout(ok, 2000))]); // while the dashboard still answers
   const res = await require('./quit-all').quitAll({ hub: cfg.fleet, port: port(), bash: gitBash(), home: require('node:os').homedir(), snapshot: procs.snapshot,
@@ -408,6 +423,7 @@ function setupChat() {
     try { return 'data:image/jpeg;base64,' + (await chatView.webContents.capturePage()).toJPEG(85).toString('base64'); } catch { return null; }
   });
   ipcMain.handle('shell:openProcesses', (e) => { if (fromDashboard(e)) openProcesses(); });
+  ipcMain.handle('shell:petSettings', (e) => { if (fromDashboard(e) && pet) pet.settings(); });
   ipcMain.handle('shell:quitAll', (e) => { if (fromDashboard(e)) confirmQuit(win); });
   ipcMain.handle('shell:addProject', async (e) => { if (fromDashboard(e)) return addProject(win); });
   ipcMain.handle('shell:chatHide', (e) => { if (fromDashboard(e)) hideChatView(); });
@@ -518,7 +534,7 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url) || url.startsWith(local)) shell.openExternal(url); return { action: 'deny' }; }); // the dashboard's own links (a ticket's mockup) open in the system browser
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(local) && !url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
-  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); hiddenAt = Date.now(); } });
+  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); hiddenAt = Date.now(); if (pet) pet.mainHidden(); } });
   win.on('closed', () => { win = null; chatViewShown = false; });
   win.loadFile(path.join(__dirname, 'start.html'), { query: { name: APP_NAME } });
   win.once('ready-to-show', () => { if (cfg.window ? cfg.window.maximized : true) win.maximize(); if (!START_HIDDEN) win.show(); });
@@ -554,7 +570,7 @@ let termsKilled = false;
 app.on('before-quit', (e) => {
   if (termsKilled) return;
   termsKilled = true;
-  if (bridge) bridge.stop(); if (engine) engine.stopAll();
+  if (bridge) bridge.stop(); if (engine) engine.stopAll(); if (pet) pet.stop();
   e.preventDefault();
   Promise.race([request('POST', '/api/ws/pty/killall', {}), new Promise((r) => setTimeout(r, 2000))]).catch(() => {}).then(() => app.quit());
 });
@@ -575,7 +591,7 @@ app.whenReady().then(async () => {
   tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
   tray.on('click', open); tray.on('double-click', open);
   app.setAppUserModelId('app.workeve');
-  setupChat(); setupIpc(); applyLoginItem(); updateTray(); createWindow();
+  setupChat(); setupIpc(); applyLoginItem(); createWindow(); startPet(); updateTray();
   if (START_HIDDEN) { const first = setup.checks(cfg); if (!first.ready) toast(APP_NAME + ' needs setup', first.claude.loggedIn ? 'A required tool is missing. Open ' + APP_NAME + ' to finish.' : 'Sign in to Claude to use the chat and planner.', open); }
   if (process.argv.includes('--chat')) openChat();
   setInterval(poll, 15000);
