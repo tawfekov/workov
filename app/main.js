@@ -588,7 +588,7 @@ app.whenReady().then(async () => {
     app.exit(ok ? 0 : 1); return;
   }
   const img = nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
-  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
+  tray = new Tray(img.isEmpty() ? await app.getFileIcon(process.execPath, { size: 'small' }) : img.resize({ width: 32, height: 32, quality: 'best' }));
   tray.on('click', open); tray.on('double-click', open);
   app.setAppUserModelId('app.workeve');
   setupChat(); setupIpc(); applyLoginItem(); createWindow(); startPet(); updateTray();
