@@ -4,3 +4,5 @@ node_modules/
 vendor/**/job/
 vendor/**/node_modules/
 app/dist-installer/
+__pycache__/
+*.pyc
