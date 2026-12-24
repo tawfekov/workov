@@ -15,6 +15,14 @@ function pieces(name, tokens) {
   return out.length ? out.join(' ') : null;
 }
 
+// How a name is really said, written the way the wake model hears it: a B for a P (as in Arabic), a long I, K for C, and "Hey" as "Hi", "Hay", "He" or the Arabic "Ya".
+function spellings(name) {
+  const words = String(name).toUpperCase().replace(/[^A-Z' ]/g, ' ').trim().split(/\s+/).filter(Boolean); if (!words.length) return [];
+  const say = (w) => { let l = [w]; for (const [a, b] of [[/P/g, 'B'], [/I(?=[^AEIOUR])/g, 'EE'], [/I(?=[^AEIOUR])/g, 'E'], [/C(?=[AOU])/g, 'K']]) l = [...new Set([...l, ...l.map((x) => x.replace(a, b))])]; return l; };
+  let all = ['']; words.forEach((w, i) => { const l = i === 0 && words.length > 1 && /^(HEY|HI|YA)$/.test(w) ? [w, 'HEY', 'HI', 'HAY', 'HE', 'YA'] : say(w); all = l.flatMap((x) => all.map((a) => (a + ' ' + x).trim())).slice(0, 96); });
+  return [...new Set([words.join(' '), ...all])].filter((x) => !/^YA .*[^E]E[^E]/.test(x)); // "ya beko" is too close to everyday Arabic ("ya akhi bikoon...")
+}
+
 // Hand claps, from the unprocessed microphone. It looks at fast changes only (treble), where a clap towers over voices and fans.
 // A clap rings on in the room for a moment; a key or a mouse click is over at once. A small sound model (judge) then rules out
 // typing, knocks, voices and coughs, and knows repeated clapping. Tuned on real recordings, half of them kept aside to check it.
@@ -58,17 +66,17 @@ const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   let judge = null; try { judge = soundJudge(sherpa); } catch { /* without it, only the rule decides */ }
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, tail = [], sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
     const model = (n) => at('wake', `${n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx`), tokens = at('wake', 'tokens.txt');
     if (!fs.existsSync(tokens)) return null;
     const known = new Set(fs.readFileSync(tokens, 'utf8').split('\n').map((l) => l.split(' ')[0]));
-    const p = pieces(opts.wakeName || 'Hey Pico', known); if (!p) return null;
-    const s = 0.22 - 0.2 * (opts.wake ?? 0.5); // sensitivity 0..1 -> how sure it must be
+    const list = spellings(opts.wakeName || 'Hey Pico').map((x) => pieces(x, known)).filter(Boolean); if (!list.length) return null;
+    const level = opts.wake ?? 0.5, buf = [...new Set(list)].map((p) => p + ' @wake\n').join(''); // sensitivity 0..1 -> how sure it must be
     return new sherpa.KeywordSpotter({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: model('encoder'), decoder: model('decoder'), joiner: model('joiner') }, tokens, numThreads: 1, provider: 'cpu', debug: 0 },
-      maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: 2, keywordsThreshold: Math.max(0.03, s), keywordsBuf: `${p} @wake\n`, keywordsBufSize: Buffer.byteLength(`${p} @wake\n`) });
+      maxActivePaths: 8, numTrailingBlanks: 0, keywordsScore: 2 + 4 * level, keywordsThreshold: 0.05 - 0.04 * level, keywordsBuf: buf, keywordsBufSize: Buffer.byteLength(buf) });
   }
   function ears() {
     if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.6, minSpeechDuration: 0.3, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
@@ -92,8 +100,9 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   function audio(chunk) {
     if (held || mode === 'off') return;
     if (mode === 'asleep') {
-      tail.push(chunk); if (tail.length > 15) tail.shift(); if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
-      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); if (guard() && like(joined(tail)) < 0.28) { emit('stranger'); return; } emit('wake'); return; } }
+      if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
+      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); emit('wake'); // two short words are too little to know a voice by; what follows is checked
+        return; } }
       return;
     }
     const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
@@ -112,10 +121,10 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   // loudness of the loudest fifth, so pauses do not count
   function level(x) { const e = []; for (let i = 0; i + 320 <= x.length; i += 320) { let s = 0; for (let k = i; k < i + 320; k++) s += x[k] * x[k]; e.push(Math.sqrt(s / 320)); } e.sort((a, b) => b - a); return e[Math.floor(e.length / 5)] || 0; }
   function joined(list) { const out = new Float32Array(list.reduce((a, x) => a + x.length, 0)); let n = 0; for (const x of list) { out.set(x, n); n += x.length; } return out; }
-  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = shown = false; talk = []; tail = []; }
+  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = shown = false; talk = []; }
   return {
     // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
-    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (me && !who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false }); if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
+    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
     hold(b) { held = b; clear(); },
     audio, transcribe,
@@ -135,4 +144,4 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     quiet() { stopAt = Date.now() + 1; },
   };
 }
-module.exports = { create, pieces, clapper, langOf, foreign, once, NOISE };
+module.exports = { create, pieces, spellings, clapper, langOf, foreign, once, NOISE };
