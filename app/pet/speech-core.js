@@ -5,22 +5,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const RATE = 16000;
 
-// The wake-name model knows word pieces ("▁P", "IC", "O"). Any split of the name into known pieces works, longest first.
-function pieces(name, tokens) {
-  const out = [];
-  for (const word of String(name).toUpperCase().replace(/[^A-Z' ]/g, ' ').trim().split(/\s+/).filter(Boolean)) {
-    let rest = '▁' + word;
-    while (rest) { let n = rest.length; while (n && !tokens.has(rest.slice(0, n))) n--; if (!n) return null; out.push(rest.slice(0, n)); rest = rest.slice(n); }
-  }
-  return out.length ? out.join(' ') : null;
+// The wake name. A small model writes down what it hears in English letters, roughly: "Hey Pico" comes out as HEY PECO, HAPIKO or HIGH PEACO. So the
+// name is compared by sound: vowels are loose, P is also B (as in Arabic), C is K. It has to be the whole word, right after "hey", or said alone:
+// everyday Arabic such as "hiyya bikull" (HE HAD BECOME) or "ya akhi bikoon" stays asleep.
+const SOUND = [[/^X/, '[XKS]+'], [/^(CK|C|K|Q)/, '[CKQG]+H?'], [/^(PH|F|V)/, '(?:PH|[FV])+'], [/^(P|B)/, '[PB]+'], [/^(S|Z)/, '[SZC]+'], [/^(T|D)/, '[TD]+'], [/^(G|J)/, '[GJ]+'], [/^[AEIOUYW]+/, '[AEIOUYWH ]*'], [/^H/, 'H?']];
+function sound(word) {
+  let out = '';
+  while (word) { const [re, to] = SOUND.find(([r]) => r.test(word)) || [/^./, word[0] + '+ ?'], n = re.exec(word)[0].length; out += n === word.length && to.endsWith(' ]*') ? '[AEIOUYWH]+' : to; word = word.slice(n); }
+  return out;
 }
-
-// How a name is really said, written the way the wake model hears it: a B for a P (as in Arabic), a long I, K for C, and "Hey" as "Hi", "Hay", "He" or the Arabic "Ya".
-function spellings(name) {
-  const words = String(name).toUpperCase().replace(/[^A-Z' ]/g, ' ').trim().split(/\s+/).filter(Boolean); if (!words.length) return [];
-  const say = (w) => { let l = [w]; for (const [a, b] of [[/P/g, 'B'], [/I(?=[^AEIOUR])/g, 'EE'], [/I(?=[^AEIOUR])/g, 'E'], [/C(?=[AOU])/g, 'K']]) l = [...new Set([...l, ...l.map((x) => x.replace(a, b))])]; return l; };
-  let all = ['']; words.forEach((w, i) => { const l = i === 0 && words.length > 1 && /^(HEY|HI|YA)$/.test(w) ? [w, 'HEY', 'HI', 'HAY', 'HE', 'YA'] : say(w); all = l.flatMap((x) => all.map((a) => (a + ' ' + x).trim())).slice(0, 96); });
-  return [...new Set([words.join(' '), ...all])].filter((x) => !/^YA .*[^E]E[^E]/.test(x)); // "ya beko" is too close to everyday Arabic ("ya akhi bikoon...")
+// null when the name cannot be used: it needs English letters. sure 0..1: above a quarter, the name alone is enough
+function called(wakeName, sure = 0.5) {
+  const w = String(wakeName).toUpperCase().replace(/[^A-Z ]/g, ' ').trim().split(/\s+/).filter(Boolean), greets = w.length > 1 && /^(HEY|HI|YA|HELLO|OK|OKAY)$/.test(w[0]), name = greets ? w.slice(1) : w; if (name.join('').length < 2) return null;
+  const n = name.map(sound).join(' ?'), g = !greets ? '' : /^OK/.test(w[0]) ? 'O[KC]+[AEIOUY]* ?' : w[0] === 'HELLO' ? 'H[AEIOU]L+[AEIOUW]* ?' : '(?:H[AEIOUY]*(?:GH)?|YA) ?', full = new RegExp(`(?:^| )${g}${n}(?= |$)`), alone = new RegExp(`^(?:[AI] ?)?${n}$`);
+  return (text) => { const t = String(text).toUpperCase().trim().replace(/^(AND? )+/, '').replace(/( AND?)+$/, ''); return full.test(t) || (sure > 0.25 && alone.test(t)); };
 }
 
 // Hand claps, from the unprocessed microphone. It looks at fast changes only (treble), where a clap towers over voices and fans.
@@ -66,17 +64,22 @@ const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   let hear; const judge = (x) => { if (hear === undefined) { try { hear = soundJudge(sherpa); } catch { hear = null; /* without it, only the rule decides */ } } return hear && hear(x); };
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, isName = null, quiet = 99, sofar = 0, maybe = 0, before = [], vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
-    const model = (n) => at('wake', `${n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx`), tokens = at('wake', 'tokens.txt');
-    if (!fs.existsSync(tokens)) return null;
-    const known = new Set(fs.readFileSync(tokens, 'utf8').split('\n').map((l) => l.split(' ')[0]));
-    const list = spellings(opts.wakeName || 'Hey Pico').map((x) => pieces(x, known)).filter(Boolean); if (!list.length) return null;
-    const level = opts.wake ?? 0.5, buf = [...new Set(list)].map((p) => p + ' @wake\n').join(''); // sensitivity 0..1 -> how sure it must be
-    return new sherpa.KeywordSpotter({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: model('encoder'), decoder: model('decoder'), joiner: model('joiner') }, tokens, numThreads: 1, provider: 'cpu', debug: 0 },
-      maxActivePaths: 8, numTrailingBlanks: 0, keywordsScore: 2 + 4 * level, keywordsThreshold: 0.05 - 0.04 * level, keywordsBuf: buf, keywordsBufSize: Buffer.byteLength(buf) });
+    isName = called(opts.wakeName || 'Hey Pico', opts.wake ?? 0.5); const model = (n) => at('wake', `${n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx`), tokens = at('wake', 'tokens.txt');
+    if (!isName || !fs.existsSync(tokens)) return null;
+    return kws || new sherpa.OnlineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: model('encoder'), decoder: model('decoder'), joiner: model('joiner') }, tokens, numThreads: 1, provider: 'cpu', debug: 0 }, decodingMethod: 'modified_beam_search', maxActivePaths: 8 });
+  }
+  // asleep: silence costs nothing, the model only runs while there is a sound
+  function doze(chunk) {
+    if (!kws) return; let e = 0; for (const x of chunk) e += x * x; const loud = Math.sqrt(e / chunk.length) > 0.0025;
+    if (loud) quiet = 0; else quiet++;
+    if (quiet > 10) { ks = null; sofar = maybe = 0; before.push(chunk); if (before.length > 3) before.shift(); return; }
+    const feed = ks && sofar < 100 ? [chunk] : [...(ks ? [] : before), chunk]; if (!ks || sofar >= 100) { ks = kws.createStream(); sofar = maybe = 0; } before = []; sofar++; // a new line every ten seconds
+    for (const samples of feed) ks.acceptWaveform({ samples, sampleRate: RATE }); while (kws.isReady(ks)) kws.decode(ks);
+    const hit = isName(kws.getResult(ks).text); if (!maybe) maybe = hit ? 1 : 0; else if (++maybe > 4) { maybe = 0; if (hit) { ks = null; before = []; emit('wake'); } } // "he beco..." may still become another word: wait 0.4 seconds
   }
   function ears() {
     if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.6, minSpeechDuration: 0.3, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
@@ -99,12 +102,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   }
   function audio(chunk) {
     if (held || mode === 'off') return;
-    if (mode === 'asleep') {
-      if (!kws) return; ks.acceptWaveform({ samples: chunk, sampleRate: RATE });
-      while (kws.isReady(ks)) { kws.decode(ks); if (kws.getResult(ks).keyword) { kws.reset(ks); emit('wake'); // two short words are too little to know a voice by; what follows is checked
-        return; } }
-      return;
-    }
+    if (mode === 'asleep') { doze(chunk); return; }
     const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
     for (; i + 512 <= all.length; i += 512) vad.acceptWaveform(all.subarray(i, i + 512));
     left = all.slice(i);
@@ -121,10 +119,10 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   // loudness of the loudest fifth, so pauses do not count
   function level(x) { const e = []; for (let i = 0; i + 320 <= x.length; i += 320) { let s = 0; for (let k = i; k < i + 320; k++) s += x[k] * x[k]; e.push(Math.sqrt(s / 320)); } e.sort((a, b) => b - a); return e[Math.floor(e.length / 5)] || 0; }
   function joined(list) { const out = new Float32Array(list.reduce((a, x) => a + x.length, 0)); let n = 0; for (const x of list) { out.set(x, n); n += x.length; } return out; }
-  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } if (kws) ks = kws.createStream(); voiced = shown = false; talk = []; }
+  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } ks = null; before = []; quiet = 99; maybe = 0; voiced = shown = false; talk = []; }
   return {
     // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
-    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = kws && kws.createStream(); } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
+    set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = null; } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
     hold(b) { held = b; clear(); },
     audio, transcribe,
@@ -144,4 +142,4 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     quiet() { stopAt = Date.now() + 1; },
   };
 }
-module.exports = { create, pieces, spellings, clapper, langOf, foreign, once, NOISE };
+module.exports = { create, called, clapper, langOf, foreign, once, NOISE };

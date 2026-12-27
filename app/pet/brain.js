@@ -33,12 +33,13 @@ function splitter(onMood, onSentence) {
 const clean = (s) => s.replace(/\*\*|__|`|^#+\s*/g, '').replace(/\[(\w+)\]\s*/g, (m, w) => (MOODS.includes(w) ? '' : m)).replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').trim();
 
 function create({ sdk, claudePath, dir, cfg, memory, tools, emit }) {
-  let run = null, recap = [], lastText = '';
+  let run = null, recap = [], lastText = '', gen = 0;
   function queue() { const items = [], wait = []; return { push(m) { const w = wait.shift(); if (w) w({ value: m, done: false }); else items.push(m); }, close() { while (wait.length) wait.shift()({ value: undefined, done: true }); items.push(null); }, [Symbol.asyncIterator]() { return { next: () => (items.length ? Promise.resolve(items[0] === null ? { done: true } : { value: items.shift(), done: false }) : new Promise((r) => wait.push(r))) }; } }; }
-  function end() { if (!run) return; const r = run; run = null; r.over = true; try { r.inbox.close(); r.ac.abort(); } catch { /* gone */ } }
+  function end() { gen++; starting = null; if (!run) return; // gen: a session still starting is dropped as well
+    const r = run; run = null; r.over = true; try { r.inbox.close(); r.ac.abort(); } catch { /* gone */ } }
   async function start(text) {
-    const { query, tool, createSdkMcpServer } = await sdk();
-    const { z } = await import('zod');
+    const g = gen, { query, tool, createSdkMcpServer } = await sdk();
+    const { z } = await import('zod'); if (g !== gen) throw new Error('No longer needed.');
     const r = { inbox: queue(), ac: new AbortController(), turns: 0, over: false, said: '', facts: cfg().remember ? memory.pick(text) : [] };
     const defs = tools(z), server = createSdkMcpServer({ name: 'pet', version: '1.0.0', alwaysLoad: true, tools: defs.map((t) => tool(t.name, t.about, t.input || {}, async (a) => { let out; try { out = await t.run(a); } catch (e) { out = 'It failed: ' + String((e && e.message) || e).slice(0, 300); } return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] }; })) });
     const mine = new Set(['WebSearch', ...defs.map((t) => 'mcp__pet__' + t.name)]);
@@ -70,12 +71,12 @@ function create({ sdk, claudePath, dir, cfg, memory, tools, emit }) {
   }
   let starting = null;
   // the session starts when the pet wakes, not at the first question: no message is sent, so no tokens are used
-  const ready = (text) => (run ? Promise.resolve(run) : (starting ||= start(text).finally(() => { starting = null; })));
+  const ready = (text) => (run ? Promise.resolve(run) : (starting ||= (() => { const p = start(text).finally(() => { if (starting === p) starting = null; }); return p; })()));
   return {
     warm() { ready('').catch(() => {}); },
     async say(text, where) {
-      lastText = text; let r;
-      try { r = await ready(text); } catch (e) { emit('failed', String((e && e.message) || e)); return; }
+      lastText = text; let r; const g = gen;
+      try { r = await ready(text); } catch (e) { if (g === gen) emit('failed', String((e && e.message) || e)); return; }
       const extra = !r.turns && !r.asked && cfg().remember ? memory.find(text, 5).map((f) => f.text).filter((x) => !r.facts.includes(x)) : [], first = !r.asked; r.asked = true;
       const intro = (extra.length ? `<you_also_remember>\n${extra.join('\n')}\n</you_also_remember>\n` : '') + (first && recap.length ? `<earlier>\n${recap.join('\n')}\n</earlier>\n` : '');
       r.busy = true; r.inbox.push({ type: 'user', message: { role: 'user', content: intro + (where ? `<workov_now>${where}</workov_now>\n` : '') + text }, parent_tool_use_id: null });

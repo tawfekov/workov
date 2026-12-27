@@ -83,9 +83,10 @@ rig.hit.addEventListener('pointermove', (e) => {
   if (!grab.moved) { grab.moved = true; phys.hold(); rig.stop(); pet.classList.add('held'); }
   trail.push([e.screenX, e.screenY, performance.now()]); if (trail.length > 8) trail.shift(); phys.carry(e.screenX + grab.dx, e.screenY + grab.dy);
 });
-function release() {
+function release(e) {
   if (!grab) return; const g = grab; grab = null; pet.classList.remove('held'); api.send('busy');
-  if (g.moved) { const n = performance.now(), r = trail.filter((p) => n - p[2] < 110), a = r[0], z = r.at(-1); let vx = 0, vy = 0; if (a && z && z[2] > a[2]) { vx = (z[0] - a[0]) / (z[2] - a[2]) * 1000; vy = (z[1] - a[1]) / (z[2] - a[2]) * 1000; } phys.drop(vx, vy); if (mode === 'asleep') api.send('wake'); return; }
+  if (g.moved) { const n = performance.now(), r = trail.filter((p) => n - p[2] < 110), a = r[0], z = r.at(-1); let vx = 0, vy = 0; if (a && z && z[2] > a[2]) { vx = (z[0] - a[0]) / (z[2] - a[2]) * 1000; vy = (z[1] - a[1]) / (z[2] - a[2]) * 1000; } phys.drop(vx, vy); return; }
+  if (!e || e.type !== 'pointerup') return; // the system took the mouse away: that is not a click
   const n = performance.now(); if (n - clickT < 320) { clickT = 0; type(); return; } clickT = n; if (mode === 'asleep') api.send('wake'); else if (mode === 'talking') api.send('hush'); else rig.play('giggle');
 }
 rig.hit.addEventListener('pointerup', release); rig.hit.addEventListener('pointercancel', release); rig.hit.addEventListener('lostpointercapture', release);

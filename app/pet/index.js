@@ -1,6 +1,6 @@
 'use strict';
 // The desktop pet, main-process side: its floating window, settings window, microphone rule, and who is doing what when.
-// asleep -> (wake name or click) -> listening -> thinking -> talking -> listening ... -> asleep after a quiet while.
+// asleep -> (wake name or click) -> listening -> thinking -> talking -> listening ... It sleeps only when told to, and then only its name or a click wakes it.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { BrowserWindow, ipcMain, screen, session, utilityProcess, nativeTheme } = require('electron');
 const Config = require('./config'), Words = require('./words'), { langOf } = require('./speech-core');
@@ -8,7 +8,7 @@ const { WHERE } = require('./actions');
 
 function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
   const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), ME = path.join(dir, 'voice.json'), memory = require('./memory').create(path.join(dir, 'memory.json'));
-  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', timer = null, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, loud = null, since = 0, marks = {}, used = null;
+  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, loud = null, since = 0, marks = {}, used = null;
   const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
   // the owner's voice, as numbers it cannot be played back from; kept only on this PC
@@ -17,14 +17,14 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   function enrol(on) {
     if (!on) { enrolling = false; if (ears) ears.postMessage({ kind: 'enrol', data: false }); if (mode === 'listening') set('listening'); return; }
     if (!packs.has('ears')) return; if (!cfg.enabled || !cfg.listen || cfg.muted) change({ enabled: true, listen: true, muted: false });
-    setTimeout(() => { if (mode === 'asleep') wake(); if (mode !== 'listening') { stopTalk(); set('listening'); } enrolling = true; clearTimeout(timer); if (ears) ears.postMessage({ kind: 'enrol', data: true }); }, win ? 0 : 2500);
+    setTimeout(() => { if (mode === 'asleep') wake(); if (mode !== 'listening') { stopTalk(); set('listening'); } enrolling = true; if (ears) ears.postMessage({ kind: 'enrol', data: true }); }, win ? 0 : 2500);
   }
   const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, knowsMe: !!me, facts: memory.all(), voices: Config.VOICES });
   const pushStatus = () => { send('cfg', { cfg, ears: canHear() }); tell('status', status()); };
 
   // ---------- states ----------
   const canHear = () => cfg.listen && !cfg.muted && packs.has('ears');
-  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening' && cfg.sleepAfter && !enrolling) timer = setTimeout(sleep, cfg.sleepAfter * 1000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function set(m) { mode = m; send('mode', m); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
   function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
   function warm() { brain.warm(); if (ears && cfg.speak && packs.has('voice')) ears.postMessage({ kind: 'warm' }); }
@@ -37,6 +37,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   // ---------- what the owner says ----------
   async function heard(text, typed) {
+    if (mode === 'asleep' && !typed) return; // words that were still being worked out when it went to sleep
     if (!text) { if (!typed) send('note', ''); return; }
     if (asking) { const a = Words.answer(text); if (a !== null) { answer(a); return; } if (!typed) return; answer(false); }
     if (mode === 'asleep') wake();
@@ -67,6 +68,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   const brain = require('./brain').create({ sdk, claudePath, dir: path.join(dir, 'session'), cfg: () => cfg, memory, tools: (z) => tools(z), emit(kind, d) {
     if (kind === 'mood') mood = d; else if (kind === 'sentence') { if (mode !== 'asleep') say(d); }
     else if (kind === 'done') { thinking = false; used = d.usage; send('end'); finish(); tell('status', status()); }
+    else if (mode === 'asleep' || (!thinking && !open)) log('pet brain: ' + d); // nobody is waiting for an answer: it starts again with the next question
     else { thinking = false; log('pet brain: ' + d); send('error', /log ?in|auth|credential|401/i.test(d) ? ['Claude is signed out', 'Open Workov and sign in to Claude, then ask me again.'] : ['I can’t reach Claude', 'I can still do moves. Check your connection, then ask me again.']); set('listening'); }
   } });
 
@@ -76,11 +78,12 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     const p = ears = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [models], { serviceName: 'Workov pet speech', stdio: 'ignore' });
     p.on('spawn', () => { try { os.setPriority(p.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* it only starts to talk later */ } });
     p.on('message', ({ kind, data }) => {
+      if (ears !== p) return; // it was told to go: its last words must not wake the pet
       if (kind === 'ready') { earsOk = !!(data && data.wake); tell('status', status()); }
       else if (kind === 'wake') wake(); else if (kind === 'clap') { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) { if (mode === 'listening') set('listening'); send('act', 'whip'); } }
       else if (kind === 'enrol') tell('enrol', data); else if (kind === 'enrolled') learned(data);
       else if (kind === 'stranger') { near = false; if (mode === 'listening') { set('listening'); send('voice', false); } }
-      else if (kind === 'voice') { near = data; if (data && mode === 'listening') { clearTimeout(timer); send('voice', true); } else if (!data) send('voice', false); }
+      else if (kind === 'voice') { near = data; if (data && mode === 'listening') send('voice', true); else if (!data) send('voice', false); }
       else if (kind === 'hearing') send('note', '…'); else if (kind === 'heard') { if (mode === 'listening') set('listening'); heard(data.text); }
       else if (kind === 'audio') { if (data.id.startsWith('test:')) tell('audio', data); else { mark('sound'); send('audio', data); } }
       else if (kind === 'error') { log('pet speech: ' + data.message); if (data.id) send('mute', data.id); }
@@ -98,7 +101,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   function lock(w) { w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); w.webContents.on('will-navigate', (e) => e.preventDefault()); }
   const areas = () => screen.getAllDisplays().map((d) => ({ ...d.workArea }));
   function place(a) { if (!win || win.isDestroyed()) return; win.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height }); send('origin', { x: a.x, y: a.y, width: a.width, height: a.height }); }
-  function start() {
+  function start(asleep) {
     if (win) return;
     const all = areas(), at = all.find((a) => cfg.at && cfg.at.x >= a.x && cfg.at.x < a.x + a.width && cfg.at.y >= a.y && cfg.at.y <= a.y + a.height) || { ...screen.getPrimaryDisplay().workArea };
     win = new BrowserWindow({ x: at.x, y: at.y, width: at.width, height: at.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, title: cfg.name, webPreferences: { ...PREFS, backgroundThrottling: false } });
@@ -106,10 +109,10 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     win.loadFile(path.join(__dirname, 'pet.html')); win.on('closed', () => { win = null; }); const w = win;
     // Linux tells a click-through window nothing about the mouse, so the pet asks where it is; Windows and macOS forward it
     if (process.platform === 'linux') { let was = ''; const t = setInterval(() => { if (w.isDestroyed()) { clearInterval(t); return; } const p = screen.getCursorScreenPoint(), b = w.getBounds(), k = p.x + ',' + p.y; if (k !== was) { was = k; send('cursor', { x: p.x - b.x, y: p.y - b.y }); } }, 60); }
-    w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set('listening'); startEars(); earMode(); warm(); });
+    w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set(asleep ? 'asleep' : 'listening'); startEars(); earMode(); if (!asleep) warm(); });
     w.webContents.on('render-process-gone', (_e, d) => { log('pet window gone: ' + d.reason); if (!w.isDestroyed()) w.destroy(); });
   }
-  function stop() { clearTimeout(timer); if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win && !win.isDestroyed()) win.destroy(); win = null; }
+  function stop() { rested = mode === 'asleep'; if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win && !win.isDestroyed()) win.destroy(); win = null; }
   function settings(tab) {
     if (setWin) { setWin.show(); setWin.focus(); if (tab) tell('tab', tab); return; }
     setWin = new BrowserWindow({ width: 860, height: 660, minWidth: 620, minHeight: 460, title: 'Pet settings', backgroundColor: nativeTheme.shouldUseDarkColors ? '#111214' : '#f7f7f5', icon: path.join(__dirname, '..', 'icon.png'), webPreferences: PREFS });
@@ -122,7 +125,6 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (['wakeName', 'wake', 'clap', 'clapLevel', 'language', 'onlyMe'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) earMode();
     if (['prompt', 'name', 'character', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
-    if (cfg.sleepAfter !== was.sleepAfter && mode === 'listening') set('listening');
     pushStatus();
   }
   async function install(n) {
@@ -140,7 +142,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     raw: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'raw', data: a }); },
     enrol: (v) => enrol(v === true), forgetVoice: () => { me = null; fs.rmSync(ME, { force: true }); earsSet(); pushStatus(); },
     typed: (t) => heard(String(t || '').trim().slice(0, 2000), true), answer: (v) => answer(v === true), wake, sleep, busy: () => { if (mode === 'listening') set('listening'); },
-    typing: () => { if (mode === 'asleep') wake(); clearTimeout(timer); },
+    typing: () => { if (mode === 'asleep') wake(); },
     spoken: (id) => { if (String(id).split(':')[0] !== String(turn)) return; open = Math.max(0, open - 1); finish(); }, hush: () => { stopTalk(); if (mode !== 'asleep') set('listening'); },
     area: (a) => { const x = areas().find((b) => a && b.x === a.x && b.y === a.y); if (x) place(x); }, at: (p) => { if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { cfg.at = { x: Math.round(p.x), y: Math.round(p.y) }; saveCfg(cfg); } },
     settings, change: (c) => change(c && typeof c === 'object' ? c : {}), install, cancel: (n) => packs.cancel(n), remove: (n) => { if (!['ears', 'voice'].includes(n) || packs.busy(n)) return; stopEars(); setTimeout(() => { try { packs.remove(n); } catch (e) { log('pet pack: ' + e.message); } if (cfg.enabled) startEars(); pushStatus(); }, 400); },
@@ -151,7 +153,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   const moved = () => { if (!win) return; const a = areas(); send('areas', a); const b = win.getBounds(); place(a.find((x) => x.x === b.x && x.y === b.y) || { ...screen.getPrimaryDisplay().workArea }); };
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, moved);
   if (cfgOf() && cfgOf().at) cfg.at = cfgOf().at;
-  if (cfg.enabled) start();
-  return { settings, change, cfg: () => cfg, stop, mainHidden: () => { if (cfg.stay === 'window' && win) stop(); }, mainShown: () => { if (cfg.stay === 'window' && cfg.enabled) start(); }, _test: { heard, confirm, answer, brain, memory, packs, window: () => win, settingsWindow: () => setWin, mode: () => mode, tools } };
+  if (cfg.enabled) start(true); // with the app it starts asleep: small, and not listening to the room
+  return { settings, change, cfg: () => cfg, stop, mainHidden: () => { if (cfg.stay === 'window' && win) stop(); }, mainShown: () => { if (cfg.stay === 'window' && cfg.enabled) start(rested); }, _test: { heard, confirm, answer, brain, memory, packs, window: () => win, settingsWindow: () => setWin, mode: () => mode, tools } };
 }
 module.exports = { createPet };
