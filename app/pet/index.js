@@ -24,9 +24,9 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   // ---------- states ----------
   const canHear = () => cfg.listen && !cfg.muted && packs.has('ears');
-  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 300000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 1800000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
   function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); light = false; brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
-  // awake but nobody has talked for five minutes: still listening, without the big models and the Claude session. The next words bring them back.
+  // awake but nobody has talked for half an hour: still listening, without the big models and the Claude session. The next words bring them back.
   function rest() { if (mode !== 'listening' || light) return; if (near || enrolling || packs.busy('ears') || packs.busy('voice')) { timer = setTimeout(rest, 30000); return; } light = true; brain.end(); stopEars(); startEars(); }
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
   function warm() { light = false; brain.warm(); if (ears) ears.postMessage({ kind: 'warm', data: { speak: cfg.speak && packs.has('voice') } }); }
