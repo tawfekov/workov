@@ -123,7 +123,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   const rms = (x) => { let e = 0; for (const v of x) e += v * v; return Math.sqrt(e / (x.length || 1)); };
   function follow(chunk) {
     past.push(chunk); if (past.length > 260) past.shift(); if (!voiced) return;
-    const loud = rms(chunk), n = Math.round((clock - began) / 1600); if (!guard()) { peak = Math.max(peak * 0.995, loud); if (loud > peak * 0.25) { if (!from) from = began; last = clock; } return; }
+    const loud = rms(chunk), n = Math.round((clock - began) / 1600); if (!guard()) { peak = Math.max(peak * 0.999, loud); if (loud > peak * 0.25) { if (!from) from = began; last = clock; } return; }
     if (from && loud > peak * 0.2 && who.sure) last = clock;
     if (n < 6 || n % 4) return; const near = joined(past.slice(-12)), v = level(near); who.sure = v >= Math.max(0.008, (opts.loud || 0) * 0.35) && like(near) > (from ? 0.25 : 0.33); if (!who.sure) return;
     peak = Math.max(...past.slice(-12).map(rms)); if (!from) { from = Math.max(began, clock - RATE * 1.6); last = clock; }
@@ -146,11 +146,18 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     }
     return got;
   }
-  // The owner pressed start: everything until they press stop is the message. No waiting for silence and no guessing whose voice it is.
+  // In a recording made by hand, leaves out what is surely somebody else: far quieter than the loudest talker, or a long stretch in a clearly different voice
+  function others(list) {
+    const v = list.map(rms), top = [...v].sort((a, b) => b - a)[Math.floor(Math.min(list.length * 0.05, 20))] || 0, runs = []; let run = null;
+    v.forEach((e, i) => { if (e < Math.max(0.004, top * 0.3)) return; if (!run || i - run[1] > 6) runs.push(run = [i, i]); else run[1] = i; });
+    const kept = runs.map(([a, b]) => joined(list.slice(Math.max(0, a - 3), b + 4))).filter((x) => !guard() || x.length < RATE * 1.8 || like(x) > 0.15);
+    return joined(kept.length ? kept : list);
+  }
+  // The owner pressed start: everything until they press stop is the message. No waiting for silence.
   function record(on) {
     if (on) { clear(); rec = []; ears(); return; }
-    if (!rec) return; const x = joined(rec); rec = null; let text = '';
-    if (level(x) >= 0.004) { emit('hearing'); const out = []; for (let i = 0; i < x.length;) { let end = Math.min(x.length, i + RATE * 25); if (end < x.length) { let low = Infinity; for (let k = end - RATE * 5; k < end; k += 1600) { const r = rms(x.subarray(k, k + 1600)); if (r < low) { low = r; end = k + 800; } } } out.push(transcribe(x.slice(i, end))); i = end; } text = out.filter(Boolean).join(' '); } // long talk is cut at its quietest moments
+    if (!rec) return; const some = rec.some((c) => rms(c) >= 0.006), x = some ? others(rec) : null; rec = null; let text = '';
+    if (some) { emit('hearing'); const out = []; for (let i = 0; i < x.length;) { let end = Math.min(x.length, i + RATE * 25); if (end < x.length) { let low = Infinity; for (let k = end - RATE * 5; k < end; k += 1600) { const r = rms(x.subarray(k, k + 1600)); if (r < low) { low = r; end = k + 800; } } } out.push(transcribe(x.slice(i, end))); i = end; } text = out.filter(Boolean).join(' '); } // long talk is cut at its quietest moments
     emit('heard', { text, manual: true });
   }
   function audio(chunk) {
@@ -164,7 +171,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     before.push(chunk); if (before.length > 4) before.shift(); // the first moment of speech, from before it was sure
     if (!enrol) follow(chunk);
     // "Listening" appears once it is clear that it is speech, and the owner's
-    if (on && !shown) { talk.push(chunk); const k = talk.length; if ((k === (guard() ? 8 : 6) || k === 13 || (guard() && from && k > 13 && k % 3 === 0)) && (!guard() || from || like(joined(talk)) > 0.25) && !(held && (level(joined(talk)) < 0.008 || echo(joined(talk))))) { shown = true; emit('voice', true); words(); } }
+    if (on && !shown) { talk.push(chunk); const k = talk.length; if ((k === (guard() ? 8 : 6) || k === 13 || (guard() && from && k > 13 && k % 3 === 0)) && (!guard() || from || (level(joined(talk)) >= (opts.loud || 0) * 0.3 && like(joined(talk)) > 0.25)) && !(held && (level(joined(talk)) < 0.008 || echo(joined(talk))))) { shown = true; emit('voice', true); words(); } }
     const got = segments();
     // the owner has finished, but the room has not
     if (voiced && from && clock - last > (opts.pause ?? 1.2) * RATE) { vad.flush(); segments(); vad.reset(); voiced = false; settle(); return; }

@@ -14,7 +14,7 @@ const at = () => ({ x: phys.body.x - origin.x, y: phys.body.y - origin.y });
 let hideT = 0;
 function show(node, m) { clearTimeout(hideT); bubble.replaceChildren(node); if (m) bubble.dataset.mood = m; else delete bubble.dataset.mood; const was = bubble.hidden; bubble.hidden = false; place(); if (was && !calm()) bubble.animate([{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(.16,1,.3,1)' }); }
 function hide() { clearTimeout(hideT); if (bubble.querySelector('input')) api.send('focus', false); bubble.hidden = true; bubble.replaceChildren(); }
-const hideSoon = (ms) => { clearTimeout(hideT); hideT = setTimeout(() => { if (!bubble.querySelector('input,.ask')) hide(); }, ms); };
+const hideSoon = (ms) => { clearTimeout(hideT); hideT = setTimeout(() => { if (!bubble.querySelector('input,.ask,.rec')) hide(); }, ms); };
 const dots = () => mk('span', { class: 'dots', role: 'img', 'aria-label': 'Thinking' }, mk('i'), mk('i'), mk('i'));
 
 // ---------- what it says: sentences play one after another; their loudness moves the mouth and brings in the words ----------
@@ -82,13 +82,19 @@ function drawWhip(dt) {
 // ---------- the two buttons beside it ----------
 // Microphone: listen to me / stop listening. Stop: be quiet, or drop what you are hearing. They show while the mouse is on the pet; stop also
 // whenever there is something to stop, and the microphone while it is off.
-const tools = $('#tools'), micBtn = $('#micBtn'), stopBtn = $('#stopBtn'); let over = false, overT = 0, hearing = false;
+const tools = $('#tools'), micBtn = $('#micBtn'), stopBtn = $('#stopBtn'); let over = false, overT = 0, hearing = false, rec = false, slow = false;
 function buttons() {
-  const on = ears && mode !== 'asleep', stop = hearing || !!now || queue.length > 0 || ['talking', 'thinking'].includes(mode), label = on ? 'Stop listening' : 'Listen to me';
-  stopBtn.hidden = !stop; micBtn.setAttribute('aria-pressed', on); micBtn.classList.toggle('muted', cfg.muted); micBtn.setAttribute('aria-label', label); micBtn.title = label; tools.hidden = !!grab || !(over || stop || cfg.muted);
+  const on = ears && mode !== 'asleep', stop = rec || hearing || !!now || queue.length > 0 || ['talking', 'thinking'].includes(mode), label = rec ? 'Done, answer me' : on ? 'Stop listening by itself' : 'Listen by itself';
+  stopBtn.hidden = !stop; micBtn.setAttribute('aria-pressed', on); micBtn.classList.toggle('muted', cfg.muted && !rec); micBtn.setAttribute('aria-label', label); micBtn.title = label; tools.hidden = !!grab || !(over || stop || cfg.muted);
+}
+// started by hand: it says so until the owner presses Done
+function recording() {
+  if (!rec) return; const open = !!mic;
+  show(mk('div', { class: 'rec' }, open ? mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))) : dots(), mk('span', {}, open ? 'Listening until you press Done' : 'Opening the microphone'), open ? mk('button', { class: 'btn primary', on: { click: () => api.send('record', false) } }, 'Done') : null));
+  if (!open) setTimeout(recording, 150);
 }
 function hover(v) { if (v) { clearTimeout(overT); overT = 0; if (!over) { over = true; buttons(); } } else if (over && !overT) overT = setTimeout(() => { overT = 0; over = false; buttons(); }, 900); }
-micBtn.addEventListener('click', () => api.send('hear', !(ears && mode !== 'asleep'))); stopBtn.addEventListener('click', () => { hearing = false; api.send('hush'); });
+micBtn.addEventListener('click', () => (rec ? api.send('record', false) : api.send('hear', !(ears && mode !== 'asleep')))); stopBtn.addEventListener('click', () => { hearing = false; api.send('hush'); });
 
 // ---------- hands ----------
 let grab = null, trail = [], clickT = 0;
@@ -113,7 +119,7 @@ function type() {
 }
 function openMenu(x, y) {
   const it = (label, f, note) => mk('button', { role: 'menuitem', on: { click() { closeMenu(); f(); } } }, label, note ? mk('span', {}, note) : null), ch = (c) => () => api.send('change', c);
-  menu.replaceChildren(mode === 'asleep' ? it('Wake up', () => api.send('wake')) : it('Go to sleep', () => api.send('sleep')), it(cfg.muted ? 'Unmute microphone' : 'Mute microphone', ch({ muted: !cfg.muted })), it('Type to ' + cfg.name, type, 'Double-click'), mk('hr'), it('Settings', () => api.send('settings')), it('Hide ' + cfg.name, ch({ enabled: false })));
+  menu.replaceChildren(...[mode === 'asleep' ? it('Wake up', () => api.send('wake')) : it('Go to sleep', () => api.send('sleep')), mk('hr'), rec ? it('Done, answer me', () => api.send('record', false)) : it('Start listening', () => api.send('record', true), 'Until you stop it'), rec ? it('Cancel', () => api.send('hush')) : null, it(cfg.muted ? 'Listen by itself' : 'Stop listening by itself', ch(cfg.muted ? { muted: false, listen: true } : { muted: true })), it('Type to ' + cfg.name, type, 'Double-click'), mk('hr'), it('Settings', () => api.send('settings')), it('Hide ' + cfg.name, ch({ enabled: false }))].filter(Boolean));
   menu.hidden = false; menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + 'px'; menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + 'px'; api.send('focus', true); menu.querySelector('button').focus();
 }
 function closeMenu() { if (menu.hidden) return; menu.hidden = true; api.send('focus', false); }
@@ -181,7 +187,9 @@ const on = {
   mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); clapFeed(); quietSoon(); },
   pause,
   voice(v) { hearing = v && mode === 'listening'; buttons(); if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
-  note(t) { if (!t) { if (!bubble.querySelector('input,.ask')) hide(); } else show(mk('div', {}, dots())); },
+  note(t) { if (!t) { if (!bubble.querySelector('input,.ask,.rec')) hide(); } else if (!rec) show(mk('div', { class: 'hear' }, dots(), slow ? mk('span', {}, 'Getting my ears ready') : null)); },
+  rec(v) { rec = v; if (v) recording(); else if (bubble.querySelector('.rec')) hide(); buttons(); },
+  loading(v) { slow = v; if (!v || rec) return; setTimeout(() => { if (slow && !rec && mode === 'listening' && (bubble.hidden || bubble.querySelector('.hear'))) { show(mk('div', { class: 'hear' }, dots(), mk('span', {}, 'Getting my ears ready. You can already talk.'))); const t = setInterval(() => { if (!slow) { clearInterval(t); if (bubble.querySelector('.hear')) hideSoon(600); } }, 300); } }, 2500); },
   heard(t) { hush(); show(mk('div', {}, mk('p', { class: 'heard', dir: 'auto' }, 'You: ' + t), dots())); },
   say, audio(d) { const s = queue.find((x) => x.id === d.id); if (s) { s.clip = d; next(); } }, mute(id) { const s = queue.find((x) => x.id === id); if (s) { s.clip = 'none'; next(); } },
   end() { if (!now && !queue.length && bubble.querySelector('.dots')) hide(); }, hush() { hush(); hide(); }, act,
