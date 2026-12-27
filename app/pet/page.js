@@ -4,7 +4,7 @@ const $ = (s) => document.querySelector(s), mk = (t, a = {}, ...kids) => { const
 
 // 0.4: about 115 pixels tall at 100%
 const BASE = 0.4, pet = $('#pet'), bubble = $('#bubble'), menu = $('#menu'), api = window.petApi;
-let cfg = PetConfig.clean({}), mode = 'listening', origin = { x: 0, y: 0, width: innerWidth, height: innerHeight }, areas = [origin], ears = false, phys = null, wanderAt = 8, held = false, lastAt = '';
+let cfg = PetConfig.clean({}), mode = 'listening', origin = { x: 0, y: 0, width: innerWidth, height: innerHeight }, areas = [origin], ears = false, worn = '', phys = null, wanderAt = 8, held = false, lastAt = '';
 const rig = PetRig.mount($('#petSvg')), still = matchMedia('(prefers-reduced-motion:reduce)'), calm = () => cfg.calm || still.matches;
 const dims = () => ({ half: 58 * BASE * cfg.size, tall: 235 * BASE * cfg.size });
 // the body lives in screen coordinates; this window covers one screen, so everything drawn is shifted by its corner
@@ -157,7 +157,7 @@ function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group',
 const on = {
   cursor(p) { if (!solid) touch(p.x, p.y); },
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
-  cfg(d) { const g = cfg.gravity, worn = cfg.character + cfg.look; cfg = d.cfg; if (worn !== cfg.character + cfg.look) rig.dress(cfg.character, cfg.look); ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); $('#muteBadge').hidden = !cfg.muted; listen(); },
+  cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); $('#muteBadge').hidden = !cfg.muted; listen(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },
   mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } },
   voice(v) { if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
