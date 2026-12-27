@@ -133,6 +133,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (win) return;
     const all = areas(), at = all.find((a) => cfg.at && cfg.at.x >= a.x && cfg.at.x < a.x + a.width && cfg.at.y >= a.y && cfg.at.y <= a.y + a.height) || { ...screen.getPrimaryDisplay().workArea };
     win = new BrowserWindow({ x: at.x, y: at.y, width: at.width, height: at.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, title: cfg.name, webPreferences: { ...PREFS, backgroundThrottling: false } });
+    win.setBounds(at); // Windows opens it at the wrong size on a screen with another scale, and the pet then stands below its own window
     win.setIgnoreMouseEvents(true, { forward: true }); win.setAlwaysOnTop(cfg.onTop, 'floating'); lock(win);
     win.loadFile(path.join(__dirname, 'pet.html')); win.on('closed', () => { win = null; }); const w = win;
     // Linux tells a click-through window nothing about the mouse, so the pet asks where it is; Windows and macOS forward it
