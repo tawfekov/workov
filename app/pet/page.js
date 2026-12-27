@@ -18,23 +18,26 @@ const hideSoon = (ms) => { clearTimeout(hideT); hideT = setTimeout(() => { if (!
 const dots = () => mk('span', { class: 'dots', role: 'img', 'aria-label': 'Thinking' }, mk('i'), mk('i'), mk('i'));
 
 // ---------- what it says: sentences play one after another; their loudness moves the mouth and brings in the words ----------
-let audio = null, queue = [], now = null, reply = null;
+let audio = null, queue = [], now = null, reply = null, paused = false;
 const ctx = () => (audio ||= new AudioContext());
 function say(d) { queue.push({ ...d, clip: null }); if (!d.voice) queue.at(-1).clip = 'none'; next(); }
 function next() {
-  if (now || !queue.length || !queue[0].clip) return; const s = now = queue.shift(); rig.mood(s.mood);
+  if (paused || now || !queue.length || !queue[0].clip) return; const s = now = queue.shift(); rig.mood(s.mood);
   if (!reply || !reply.isConnected) { reply = mk('p', { class: 'say', dir: 'auto' }); show(mk('div', {}, reply), s.mood); }
   s.said = mk('span'); s.rest = mk('span', { class: 'soon' }, (reply.textContent ? ' ' : '') + s.text); s.full = s.rest.textContent; reply.append(s.said, s.rest); place(); s.t = 0;
   if (s.clip === 'none') { s.len = Math.max(1.2, s.text.length / 15); return; }
   const c = ctx(), b = c.createBuffer(1, s.clip.samples.length, s.clip.rate), src = s.src = c.createBufferSource(), g = c.createGain(); b.copyToChannel(s.clip.samples, 0); g.gain.value = cfg.volume; src.buffer = b; src.connect(g).connect(c.destination); if (c.state === 'suspended') c.resume(); src.start(); s.len = b.duration;
 }
 function speak(dt) {
+  if (paused) { rig.mouth(0); return; }
   const s = now; s.t += dt; const f = Math.min(1, s.t / Math.max(0.1, s.len - 0.1)), n = f >= 1 ? s.full.length : s.full.lastIndexOf(' ', Math.ceil(f * s.full.length));
   if (n > s.said.textContent.length) { s.said.textContent = s.full.slice(0, n); s.rest.textContent = s.full.slice(n); }
   if (s.clip === 'none') rig.mouth(0.25 + 0.5 * Math.abs(Math.sin(s.t * 15))); else { const i = Math.floor(s.t * s.clip.rate), w = 1024; let e = 0; for (let k = i; k < i + w && k < s.clip.samples.length; k++) e += s.clip.samples[k] ** 2; e = Math.sqrt(e / w) * 6; rig.mouth(e < 0.1 ? 0 : Math.min(1, 0.12 + e * 0.88)); }
   if (s.t >= s.len) { now = null; rig.mouth(0); api.send('spoken', s.id); next(); }
 }
-function hush() { if (now && now.src) { try { now.src.stop(); } catch { /* ended */ } } now = null; queue = []; reply = null; rig.mouth(0); }
+// the owner started to talk: hold the sentence where it is, and go on from there if it was only a noise
+function pause(v) { if (paused === v) return; paused = v; if (audio) { if (v) audio.suspend(); else audio.resume(); } if (!v) next(); }
+function hush() { pause(false); if (now && now.src) { try { now.src.stop(); } catch { /* ended */ } } now = null; queue = []; reply = null; rig.mouth(0); buttons(); }
 
 // ---------- moves ----------
 // One after another, so "jump and then flip" does both. Talking does not stop a move.
@@ -75,16 +78,27 @@ function drawWhip(dt) {
 }
 
 
+// ---------- the two buttons beside it ----------
+// Microphone: listen to me / stop listening. Stop: be quiet, or drop what you are hearing. They show while the mouse is on the pet; stop also
+// whenever there is something to stop, and the microphone while it is off.
+const tools = $('#tools'), micBtn = $('#micBtn'), stopBtn = $('#stopBtn'); let over = false, overT = 0, hearing = false;
+function buttons() {
+  const on = ears && mode !== 'asleep', stop = hearing || !!now || queue.length > 0 || ['talking', 'thinking'].includes(mode), label = on ? 'Stop listening' : 'Listen to me';
+  stopBtn.hidden = !stop; micBtn.setAttribute('aria-pressed', on); micBtn.classList.toggle('muted', cfg.muted); micBtn.setAttribute('aria-label', label); micBtn.title = label; tools.hidden = !!grab || !(over || stop || cfg.muted);
+}
+function hover(v) { if (v) { clearTimeout(overT); overT = 0; if (!over) { over = true; buttons(); } } else if (over && !overT) overT = setTimeout(() => { overT = 0; over = false; buttons(); }, 900); }
+micBtn.addEventListener('click', () => api.send('hear', !(ears && mode !== 'asleep'))); stopBtn.addEventListener('click', () => { hearing = false; api.send('hush'); });
+
 // ---------- hands ----------
 let grab = null, trail = [], clickT = 0;
 rig.hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); closeMenu(); rig.hit.setPointerCapture(e.pointerId); grab = { x: e.screenX, y: e.screenY, dx: phys.body.x - e.screenX, dy: phys.body.y - e.screenY, moved: false }; trail = [[e.screenX, e.screenY, performance.now()]]; });
 rig.hit.addEventListener('pointermove', (e) => {
   if (!grab) return; if (!grab.moved && Math.hypot(e.screenX - grab.x, e.screenY - grab.y) < 5) return;
-  if (!grab.moved) { grab.moved = true; phys.hold(); rig.stop(); pet.classList.add('held'); }
+  if (!grab.moved) { grab.moved = true; tools.hidden = true; phys.hold(); rig.stop(); pet.classList.add('held'); }
   trail.push([e.screenX, e.screenY, performance.now()]); if (trail.length > 8) trail.shift(); phys.carry(e.screenX + grab.dx, e.screenY + grab.dy);
 });
 function release(e) {
-  if (!grab) return; const g = grab; grab = null; pet.classList.remove('held'); api.send('busy');
+  if (!grab) return; const g = grab; grab = null; buttons(); pet.classList.remove('held'); api.send('busy');
   if (g.moved) { const n = performance.now(), r = trail.filter((p) => n - p[2] < 110), a = r[0], z = r.at(-1); let vx = 0, vy = 0; if (a && z && z[2] > a[2]) { vx = (z[0] - a[0]) / (z[2] - a[2]) * 1000; vy = (z[1] - a[1]) / (z[2] - a[2]) * 1000; } phys.drop(vx, vy); return; }
   if (!e || e.type !== 'pointerup') return; // the system took the mouse away: that is not a click
   const n = performance.now(); if (n - clickT < 320) { clickT = 0; type(); return; } clickT = n; if (mode === 'asleep') api.send('wake'); else if (mode === 'talking') api.send('hush'); else rig.play('giggle');
@@ -107,13 +121,14 @@ menu.addEventListener('keydown', (e) => { const l = [...menu.querySelectorAll('b
 document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) closeMenu(); });
 // only the pet, its bubble and its menu catch the mouse; everywhere else clicks go to the desktop underneath
 let solid = false;
-function touch(x, y) { const e = document.elementFromPoint(x, y), v = !!grab || (!!e && (pet.contains(e) || bubble.contains(e) || menu.contains(e))); if (v !== solid) { solid = v; api.send('solid', v); } }
+function touch(x, y) { const e = document.elementFromPoint(x, y), v = !!grab || (!!e && (pet.contains(e) || bubble.contains(e) || menu.contains(e) || tools.contains(e))); hover(!!e && (pet.contains(e) || tools.contains(e))); if (v !== solid) { solid = v; api.send('solid', v); } }
 document.addEventListener('mousemove', (e) => { if (grab && !e.buttons) release(); touch(e.clientX, e.clientY); if (phys && mode !== 'asleep' && mode !== 'talking') { const b = at(); rig.look((e.clientX - b.x) / 320, (e.clientY - (b.y - 90)) / 260); } });
-document.addEventListener('mouseleave', () => { if (!grab && solid) { solid = false; api.send('solid', false); } });
+document.addEventListener('mouseleave', () => { hover(false); if (!grab && solid) { solid = false; api.send('solid', false); } });
 
 // ---------- drawing ----------
 function place() {
   if (!phys) return; const k = BASE * cfg.size, b = at(); pet.style.width = 280 * k + 'px'; pet.style.height = 290 * k + 'px'; pet.style.transform = `translate(${b.x - 140 * k}px,${b.y - 279 * k}px)`;
+  if (!tools.hidden) { const r = b.x + dims().half + 40 < innerWidth; tools.style.transform = `translate(${r ? b.x + dims().half + 4 : b.x - dims().half - 36}px,${Math.min(innerHeight - 74, b.y - 120 * k - 16)}px)`; }
   if (bubble.hidden) return; const w = bubble.offsetWidth, h = bubble.offsetHeight, x = Math.min(innerWidth - w - 10, Math.max(10, b.x - w / 2)), up = b.y - 246 * k - h - 8, below = up < 8;
   bubble.classList.toggle('below', below); bubble.style.transform = `translate(${x}px,${below ? Math.min(b.y + 14, innerHeight - 10 - h) : up}px)`; bubble.style.setProperty('--tail', Math.min(w - 20, Math.max(20, b.x - x)) + 'px');
 }
@@ -158,10 +173,11 @@ function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group',
 const on = {
   cursor(p) { if (!solid) touch(p.x, p.y); },
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
-  cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); $('#muteBadge').hidden = !cfg.muted; listen(); },
+  cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); buttons(); listen(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },
-  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } },
-  voice(v) { if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
+  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); },
+  pause,
+  voice(v) { hearing = v && mode === 'listening'; buttons(); if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
   note(t) { if (!t) { if (!bubble.querySelector('input,.ask')) hide(); } else show(mk('div', {}, dots())); },
   heard(t) { hush(); show(mk('div', {}, mk('p', { class: 'heard', dir: 'auto' }, 'You: ' + t), dots())); },
   say, audio(d) { const s = queue.find((x) => x.id === d.id); if (s) { s.clip = d; next(); } }, mute(id) { const s = queue.find((x) => x.id === id); if (s) { s.clip = 'none'; next(); } },

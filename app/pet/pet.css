@@ -12,7 +12,10 @@ svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-l
 #pet{position:absolute;left:0;top:0;z-index:6;pointer-events:none;will-change:transform}
 #petSvg{display:block;overflow:visible;width:100%;height:100%;stroke:none}
 .pet-hit{pointer-events:auto;cursor:grab;touch-action:none}.held .pet-hit{cursor:grabbing}
-#muteBadge{position:absolute;right:20%;bottom:4%;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:var(--bad);color:var(--bg);border:2px solid var(--surface)}#muteBadge svg{width:15px}
+#tools{position:absolute;left:0;top:0;z-index:8;display:flex;flex-direction:column;gap:6px}
+#tools button{width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line2);background:var(--surface);box-shadow:0 2px 8px rgb(0 0 0/.25);transition:border-color .18s,background .18s}#tools button:hover{border-color:var(--accent)}#tools button:active{transform:translateY(1px)}
+#tools svg{width:16px}#tools .off{display:none}#micBtn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}#micBtn.muted{background:var(--bad);border-color:var(--bad);color:var(--bg)}#micBtn.muted .off{display:inline}
+#stopBtn rect{fill:currentColor}
 #whip{position:absolute;inset:0;width:100%;height:100%;z-index:7;pointer-events:none;overflow:visible}
 #word{position:absolute;left:0;top:0;z-index:8;pointer-events:none;opacity:0;font:800 62px/1 var(--display,var(--sans));letter-spacing:-.01em;color:#fff3dc;-webkit-text-stroke:10px #43291f;paint-order:stroke fill;white-space:nowrap}
 

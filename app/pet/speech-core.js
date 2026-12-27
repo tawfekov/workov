@@ -64,7 +64,7 @@ const foreign = (t) => langOf(t) === 'en' && (/[^\u0000-\u007f‘’“”–—
 function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
   let hear; const judge = (x) => { if (hear === undefined) { try { hear = soundJudge(sherpa); } catch { hear = null; /* without it, only the rule decides */ } } return hear && hear(x); };
   const at = (...p) => path.join(dir, ...p), threads = Math.max(2, Math.min(6, Math.floor(require('node:os').cpus().length / 2)));
-  let opts = {}, mode = 'off', held = false, kws = null, ks = null, isName = null, quiet = 99, sofar = 0, maybe = 0, before = [], vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
+  let opts = {}, mode = 'off', held = false, kws = null, ks = null, isName = null, quiet = 99, sofar = 0, maybe = 0, before = [], vad = null, asr = null, who = null, me = null, enrol = null, sure = 0, talk = [], shown = false, spoke = 0, parts = [], ends = 0, clock = 0, own = new Map(), sid = 0, tts = null, clap = null, left = new Float32Array(0), voiced = false;
   let speaking = Promise.resolve(), stopAt = 0;
 
   function wakeUp() {
@@ -87,7 +87,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     if (!who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false });
   }
   // a voice as a list of numbers; two recordings of one person point the same way (1 = same, about 0.15 = strangers)
-  function print(samples) { const st = who.createStream(); st.acceptWaveform({ samples, sampleRate: RATE }); const v = who.compute(st, false), n = Math.hypot(...v) || 1; return Array.from(v, (x) => x / n); }
+  function print(samples, rate = RATE) { const st = who.createStream(); st.acceptWaveform({ samples, sampleRate: rate }); const v = who.compute(st, false), n = Math.hypot(...v) || 1; return Array.from(v, (x) => x / n); }
   const like = (samples) => print(samples).reduce((a, x, i) => a + x * me[i], 0);
   const guard = () => !!(opts.onlyMe && me && who);
   // the shorter the sound, the less it proves; just after a sure match, a short "yes" is trusted a little more
@@ -100,40 +100,56 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     let text = go({ ar: 'ar', en: 'en' }[opts.language] || 'auto'); if (text && !['ar', 'en'].includes(opts.language) && foreign(text)) text = go('ar');
     return NOISE.test(text) ? '' : text;
   }
+  // While the pet itself talks, its own voice can come back through the speakers
+  const echo = (samples) => { const o = held && who && own.get(sid); if (!o) return false; const v = print(samples), dot = (b) => v.reduce((a, x, i) => a + x * b[i], 0), p = dot(o); return p > 0.5 && (!me || p > dot(me)); };
+  // What was said between two real silences is one message, however many short pauses it has
+  function settle() {
+    const said = parts; parts = []; ends = 0; if (!said.length) return;
+    emit('hearing'); const gap = new Float32Array(RATE * 0.2), out = []; let some = [], n = 0;
+    const flush = () => { if (some.length) { const x = transcribe(joined(some.flatMap((s) => [s, gap]))); if (x) out.push(x); } some = []; n = 0; };
+    for (const s of said) { if (n + s.length > RATE * 25) flush(); some.push(s); n += s.length; } flush();
+    shown = false; emit('heard', { text: out.join(' ') });
+  }
   function audio(chunk) {
-    if (held || mode === 'off') return;
+    if (mode === 'off') return; clock += chunk.length;
     if (mode === 'asleep') { doze(chunk); return; }
     const all = new Float32Array(left.length + chunk.length); all.set(left); all.set(chunk, left.length); let i = 0;
     for (; i + 512 <= all.length; i += 512) vad.acceptWaveform(all.subarray(i, i + 512));
     left = all.slice(i);
-    const on = vad.isDetected(); if (on !== voiced) { voiced = on; spoke = Date.now(); talk = []; if (!on && shown) { shown = false; emit('voice', false); } }
+    const on = vad.isDetected(); if (on !== voiced) { voiced = on; spoke = Date.now(); talk = on ? [...before] : []; }
+    before.push(chunk); if (before.length > 4) before.shift(); // the first moment of speech, from before it was sure
     // "Listening" appears once it is clear that it is speech, and the owner's
-    if (on && !shown) { talk.push(chunk); if (talk.length === (guard() ? 10 : 4) && (!guard() || like(joined(talk)) > 0.25)) { shown = true; emit('voice', true); } }
+    if (on && !shown) { talk.push(chunk); const k = talk.length; if ((k === (guard() || held ? 8 : 6) || k === 13) && (!guard() || like(joined(talk)) > 0.25) && !(held && (level(joined(talk)) < 0.008 || echo(joined(talk))))) { shown = true; emit('voice', true); } }
     while (!vad.isEmpty()) {
       const seg = vad.front(false).samples; vad.pop();
       if (enrol) { enrol.push(seg); const sec = enrol.reduce((a, x) => a + x.length, 0) / RATE; if (sec >= 12) { const v = print(joined(enrol)); enrol = null; me = v; sure = Date.now(); emit('enrolled', v); } else emit('enrol', sec / 12); continue; }
-      if (level(seg) < 0.008 || !mine(seg)) { emit('stranger'); continue; }
-      emit('hearing'); emit('heard', { text: transcribe(seg) });
+      if (level(seg) < 0.008 || !mine(seg) || echo(seg)) { if (!parts.length) { shown = false; emit('stranger'); } continue; }
+      parts.push(seg); ends = clock + Math.max(0, (opts.pause ?? 1.2) - 0.55) * RATE;
     }
+    if (parts.length && !voiced && clock >= ends) settle();
   }
   // loudness of the loudest fifth, so pauses do not count
   function level(x) { const e = []; for (let i = 0; i + 320 <= x.length; i += 320) { let s = 0; for (let k = i; k < i + 320; k++) s += x[k] * x[k]; e.push(Math.sqrt(s / 320)); } e.sort((a, b) => b - a); return e[Math.floor(e.length / 5)] || 0; }
   function joined(list) { const out = new Float32Array(list.reduce((a, x) => a + x.length, 0)); let n = 0; for (const x of list) { out.set(x, n); n += x.length; } return out; }
-  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } ks = null; before = []; quiet = 99; maybe = 0; voiced = shown = false; talk = []; }
+  function clear() { left = new Float32Array(0); if (vad) { vad.reset(); while (!vad.isEmpty()) vad.pop(); } ks = null; before = []; quiet = 99; maybe = 0; voiced = shown = false; talk = []; parts = []; before = []; }
   return {
     // the wake model is cheap and always ready; the speech model is only loaded when the pet is awake
     set(o) { const w = [opts.wakeName, opts.wake].join(); opts = { ...opts, ...o }; if ('me' in o) me = o.me; if (!kws || w !== [opts.wakeName, opts.wake].join()) { kws = wakeUp(); ks = null; } clap = clapper(opts.clapLevel, judge); if (mode === 'awake') ears(); return { wake: !!kws }; },
     mode(m) { mode = m; if (m === 'awake') ears(); clear(); },
-    hold(b) { held = b; clear(); },
+    hold(b) { held = b; }, // busy thinking or talking: it still listens, so the owner can cut in
+    cancel() { clear(); },
+    // the owner pressed the button: what was said so far is the whole message
+    done() { if (mode !== 'awake' || !vad) return; vad.flush(); while (!vad.isEmpty()) { const s = vad.front(false).samples; vad.pop(); if (level(s) >= 0.008 && mine(s)) parts.push(s); } settle(); clear(); },
     audio, transcribe,
     raw(chunk) { if (mode === 'awake' && opts.clap && clap && clap(chunk, voiced || Date.now() - spoke < 700)) emit('clap'); },
     enrol(on) { enrol = on ? [] : null; if (on) { ears(); emit('enrol', 0); } },
-    speak({ id, text, sid, speed }) {
+    speak({ id, text, sid: as, speed }) {
       const born = Date.now();
       speaking = speaking.then(async () => {
         if (born < stopAt) return;
         voice();
-        const a = await tts.generateAsync({ text, sid, speed, enableExternalBuffer: false, generationConfig: { sid, speed, numSteps: 5, extra: { lang: langOf(text) } } });
+        const a = await tts.generateAsync({ text, sid: as, speed, enableExternalBuffer: false, generationConfig: { sid: as, speed, numSteps: 5, extra: { lang: langOf(text) } } });
+        if (who && !own.has(as) && a.samples.length > a.sampleRate * 1.5) own.set(as, print(a.samples.slice(0, a.sampleRate * 4), a.sampleRate)); sid = as;
         if (born >= stopAt) emit('audio', { id, samples: a.samples, rate: a.sampleRate });
       }).catch((e) => emit('error', { id, message: String((e && e.message) || e) }));
       return speaking;

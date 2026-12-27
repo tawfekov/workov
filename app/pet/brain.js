@@ -41,7 +41,7 @@ function create({ sdk, claudePath, dir, cfg, memory, tools, emit }) {
     const g = gen, { query, tool, createSdkMcpServer } = await sdk();
     const { z } = await import('zod'); if (g !== gen) throw new Error('No longer needed.');
     const r = { inbox: queue(), ac: new AbortController(), turns: 0, over: false, said: '', facts: cfg().remember ? memory.pick(text) : [] };
-    const defs = tools(z), server = createSdkMcpServer({ name: 'pet', version: '1.0.0', alwaysLoad: true, tools: defs.map((t) => tool(t.name, t.about, t.input || {}, async (a) => { let out; try { out = await t.run(a); } catch (e) { out = 'It failed: ' + String((e && e.message) || e).slice(0, 300); } return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] }; })) });
+    const defs = tools(z), server = createSdkMcpServer({ name: 'pet', version: '1.0.0', alwaysLoad: true, tools: defs.map((t) => tool(t.name, t.about, t.input || {}, async (a) => { let out; emit('acted'); try { out = await t.run(a); } catch (e) { out = 'It failed: ' + String((e && e.message) || e).slice(0, 300); } return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] }; })) });
     const mine = new Set(['WebSearch', ...defs.map((t) => 'mcp__pet__' + t.name)]);
     require('node:fs').mkdirSync(dir, { recursive: true });
     r.q = query({ prompt: r.inbox, options: { cwd: dir, abortController: r.ac, model: 'claude-haiku-5-5', tools: ['WebSearch'], mcpServers: { pet: server }, strictMcpConfig: true, settingSources: [], persistSession: false, includePartialMessages: true, thinking: { type: 'disabled' }, permissionMode: 'default',

@@ -2,6 +2,7 @@
 'use strict';
 (function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(); else root.PetWords = make(); })(typeof self !== 'undefined' ? self : globalThis, function () {
   const RULES = [
+    ['hush', /^(stop( talking)?|be quiet|quiet|hush|shut up|enough|wait|وقف|توقف|اسكت|خلص|يكفي|اصمت|استني|بس خلص)$/],
     ['sleep', /^(go to )?(sleep|bed)$|^good ?night$|^(نم|نام|روح نام|اذهب للنوم|تصبح على خير)$/],
     ['wake', /^wake( up)?$|^(اصحي|اصحي|استيقظ|قوم)$/],
     ['laugh', /^laugh$|^(اضحك|اضحكي)$/], ['cry', /^cry$|^(ابكي|ابك|عيط)$/],
@@ -21,5 +22,7 @@
   const bare = (t, name) => { t = t.split(' ').filter((w) => w && w !== name).join(' '); for (let i = 0; i < 8; i++) { const u = t.replace(EXTRA, '').trim(); if (u === t || !u) break; t = u; } return t; };
   const YES = /^(yes|yeah|yep|sure|ok|okay|do it|go ahead|confirm|yes please|نعم|اي|ايوه|ايوا|اكيد|تمام|موافق|ماشي|نفذ)$/, NO = /^(no|nope|cancel|stop|dont|do not|never mind|no thanks|لا|لا شكرا|الغي|الغ|الغاء|بلاش|توقف)$/;
   const answer = (s) => { const t = plain(s); return YES.test(t) ? true : NO.test(t) ? false : null; };
-  return { answer, match(s, name) { const t = plain(s).replace(/ة/g, 'ه').replace(/ى/g, 'ي'), u = bare(t, plain(name || 'pico')); if (t.split(' ').length > 9) return null; const r = RULES.find(([, re]) => re.test(t) || re.test(u)); return r ? r[0] : null; }, plain };
+  // the pet's own words coming back through the speakers: nearly every word is one it just said
+  const echo = (heard, said) => { const h = plain(heard).split(' ').filter(Boolean), s = new Set(plain(said).split(' ')); return h.length > 2 && h.filter((w) => s.has(w)).length / h.length >= 0.8; };
+  return { answer, echo, match(s, name) { const t = plain(s).replace(/ة/g, 'ه').replace(/ى/g, 'ي'), u = bare(t, plain(name || 'pico')); if (t.split(' ').length > 9) return null; const r = RULES.find(([, re]) => re.test(t) || re.test(u)); return r ? r[0] : null; }, plain };
 });

@@ -10,7 +10,7 @@
     character: one(['jerboa', 'fox', 'cat', 'owl', 'dragon', 'robot', 'axolotl', 'raccoon'], 'jerboa'), look: one([0, 1, 2, 3], 0), name: text(24, 'Pico'), size: num(0.6, 1.4, 1), onTop: bool(true), stay: one(['running', 'window'], 'running'),
     gravity: bool(true), bounce: num(0, 0.8, 0.35), wander: bool(false), calm: bool(false),
     speak: bool(true), voiceKind: one(['any', 'male', 'female'], 'any'), voice: num(0, 9, 5), twoVoices: bool(false), voiceAr: num(0, 9, 6), reply: one(['same', 'ar', 'en'], 'same'), feeling: bool(true), rate: num(0.7, 1.4, 1), volume: num(0, 1, 0.8),
-    mic: text(200, '', true), muted: bool(false), language: one(['both', 'ar', 'en'], 'both'), wake: num(0, 1, 0.5),
+    mic: text(200, '', true), muted: bool(false), language: one(['both', 'ar', 'en'], 'both'), wake: num(0, 1, 0.5), pause: num(0.6, 3, 1.2),
     onlyMe: bool(true), listen: bool(true), wakeName: text(24, 'Hey Pico'), prompt: text(1500, '', true), remember: bool(true),
     clap: bool(true), clapLevel: num(0, 1, 0.5), word: text(12, 'WORK!'), sounds: bool(true),
   };
