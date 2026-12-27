@@ -19,7 +19,8 @@ const dots = () => mk('span', { class: 'dots', role: 'img', 'aria-label': 'Think
 
 // ---------- what it says: sentences play one after another; their loudness moves the mouth and brings in the words ----------
 let audio = null, queue = [], now = null, reply = null, paused = false;
-const ctx = () => (audio ||= new AudioContext());
+const ctx = () => { audio ||= new AudioContext(); if (!paused && audio.state === 'suspended') audio.resume(); return audio; };
+let restA = 0; const quietSoon = () => { clearTimeout(restA); restA = setTimeout(() => { if (audio && !now && !queue.length && !crack) audio.suspend(); }, 5000); }; // an open sound output costs processor time even in silence
 function say(d) { queue.push({ ...d, clip: null }); if (!d.voice) queue.at(-1).clip = 'none'; next(); }
 function next() {
   if (paused || now || !queue.length || !queue[0].clip) return; const s = now = queue.shift(); rig.mood(s.mood);
@@ -49,7 +50,7 @@ function nextMove() {
   else if (name === 'jump') rig.play('jump', () => phys.jump(calm() ? 420 : 950)); else if (name === 'flip') { rig.play('jump', () => { phys.jump(calm() ? 420 : 1050); rig.play('spin'); }); } else rig.play(name);
 }
 let crack = null;
-function whip() { hide(); rig.stop(); rig.play('whip'); crack = { t: 0, hit: false, side: at().x > innerWidth - 420 * BASE * cfg.size ? -1 : 1 }; if (!cfg.sounds) return; try { const c = ctx(), d = PetWhip.sound(c.sampleRate), b = c.createBuffer(1, d.length, c.sampleRate), s = c.createBufferSource(), g = c.createGain(); b.copyToChannel(d, 0); g.gain.value = cfg.volume; s.buffer = b; s.connect(g).connect(c.destination); s.start(); } catch { /* no sound device */ } }
+function whip() { quietSoon(); hide(); rig.stop(); rig.play('whip'); crack = { t: 0, hit: false, side: at().x > innerWidth - 420 * BASE * cfg.size ? -1 : 1 }; if (!cfg.sounds) return; try { const c = ctx(), d = PetWhip.sound(c.sampleRate), b = c.createBuffer(1, d.length, c.sampleRate), s = c.createBufferSource(), g = c.createGain(); b.copyToChannel(d, 0); g.gain.value = cfg.volume; s.buffer = b; s.connect(g).connect(c.destination); s.start(); } catch { /* no sound device */ } }
 const SVG = (d, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'path'); e.setAttribute('d', d); for (const k in a) e.setAttribute(k, a[k]); return e; };
 // a tapered strip around a line: thick at the hand, a thread at the tip
 function strip(pts, wide, thin) {
@@ -126,24 +127,26 @@ document.addEventListener('mousemove', (e) => { if (grab && !e.buttons) release(
 document.addEventListener('mouseleave', () => { hover(false); if (!grab && solid) { solid = false; api.send('solid', false); } });
 
 // ---------- drawing ----------
+let placed = '';
 function place() {
-  if (!phys) return; const k = BASE * cfg.size, b = at(); pet.style.width = 280 * k + 'px'; pet.style.height = 290 * k + 'px'; pet.style.transform = `translate(${b.x - 140 * k}px,${b.y - 279 * k}px)`;
-  if (!tools.hidden) { const r = b.x + dims().half + 40 < innerWidth; tools.style.transform = `translate(${r ? b.x + dims().half + 4 : b.x - dims().half - 36}px,${Math.min(innerHeight - 74, b.y - 120 * k - 16)}px)`; }
+  if (!phys) return; const k = BASE * cfg.size, b = at(); const spot = k + ',' + b.x + ',' + b.y + ',' + innerWidth; if (spot === placed && bubble.hidden && tools.hidden) return; placed = spot;
+  pet.style.width = 280 * k + 'px'; pet.style.height = 290 * k + 'px'; pet.style.transform = `translate(${b.x - 140 * k}px,${b.y - 279 * k}px)`;
+  if (!tools.hidden) { const r = b.x + dims().half + 52 < innerWidth; tools.style.transform = `translate(${r ? b.x + dims().half + 16 : b.x - dims().half - 48}px,${Math.min(innerHeight - 74, b.y - 120 * k - 16)}px)`; }
   if (bubble.hidden) return; const w = bubble.offsetWidth, h = bubble.offsetHeight, x = Math.min(innerWidth - w - 10, Math.max(10, b.x - w / 2)), up = b.y - 246 * k - h - 8, below = up < 8;
   bubble.classList.toggle('below', below); bubble.style.transform = `translate(${x}px,${below ? Math.min(b.y + 14, innerHeight - 10 - h) : up}px)`; bubble.style.setProperty('--tail', Math.min(w - 20, Math.max(20, b.x - x)) + 'px');
 }
 let last = performance.now(), px = 0, restT = 0;
 function frame(t) {
-  const b = phys.body, calmNow = phys.still() && !crack && !now && !rig.moving && !grab, gap = !calmNow ? 0 : mode === 'asleep' ? 125 : 30; // asleep it breathes at 8 pictures a second
+  const b = phys.body, calmNow = phys.still() && !crack && !now && !rig.moving && !grab, gap = !calmNow ? 0 : mode === 'asleep' ? 200 : over || hearing || mode !== 'listening' ? 30 : 70; // at rest it only breathes: a few pictures a second are enough
   if (gap) setTimeout(() => requestAnimationFrame(frame), gap); else requestAnimationFrame(frame);
-  const dt = Math.min(0.15, (t - last) / 1000); last = t; if (dt <= 0) return;
+  const dt = Math.min(0.25, (t - last) / 1000); last = t; if (dt <= 0) return;
   for (const e of phys.tick(dt)) if (e.type === 'land' || e.type === 'wall') rig.land(e.speed);
   const a = phys.area(); if (a.x !== origin.x || a.y !== origin.y) api.send('area', a);
   nextMove(); rig.sway((b.x - px) / dt); px = b.x; rig.body(b.held ? 'held' : cfg.gravity && !b.grounded ? 'air' : '');
   if (now) speak(dt); if (mode === 'listening' && bubble.hidden && cfg.wander && calmNow && (wanderAt -= dt) < 0) { wanderAt = 6 + Math.random() * 9; phys.goTo(a.x + Math.random() * a.width); }
   if (calmNow && (restT += dt) > 2) { restT = 0; const s = Math.round(b.x) + ',' + Math.round(b.y); if (s !== lastAt) { lastAt = s; api.send('at', { x: b.x, y: b.y }); } }
   const wave = bubble.hidden ? null : bubble.querySelectorAll('.wave i'); if (wave) wave.forEach((n, i) => { n.style.transform = `scaleY(${0.2 + 0.75 * Math.abs(Math.sin(t / 170 + i * 0.9) * Math.sin(t / 410 + i))})`; });
-  if (dt > 0.05) { rig.tick(0.05); rig.tick(Math.min(0.05, dt - 0.05)); } else rig.tick(dt); try { drawWhip(dt); } catch (e) { crack = null; $('#whip').replaceChildren(); console.error(e); } place(); // a drawing mistake must never block the next move
+  let d = dt; while (d > 0.05) { rig.tick(0.05, true); d -= 0.05; } rig.tick(d); try { drawWhip(dt); } catch (e) { crack = null; $('#whip').replaceChildren(); console.error(e); } place(); // a drawing mistake must never block the next move
 }
 
 // ---------- microphone ----------
@@ -159,10 +162,10 @@ async function listen() {
 }
 // The speech feed has noise reduction, which wipes out a clap completely. Claps get a second feed without any processing.
 async function clapFeed() {
-  const m = mic; if (!m || raw) return;
+  const m = mic, want = !!m && cfg.clap && mode !== 'asleep'; if (!want && raw) { raw.stream.getTracks().forEach((t) => t.stop()); raw.ctx.close(); raw = null; } if (!want || raw) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: m.stream.getAudioTracks()[0].getSettings().deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-    if (mic !== m) { stream.getTracks().forEach((t) => t.stop()); return; }
+    if (mic !== m || raw || mode === 'asleep') { stream.getTracks().forEach((t) => t.stop()); return; }
     const c = new AudioContext({ sampleRate: 16000 }); raw = { stream, ctx: c }; await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) api.send('raw', e.data); }; c.createMediaStreamSource(stream).connect(n);
   } catch { /* claps are for fun: speech still works */ }
 }
@@ -173,9 +176,9 @@ function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group',
 const on = {
   cursor(p) { if (!solid) touch(p.x, p.y); },
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
-  cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); buttons(); listen(); },
+  cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); buttons(); listen(); clapFeed(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },
-  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); },
+  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); clapFeed(); quietSoon(); },
   pause,
   voice(v) { hearing = v && mode === 'listening'; buttons(); if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
   note(t) { if (!t) { if (!bubble.querySelector('input,.ask')) hide(); } else show(mk('div', {}, dots())); },

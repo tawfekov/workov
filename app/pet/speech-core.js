@@ -81,9 +81,12 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     for (const samples of feed) ks.acceptWaveform({ samples, sampleRate: RATE }); while (kws.isReady(ks)) kws.decode(ks);
     const hit = isName(kws.getResult(ks).text); if (!maybe) maybe = hit ? 1 : 0; else if (++maybe > 4) { maybe = 0; if (hit) { ks = null; before = []; emit('wake'); } } // "he beco..." may still become another word: wait 0.4 seconds
   }
+  // about 1 GB, so only while there is a conversation: it comes with the first words and goes with the process after a quiet while
+  function words() {
+    if (!asr) asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { cohereTranscribe: { encoder: at('speech', 'cohere-encoder.int8.onnx'), decoder: at('speech', 'cohere-decoder.int8.onnx'), usePunct: true, useItn: true }, tokens: at('speech', 'tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } });
+  }
   function ears() {
     if (!vad) vad = new sherpa.Vad({ sileroVad: { model: at('vad', 'silero_vad.onnx'), threshold: 0.6, minSpeechDuration: 0.3, minSilenceDuration: 0.55, maxSpeechDuration: 20, windowSize: 512 }, sampleRate: RATE, numThreads: 1, provider: 'cpu', debug: 0 }, 30);
-    if (!asr) asr = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { cohereTranscribe: { encoder: at('speech', 'cohere-encoder.int8.onnx'), decoder: at('speech', 'cohere-decoder.int8.onnx'), usePunct: true, useItn: true }, tokens: at('speech', 'tokens.txt'), numThreads: threads, provider: 'cpu', debug: 0 } });
     if (!who && fs.existsSync(at('speaker.onnx'))) who = new sherpa.SpeakerEmbeddingExtractor({ model: at('speaker.onnx'), numThreads: 2, debug: false });
   }
   // a voice as a list of numbers; two recordings of one person point the same way (1 = same, about 0.15 = strangers)
@@ -96,6 +99,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     if (!tts) { const f = (n) => at('voice', n); tts = new sherpa.OfflineTts({ model: { supertonic: { durationPredictor: f('duration_predictor.int8.onnx'), textEncoder: f('text_encoder.int8.onnx'), vectorEstimator: f('vector_estimator.int8.onnx'), vocoder: f('vocoder.int8.onnx'), ttsJson: f('tts.json'), unicodeIndexer: f('unicode_indexer.bin'), voiceStyle: f('voice.bin') }, numThreads: threads, provider: 'cpu', debug: 0 }, maxNumSentences: 1 }); }
   }
   function transcribe(samples) {
+    words();
     const go = (lang) => { const st = asr.createStream(); st.setOption('language', lang); st.acceptWaveform({ samples, sampleRate: RATE }); asr.decode(st); return once(String(asr.getResult(st).text || '').trim()); };
     let text = go({ ar: 'ar', en: 'en' }[opts.language] || 'auto'); if (text && !['ar', 'en'].includes(opts.language) && foreign(text)) text = go('ar');
     return NOISE.test(text) ? '' : text;
@@ -119,7 +123,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
     const on = vad.isDetected(); if (on !== voiced) { voiced = on; spoke = Date.now(); talk = on ? [...before] : []; }
     before.push(chunk); if (before.length > 4) before.shift(); // the first moment of speech, from before it was sure
     // "Listening" appears once it is clear that it is speech, and the owner's
-    if (on && !shown) { talk.push(chunk); const k = talk.length; if ((k === (guard() || held ? 8 : 6) || k === 13) && (!guard() || like(joined(talk)) > 0.25) && !(held && (level(joined(talk)) < 0.008 || echo(joined(talk))))) { shown = true; emit('voice', true); } }
+    if (on && !shown) { talk.push(chunk); const k = talk.length; if ((k === (guard() ? 8 : 6) || k === 13) && (!guard() || like(joined(talk)) > 0.25) && !(held && (level(joined(talk)) < 0.008 || echo(joined(talk))))) { shown = true; emit('voice', true); words(); } }
     while (!vad.isEmpty()) {
       const seg = vad.front(false).samples; vad.pop();
       if (enrol) { enrol.push(seg); const sec = enrol.reduce((a, x) => a + x.length, 0) / RATE; if (sec >= 12) { const v = print(joined(enrol)); enrol = null; me = v; sure = Date.now(); emit('enrolled', v); } else emit('enrol', sec / 12); continue; }
@@ -154,7 +158,7 @@ function create({ dir, emit, sherpa = require('sherpa-onnx-node') }) {
       }).catch((e) => emit('error', { id, message: String((e && e.message) || e) }));
       return speaking;
     },
-    warm() { voice(); },
+    warm({ speak } = {}) { if (mode === 'awake') words(); if (speak) voice(); },
     quiet() { stopAt = Date.now() + 1; },
   };
 }

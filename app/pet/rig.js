@@ -130,7 +130,7 @@ const PetRig = (() => {
     }
     const api = {
       hit, dress,
-      tick(dt) {
+      tick(dt, skip) { // skip: move on without drawing
         dt = Math.min(dt, 0.05); T += dt; let turn = 0;
         const want = { ...REST, lx: look.x, ly: look.y, ...(POSE[state] || POSE.idle)(T) };
         if (state === 'talking') { Object.assign(want, (MOOD[mood] || MOOD.normal)(T, calm ? 0.06 : 1)); want.open = talk * (JAW[mood] || 1); }
@@ -141,7 +141,7 @@ const PetRig = (() => {
         want.bend = cl(-sway * 0.035, -34, 34); want.rot += cl(sway * (body === 'held' ? 0.03 : 0.006), -32, 32); want.tail += cl(-sway * 0.05, -40, 40);
         if (calm) { want.sx = 1; want.sy = state === 'asleep' ? 0.9 : 1; }
         for (let n = 0; n < 2; n++) for (const k in REST) { const [K, D] = SPRING[k] || [260, 26], h = dt / 2; v[k] += (K * (want[k] - p[k]) - D * v[k]) * h; p[k] += v[k] * h; }
-        draw(turn);
+        if (!skip) draw(turn);
       },
       play(name, cb) { if (!MOVES[name]) return false; move = { name, t: 0 }; done = cb || null; return true; },
       state(s) { state = s; }, body(b) { body = b; }, get moving() { return move && move.name; }, stop() { move = null; done = null; },

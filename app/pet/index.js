@@ -8,7 +8,7 @@ const { WHERE } = require('./actions');
 
 function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
   const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), ME = path.join(dir, 'voice.json'), memory = require('./memory').create(path.join(dir, 'memory.json'));
-  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, asked = null, told = '', since = 0, marks = {}, used = null;
+  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, timer = null, light = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, asked = null, told = '', since = 0, marks = {}, used = null;
   const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
   // the owner's voice, as numbers it cannot be played back from; kept only on this PC
@@ -24,10 +24,12 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   // ---------- states ----------
   const canHear = () => cfg.listen && !cfg.muted && packs.has('ears');
-  function set(m) { mode = m; send('mode', m); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
-  function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
+  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 300000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function sleep() { if (mode === 'asleep') return; stopTalk(); if (asking) answer(false); set('asleep'); light = false; brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
+  // awake but nobody has talked for five minutes: still listening, without the big models and the Claude session. The next words bring them back.
+  function rest() { if (mode !== 'listening' || light) return; if (near || enrolling || packs.busy('ears') || packs.busy('voice')) { timer = setTimeout(rest, 30000); return; } light = true; brain.end(); stopEars(); startEars(); }
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
-  function warm() { brain.warm(); if (ears && cfg.speak && packs.has('voice')) ears.postMessage({ kind: 'warm' }); }
+  function warm() { light = false; brain.warm(); if (ears) ears.postMessage({ kind: 'warm', data: { speak: cfg.speak && packs.has('voice') } }); }
   function earMode() { if (ears) ears.postMessage({ kind: 'mode', data: !canHear() ? 'off' : mode === 'asleep' ? 'asleep' : 'awake' }); }
   function stopTalk() { turn++; open = 0; thinking = false; if (ears) ears.postMessage({ kind: 'quiet' }); send('hush'); brain.stop(); }
   // the stop button, a click while it talks, or "stop": it says nothing more and drops what it was hearing
@@ -48,7 +50,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (mode === 'asleep' && !typed) return; // words that were still being worked out when it went to sleep
     if (!text) { if (!typed) { send('pause', false); if (mode === 'listening') send('note', ''); } return; }
     if (asking) { const a = Words.answer(text); if (a !== null) { answer(a); return; } if (!typed) return; answer(false); }
-    if (mode === 'asleep') wake();
+    if (mode === 'asleep') wake(); if (light) warm();
     const busy = thinking || open > 0; if (busy && !typed && !me && Words.echo(text, told)) { send('pause', false); return; }
     const m = Words.match(text, cfg.name); if (m === 'hush') { hush(); return; }
     if (m && busy && m !== 'sleep') { send('pause', false); send('act', m); return; }
@@ -98,7 +100,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
       else if (kind === 'wake') wake(); else if (kind === 'clap') { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) { if (mode === 'listening') set('listening'); send('act', 'whip'); } }
       else if (kind === 'enrol') tell('enrol', data); else if (kind === 'enrolled') learned(data);
       else if (kind === 'stranger') { near = false; send('pause', false); if (mode === 'listening') { set('listening'); send('voice', false); } }
-      else if (kind === 'voice') { near = true; if (mode === 'listening') send('voice', true); else if (mode === 'talking' || mode === 'thinking') send('pause', true); } // it goes quiet at once, and goes on if it was nothing
+      else if (kind === 'voice') { near = true; if (light) warm(); if (mode === 'listening') send('voice', true); else if (mode === 'talking' || mode === 'thinking') send('pause', true); } // it goes quiet at once, and goes on if it was nothing
       else if (kind === 'hearing') { if (mode === 'listening') send('note', '…'); } else if (kind === 'heard') { near = false; if (mode === 'listening') set('listening'); heard(data.text); }
       else if (kind === 'audio') { if (data.id.startsWith('test:')) tell('audio', data); else { mark('sound'); send('audio', data); } }
       else if (kind === 'error') { log('pet speech: ' + data.message); if (data.id) send('mute', data.id); }
@@ -127,7 +129,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set(asleep ? 'asleep' : 'listening'); startEars(); earMode(); if (!asleep) warm(); });
     w.webContents.on('render-process-gone', (_e, d) => { log('pet window gone: ' + d.reason); if (!w.isDestroyed()) w.destroy(); });
   }
-  function stop() { rested = mode === 'asleep'; if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win && !win.isDestroyed()) win.destroy(); win = null; }
+  function stop() { clearTimeout(timer); light = false; rested = mode === 'asleep'; if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win && !win.isDestroyed()) win.destroy(); win = null; }
   function settings(tab) {
     if (setWin) { setWin.show(); setWin.focus(); if (tab) tell('tab', tab); return; }
     setWin = new BrowserWindow({ width: 860, height: 660, minWidth: 620, minHeight: 460, title: 'Pet settings', backgroundColor: nativeTheme.shouldUseDarkColors ? '#111214' : '#f7f7f5', icon: path.join(__dirname, '..', 'icon.png'), webPreferences: PREFS });
