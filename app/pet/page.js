@@ -161,14 +161,16 @@ function frame(t) {
 
 // ---------- microphone ----------
 let raw = null, mic = null, micFor = '';
+function shut() { for (const m of [mic, raw]) if (m) { m.stream.getTracks().forEach((t) => t.stop()); m.ctx.close(); } mic = raw = null; }
 async function listen() {
-  const want = ears ? 'on:' + cfg.mic : ''; if (want === micFor) return; micFor = want; for (const m of [mic, raw]) if (m) { m.stream.getTracks().forEach((t) => t.stop()); m.ctx.close(); } mic = raw = null; if (!want) return;
+  const asleep = mode === 'asleep', want = ears ? (asleep ? 'asleep:' : 'awake:') + cfg.mic : ''; if (want === micFor) return; micFor = want; if (!want) { shut(); return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(cfg.mic ? { deviceId: { ideal: cfg.mic } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); return; }
-    const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); mic = { stream, ctx: c }; clapFeed();
-    stream.getAudioTracks()[0].onended = () => { micFor = ''; setTimeout(listen, 2000); };
-  } catch (e) { micFor = 'failed'; card('I can’t hear anything', e.name === 'NotAllowedError' ? 'Windows blocks the microphone. Allow it for desktop apps in Settings, Privacy, Microphone. You can double-click me to type.' : 'No microphone was found. Plug one in, or double-click me to type.'); }
+    const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); c.close(); return; }
+    const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0, processorOptions: { asleep } }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); shut(); mic = { stream, ctx: c }; clapFeed(); // the old one stays open until now, so no word is lost when it wakes up
+    stream.getAudioTracks()[0].onended = () => { if (!mic || mic.stream !== stream) return; micFor = ''; setTimeout(listen, 2000); };
+  } catch (e) { if (micFor !== want) return; shut(); micFor = 'failed'; card('I can’t hear anything', e.name === 'NotAllowedError' ? 'Windows blocks the microphone. Allow it for desktop apps in Settings, Privacy, Microphone. You can double-click me to type.' : 'No microphone was found. Plug one in, or double-click me to type.'); }
 }
 // The speech feed has noise reduction, which wipes out a clap completely. Claps get a second feed without any processing.
 async function clapFeed() {
@@ -188,7 +190,7 @@ const on = {
   start(d) { areas = d.areas; origin = d.origin; document.documentElement.dataset.mode = d.dark ? 'dark' : 'light'; cfg = d.cfg; phys = PetPhysics.create({ areas, x: d.at ? d.at.x : origin.x + origin.width * 0.8, y: d.at ? d.at.y : origin.y + origin.height * 0.4, ...dims(), gravity: cfg.gravity, bounce: cfg.bounce }); px = phys.body.x; on.cfg(d); rig.state('idle'); requestAnimationFrame(frame); },
   cfg(d) { const g = cfg.gravity; cfg = d.cfg; if (worn !== cfg.character + cfg.look) { worn = cfg.character + cfg.look; rig.dress(cfg.character, cfg.look); } ears = d.ears; rig.calm(calm()); if (phys) phys.set({ ...dims(), bounce: cfg.bounce, ...(g !== cfg.gravity ? { gravity: cfg.gravity } : {}) }); $('#petSvg').setAttribute('aria-label', cfg.name + ', the desktop pet'); buttons(); listen(); clapFeed(); },
   origin(o) { origin = o; }, areas(a) { areas = a; phys.set({ areas: a }); },
-  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); clapFeed(); quietSoon(); },
+  mode(m) { if (mode === 'talking' && m === 'listening') { reply = null; hideSoon(2600); } mode = m; rig.state(m === 'listening' ? 'idle' : m); if (m !== 'talking') { rig.mood('normal'); rig.mouth(0); } if (m === 'asleep') { hide(); hush(); moves = []; rig.stop(); phys.stop(); } if (m !== 'listening') hearing = false; buttons(); listen(); clapFeed(); quietSoon(); },
   pause,
   voice(v) { hearing = v && mode === 'listening'; buttons(); if (mode !== 'listening') return; rig.state(v ? 'listening' : 'idle'); if (v && (bubble.hidden || !bubble.querySelector('input'))) show(mk('div', { class: 'hear' }, mk('span', { class: 'wave' }, ...Array.from({ length: 9 }, () => mk('i'))), mk('span', {}, 'Listening'))); else if (!v) hideSoon(2500); },
   note(t) { if (!t) { if (!bubble.querySelector('input,.ask,.rec')) hide(); } else if (!rec) show(mk('div', { class: 'hear' }, dots(), slow ? mk('span', {}, 'Getting my ears ready') : null)); },
