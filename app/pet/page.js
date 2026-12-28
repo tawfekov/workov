@@ -84,6 +84,7 @@ function drawWhip(dt) {
 // whenever there is something to stop, and the microphone while it is off.
 const tools = $('#tools'), micBtn = $('#micBtn'), stopBtn = $('#stopBtn'); let over = false, overT = 0, hearing = false, rec = false, slow = false;
 function buttons() {
+  go();
   const on = ears && mode !== 'asleep', stop = rec || hearing || !!now || queue.length > 0 || ['talking', 'thinking'].includes(mode), label = rec ? 'Done, answer me' : on ? 'Stop listening by itself' : 'Listen by itself';
   stopBtn.hidden = !stop; micBtn.setAttribute('aria-pressed', on); micBtn.classList.toggle('muted', cfg.muted && !rec); micBtn.setAttribute('aria-label', label); micBtn.title = label; tools.hidden = !!grab || !(over || stop || cfg.muted);
 }
@@ -98,7 +99,7 @@ micBtn.addEventListener('click', () => (rec ? api.send('record', false) : api.se
 
 // ---------- hands ----------
 let grab = null, trail = [], clickT = 0;
-rig.hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); closeMenu(); rig.hit.setPointerCapture(e.pointerId); grab = { x: e.screenX, y: e.screenY, dx: phys.body.x - e.screenX, dy: phys.body.y - e.screenY, moved: false }; trail = [[e.screenX, e.screenY, performance.now()]]; });
+rig.hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); go(); closeMenu(); rig.hit.setPointerCapture(e.pointerId); grab = { x: e.screenX, y: e.screenY, dx: phys.body.x - e.screenX, dy: phys.body.y - e.screenY, moved: false }; trail = [[e.screenX, e.screenY, performance.now()]]; });
 rig.hit.addEventListener('pointermove', (e) => {
   if (!grab) return; if (!grab.moved && Math.hypot(e.screenX - grab.x, e.screenY - grab.y) < 5) return;
   if (!grab.moved) { grab.moved = true; tools.hidden = true; phys.hold(); rig.stop(); pet.classList.add('held'); }
@@ -141,11 +142,14 @@ function place() {
   if (bubble.hidden) return; const w = bubble.offsetWidth, h = bubble.offsetHeight, x = Math.min(innerWidth - w - 10, Math.max(10, b.x - w / 2)), up = b.y - 246 * k - h - 8, below = up < 8;
   bubble.classList.toggle('below', below); bubble.style.transform = `translate(${x}px,${below ? Math.min(b.y + 14, innerHeight - 10 - h) : up}px)`; bubble.style.setProperty('--tail', Math.min(w - 20, Math.max(20, b.x - x)) + 'px');
 }
-let last = performance.now(), px = 0, restT = 0;
+let last = performance.now(), px = 0, restT = 0, nap = 0, parked = false;
+// Asleep and settled, it is a still picture: nothing is drawn until an order comes or the mouse touches it
+function go() { nap = 0; if (!parked) return; parked = false; last = performance.now(); requestAnimationFrame(frame); }
 function frame(t) {
   const b = phys.body, calmNow = phys.still() && !crack && !now && !rig.moving && !grab, gap = !calmNow ? 0 : mode === 'asleep' ? 200 : over || hearing || mode !== 'listening' ? 30 : 70; // at rest it only breathes: a few pictures a second are enough
+  if (mode !== 'asleep' || !calmNow) nap = 0; else if (nap > 3) { parked = true; return; }
   if (gap) setTimeout(() => requestAnimationFrame(frame), gap); else requestAnimationFrame(frame);
-  const dt = Math.min(0.25, (t - last) / 1000); last = t; if (dt <= 0) return;
+  const dt = Math.min(0.25, (t - last) / 1000); last = t; if (dt <= 0) return; nap += dt;
   for (const e of phys.tick(dt)) if (e.type === 'land' || e.type === 'wall') rig.land(e.speed);
   const a = phys.area(); if (a.x !== origin.x || a.y !== origin.y) api.send('area', a);
   nextMove(); rig.sway((b.x - px) / dt); px = b.x; rig.body(b.held ? 'held' : cfg.gravity && !b.grounded ? 'air' : '');
@@ -196,4 +200,4 @@ const on = {
   ask(c) { hush(); const go = (v) => () => { hide(); api.send('answer', v); }; show(mk('div', { class: 'ask', role: 'group', 'aria-label': 'Confirm action' }, mk('b', { dir: 'auto' }, c.title), mk('span', { class: 'what', dir: 'auto' }, c.detail), mk('div', { class: 'acts' }, mk('button', { class: 'btn', on: { click: go(false) } }, 'Cancel'), mk('button', { class: 'btn primary', dir: 'auto', on: { click: go(true) } }, c.yes)), mk('p', { class: 'hint' }, ears ? 'Or say “yes” or “cancel”.' : 'I wait one minute.'))); },
   asked() { if (bubble.querySelector('.ask')) hide(); }, error(e) { hush(); card(e[0], e[1]); },
 };
-api.on((k, d) => { if (Object.hasOwn(on, k) && (phys || k === 'start')) on[k](d); });
+api.on((k, d) => { if (Object.hasOwn(on, k) && (phys || k === 'start')) { on[k](d); if (phys && k !== 'cursor') go(); } });
