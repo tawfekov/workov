@@ -98,5 +98,43 @@ class CacheWrites(Base):
         self.assertAlmostEqual(got["cacheSavings"], 10 * 2 - 7.3, 3)
 
 
+class OpenCode(Base):
+    def session(self, *answers, sid="ses_1", total=None, folder=None):
+        """answers: (ts, input tokens); total: the input tokens of the whole session."""
+        db = self.home / ".local" / "share" / "opencode" / "opencode.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE IF NOT EXISTS session_v2 (id, parent_id, title, agent, model, directory, time_created, time_updated, tokens_input, "
+                     "tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, cost)")
+        conn.execute("CREATE TABLE IF NOT EXISTS session_message (id, session_id, type, time_created, data)")
+        conn.execute("DELETE FROM session_v2 WHERE id = ?", (sid,))
+        conn.execute("DELETE FROM session_message WHERE session_id = ?", (sid,))
+        ms = [int(ts * 1000) for ts, _ in answers]
+        conn.execute("INSERT INTO session_v2 VALUES (?,NULL,'','router',NULL,?,?,?,?,0,0,0,0,0)", (
+            sid, str(folder or self.data / "router").replace("\\", "/"), min(ms), max(ms), total or sum(n for _, n in answers)))
+        for x, (ts, n) in enumerate(answers):
+            conn.execute("INSERT INTO session_message VALUES (?,?,'assistant',?,?)", (f"msg_{x}", sid, int(ts * 1000), json.dumps({
+                "agent": "router", "model": {"id": "nvidia/nemotron", "providerID": "nvidia"}, "cost": 0,
+                "tokens": {"input": n, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}})))
+        conn.commit()
+        conn.close()
+
+    def test_today_has_only_todays_part_of_a_session(self):
+        self.session((NOON - DAY, 700), (NOON, 30))
+        self.assertEqual((self.get()["totalTokens"], self.get("today")["totalTokens"]), (730, 30))
+        self.assertEqual(self.get()["harnesses"]["opencode"]["sessions"], 1)
+        self.assertEqual(list(self.get()["byModel"]), ["nvidia/nemotron"])
+
+    def test_the_part_of_the_total_without_a_message_still_counts(self):
+        self.session((NOON, 30), total=50)
+        self.assertEqual(self.get()["totalTokens"], 50)
+
+    def test_a_session_that_goes_on_is_read_again(self):
+        self.session((NOON, 30))
+        self.get()
+        self.session((NOON, 30), (NOON + 60, 5))
+        self.assertEqual(self.get()["totalTokens"], 35)
+
+
 if __name__ == "__main__":
     unittest.main()

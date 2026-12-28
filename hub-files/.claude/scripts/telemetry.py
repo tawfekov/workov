@@ -430,8 +430,38 @@ def _collect_claude(root: Path, home: Path, strict: bool = False):
 # OpenCode
 # --------------------------------------------------------------------------- #
 
-def _opencode_v2_records(conn, root: Path):
-    """One record per OpenCode 2 session (cumulative totals, stamped at its last activity); None when the DB is not v2."""
+_oc_sessions = {}  # (db, session id) -> (its totals, its records): only a session that changed is read again
+
+
+def _opencode_v2_session(conn, db, r):
+    """[(message id, ts, agent, model, provider, in, out, cache read, cache write, cost)] of one OpenCode 2 session. What the session total holds
+    beyond its messages (a title, a summary) is one more entry, at the session's last activity."""
+    key, sig = (str(db), r[0]), r[7:14]
+    with _lock:
+        hit = _oc_sessions.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+    f = "json_extract(data, '$.%s')"
+    cols = ", ".join(f % c for c in ("agent", "model.id", "model.providerID", "tokens.input", "tokens.output", "tokens.reasoning",
+                                     "tokens.cache.read", "tokens.cache.write", "cost"))
+    out = []
+    try:
+        for m in conn.execute(f"SELECT id, time_created, {cols} FROM session_message WHERE session_id = ? AND type = 'assistant'", (r[0],)):
+            out.append((m[0], _parse_ts(m[1]), m[2], m[3], m[4], _int(m[5]), _int(m[6]) + _int(m[7]), _int(m[8]), _int(m[9]), float(m[10] or 0.0)))
+    except (sqlite3.Error, TypeError, ValueError):
+        out = []  # an OpenCode without this table: the session total is all there is
+    total = (_int(r[8]), _int(r[9]) + _int(r[10]), _int(r[11]), _int(r[12]))
+    rest = [max(0, n - sum(m[5 + x] for m in out)) for x, n in enumerate(total)]
+    if any(rest):
+        out.append(("rest", _parse_ts(r[7] or r[6]), None, None, None, *rest, max(0.0, float(r[13] or 0.0) - sum(m[9] for m in out))))
+    out = [m for m in out if any(m[5:9])]
+    with _lock:
+        _oc_sessions[key] = (sig, out)
+    return out
+
+
+def _opencode_v2_records(conn, root: Path, db=""):
+    """One record per answer of the OpenCode 2 sessions of `root`, each at its own time; None when the DB is not v2."""
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'session_v2'").fetchone():
         return None
     base = str(root).replace("\\", "/").rstrip("/").lower()
@@ -462,24 +492,25 @@ def _opencode_v2_records(conn, root: Path):
         d = str(r[5] or "").replace("\\", "/").rstrip("/").lower()
         if not (d == base or d.startswith(base + "/") or d.startswith(base + "-")):
             continue
-        model, free = "", False
+        s_model, s_prov = "", ""
         try:
             mj = json.loads(r[4]) if isinstance(r[4], str) and r[4].strip().startswith("{") else r[4]
-            model = str((mj.get("id") if isinstance(mj, dict) else mj) or "").lower()
-            prov = str(mj.get("providerID") if isinstance(mj, dict) else "").lower()
+            s_model = str((mj.get("id") if isinstance(mj, dict) else mj) or "")
+            s_prov = str(mj.get("providerID") if isinstance(mj, dict) else "")
+        except Exception:
+            s_model = str(r[4] or "")
+        parts = _opencode_v2_session(conn, db, r)
+        last = next((m for m in reversed(parts) if m[3]), None)  # the session row often names no model: the last answer does
+        ticket = ticket_of(r)
+        for mid, ts, agent, model, prov, i, o, cr, cw, cost in parts:
+            model = str(model or s_model or (last[3] if last else "")).lower()
+            prov = str(prov or s_prov or (last[4] if last else "")).lower()
             free = model.endswith(":free") or model.endswith("-free") or "/free" in model or prov == "opencode" and "free" in model
-        except Exception:
-            model = str(r[4] or "").lower()
-        try:
-            cost = float(r[13] or 0.0)
-        except Exception:
-            cost = 0.0
-        out.append({
-            "k": "opencode:" + str(r[0]), "ts": _parse_ts(r[7] or r[6]), "h": "opencode", "role": _norm_role(r[3]),
-            "ticket": ticket_of(r), "cwd": str(r[5] or ""), "model": model,
-            "in": _int(r[8]), "out": _int(r[9]) + _int(r[10]), "cr": _int(r[11]), "cc": _int(r[12]),
-            "cost": cost if cost > 0 else (0.0 if free else None), "sid": str(r[0]),
-        })
+            out.append({
+                "k": f"opencode:{r[0]}:{mid}", "ts": ts, "h": "opencode", "role": _norm_role(agent or r[3]),
+                "ticket": ticket, "cwd": str(r[5] or ""), "model": model, "in": i, "out": o, "cr": cr, "cc": cw,
+                "cost": cost if cost > 0 else (0.0 if free else None), "sid": str(r[0]),
+            })
     return out
 
 
@@ -500,7 +531,7 @@ def _collect_opencode(root: Path, home: Path):
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
         try:
-            v2 = _opencode_v2_records(conn, root)
+            v2 = _opencode_v2_records(conn, root, db)
             if v2 is not None:
                 with _lock:
                     _file_cache[key] = (sig, v2)
