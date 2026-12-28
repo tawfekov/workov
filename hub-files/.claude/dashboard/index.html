@@ -11317,11 +11317,12 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         );
         const view = tids.map((tid) => {
           const b = counted(tid);
+          const since = (telemetryData.byTicketCounted || {})[tid];
           return [
             tid,
             byTicket[tid].tokens,
             byTicket[tid].cost,
-            b ? b.estCostUsd : null,
+            since ? since.cost : b ? b.estCostUsd : null,
             b ? b.usdBudget : null,
           ];
         });
@@ -11366,7 +11367,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               'table',
               { class: 'data stackable' },
               h('caption', {
-                text: 'Total: all spend recorded for the ticket. Counted: spend since its first dispatch, the figure the router enforces against the budget.',
+                text: 'Total: all spend recorded for the ticket. Counted: spend since its first dispatch.',
               }),
               h(
                 'thead',

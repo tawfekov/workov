@@ -8,7 +8,8 @@ get_telemetry(window="all", run_id=None, repo_root=None) -> dict
     dashboard telemetry document. `window` is one of:
 
       "run"    since the current job/router-state.json `startedAt`
-               (`run_id`, when given, must match the ledger's `runId`)
+               (`run_id`, when given, must match the ledger's `runId`); in a
+               hub without a ledger, each project since its own `startedAt`
       "today"  since local midnight
       "all"    everything on disk
 
@@ -77,6 +78,10 @@ call is skipped too (ticket 065): that ticket has no `byTicketBudget` entry
 until the router replaces the stamp, so a future stamp never shows a counted
 $0.00 that would keep the USD cap from triggering. A stamp equal to the time of
 the call counts.
+
+`byTicketCounted` is the same figure for the tickets of EVERY registered project,
+keyed as on the board ("EJA-028"). It is for display: `byTicketBudget` stays the
+one figure a USD cap is enforced on, and holds only the tickets of `repo_root`.
 """
 
 import collections
@@ -855,6 +860,19 @@ def write_baseline(repo_root=None, now=None) -> str:
     return stamp
 
 
+def _project_ledgers(root: Path, extra, now: float):
+    """(run starts, budget stamps) of every project: {prefix: epoch} and {"EJA-028": epoch}. The hub itself has no run: each project has its own."""
+    starts, since = {}, {}
+    for pre, folder in [("", root)] + list(extra):
+        ledger = _read_json(folder / "job" / "router-state.json")
+        started = _parse_ts(ledger.get("startedAt")) if isinstance(ledger, dict) else None
+        if started is not None:
+            starts.setdefault(pre, started)
+        for tid, ts in _read_budget_since(folder, now).items():
+            since.setdefault(f"{pre}-{tid}" if pre else tid, ts)
+    return starts, since
+
+
 def _window_start(window, run_id, root: Path, now: float):
     """Return (start epoch or None, note or None)."""
     if window == "today":
@@ -933,6 +951,7 @@ def _empty_result():
         "byRole": {r: {"tokens": 0, "cost": 0.0} for r in ROLES},
         "byTicket": {},
         "byTicketBudget": {},
+        "byTicketCounted": {},
         "byModel": {},
         "unknownModels": [],
     }
@@ -1004,10 +1023,14 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         c_trunc, x_trunc = c_trunc + ct, x_trunc + xt
         for bucket, recs in ((c_recs, cc), (o_recs, oo), (x_recs, xx)):
             for rec in recs:
-                rec = dict(rec)
+                rec = dict(rec, project=pre)
                 rec["ticket"] = (pre + "-" + rec["ticket"]) if (pre and rec.get("ticket")) else ""
                 bucket.append(rec)
 
+    run_starts, counted_since = _project_ledgers(root, extra, now_ts)
+    by_project = window == "run" and win_start is None and not run_id and bool(run_starts)
+    if by_project:
+        note = "each project since its own run started, without the router and the chats outside a project"
     out = _empty_result()
     sessions = {"claude": set(), "opencode": set(), "codex": set()}
     seen = set()
@@ -1022,14 +1045,21 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
             seen.add(rec["k"])
         ts = rec["ts"]
         in_totals = totals_start is None or (ts is not None and ts >= totals_start)
+        in_run = True
+        if by_project:
+            began = run_starts.get(rec.get("project", ""))
+            in_run = began is not None and ts is not None and ts >= began
+            in_totals = in_totals and in_run
         # byTicket honours the window but NOT the reset baseline (budget
         # enforcement must stay honest).
-        in_tickets = win_start is None or (ts is not None and ts >= win_start)
+        in_tickets = in_run and (win_start is None or (ts is not None and ts >= win_start))
         # byTicketBudget ignores the window and the baseline: records of a
         # ticket at or after its ledger `budgetSince` stamp (ticket 050).
         since_ts = budget_since.get(rec["ticket"]) if rec["ticket"] else None
         in_budget = since_ts is not None and ts is not None and ts >= since_ts
-        if not (in_totals or in_tickets or in_budget):
+        counted_ts = counted_since.get(rec["ticket"]) if rec["ticket"] else None
+        in_counted = counted_ts is not None and ts is not None and ts >= counted_ts
+        if not (in_totals or in_tickets or in_budget or in_counted):
             continue
 
         i, o, cr, cc, cc1h = rec["in"], rec["out"], rec["cr"], rec["cc"], rec.get("cc1h", 0)
@@ -1055,6 +1085,10 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
             be = out["byTicketBudget"].setdefault(rec["ticket"], {"tokens": 0, "cost": 0.0})
             be["tokens"] += toks
             be["cost"] += cost
+        if in_counted:
+            ce = out["byTicketCounted"].setdefault(rec["ticket"], {"tokens": 0, "cost": 0.0})
+            ce["tokens"] += toks
+            ce["cost"] += cost
         if not in_totals:
             continue
 
@@ -1092,6 +1126,9 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         out["byTicketBudget"][tid] = {"tokens": be["tokens"], "cost": round(be["cost"], 4),
                                       "since": _iso(ts_since)}
     out["byTicketBudget"] = dict(sorted(out["byTicketBudget"].items()))
+    for tid, ts_since in counted_since.items():
+        ce = out["byTicketCounted"].get(tid, {"tokens": 0, "cost": 0.0})
+        out["byTicketCounted"][tid] = {"tokens": ce["tokens"], "cost": round(ce["cost"], 4), "since": _iso(ts_since)}
     for d in list(out["byRole"].values()) + list(out["byTicket"].values()) + list(out["byModel"].values()):
         d["cost"] = round(d["cost"], 4)
     out["unknownModels"] = sorted(unknown)

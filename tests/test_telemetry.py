@@ -172,5 +172,30 @@ class Roles(Base):
         self.assertEqual(self.roles(), {"worker": 111, "planner": 1000, "designer": 10_000, "tester": 100_000})
 
 
+class Runs(Base):
+    def setUp(self):
+        super().setUp()
+        self.put(self.project / "job" / "router-state.json", {"startedAt": iso(NOON - DAY), "budgetSince": {"028": iso(NOON - 60)}})
+        self.claude(self.project, session="s0", ts=NOON - 2 * DAY, i=1)
+        self.claude(self.project, session="s1", ts=NOON - 120, i=10, gitBranch="feat/028-x")
+        self.claude(self.project, session="s2", ts=NOON, i=100, gitBranch="feat/028-x")
+        self.claude(self.hub, session="s3", ts=NOON, i=1000)
+
+    def test_this_run_is_each_project_since_its_own_start(self):
+        got = self.get("run")
+        self.assertEqual((got["totalTokens"], self.get()["totalTokens"]), (110, 1111))
+        self.assertIn("each project", got["windowNote"])
+
+    def test_the_spend_of_a_ticket_since_its_first_dispatch(self):
+        got = self.get()
+        self.assertEqual((got["byTicket"]["EJA-028"]["tokens"], got["byTicketCounted"]["EJA-028"]["tokens"]), (110, 100))
+        self.assertEqual(got["byTicketBudget"], {}, "showing the spend must not switch on a cap")
+
+    def test_without_any_run_everything_is_shown(self):
+        (self.project / "job" / "router-state.json").unlink()
+        got = self.get("run")
+        self.assertEqual((got["totalTokens"], got["windowNote"]), (1111, "no job/router-state.json - showing all"))
+
+
 if __name__ == "__main__":
     unittest.main()
