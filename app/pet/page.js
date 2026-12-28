@@ -165,7 +165,7 @@ function shut() { for (const m of [mic, raw]) if (m) { m.stream.getTracks().forE
 async function listen() {
   const asleep = mode === 'asleep', want = ears ? (asleep ? 'asleep:' : 'awake:') + cfg.mic : ''; if (want === micFor) return; micFor = want; if (!want) { shut(); return; }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(cfg.mic ? { deviceId: { ideal: cfg.mic } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(cfg.mic ? { deviceId: { ideal: cfg.mic } } : {}), echoCancellation: !asleep, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); // asleep it says nothing, so there is no echo to remove; without the other two it misses its name from across the room
     if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); return; }
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); c.close(); return; }
     const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0, processorOptions: { asleep } }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); shut(); mic = { stream, ctx: c }; clapFeed(); // the old one stays open until now, so no word is lost when it wakes up
