@@ -6,6 +6,8 @@ Quick reference:
 
 | Symptom | Section |
 | --- | --- |
+| Codex cannot create a worktree, commit or start the dashboard | [Codex project permissions](#codex-worktree-commit-or-dashboard-fails) |
+| Node tests fail with `EPERM` inside Codex | [Child process output](#codex-runs-the-cli-but-node-tests-fail-with-eperm) |
 | `Address already in use`, a worker cannot start its dev server | [Port conflicts](#port-conflicts) |
 | `.claude/worktrees/` is full of old directories, `git worktree list` shows dead entries | [Stale worktrees](#stale-worktrees) |
 | Dashboard rejects your token, or you leaked it | [Token rotation](#token-rotation) |
@@ -34,6 +36,18 @@ Quick reference:
 **Cause.** The active sandbox may restrict Git writes or sockets. Codex loads project settings only after you trust the project. A lock error can also come from another Git process.
 
 **Fix.** Preserve the worker's checkout and check the exact error in its heartbeat. Review your Git rules, the project settings and the trust prompt in interactive Codex. The optional `bash workov/.claude/scripts/install.sh --codex /path/to/your-repo` creates `.codex/config.toml` if missing. It permits Git writes and outbound networking in trusted workspace-write sessions. Review an existing file manually. Restart Codex after any changes. For the dashboard alone, run `bash .claude/scripts/start-dashboard.sh` in a separate terminal.
+
+## Codex runs the CLI but Node tests fail with EPERM
+
+**Symptom.** The CLI works by itself, but tests using `child_process.spawnSync` receive empty output or report `EPERM`. Even a blocked router run can exit 0.
+
+**Check.** Run this small local probe in the same execution environment as the tester.
+
+```bash
+node -e 'const r = require("node:child_process").spawnSync(process.execPath, ["-e", "console.log(42)"], {encoding:"utf8"}); console.log(r.error?.message, r.stdout)'
+```
+
+**Fix.** If the probe fails only inside the network-disabled sandbox, review the [Codex project permissions](#codex-worktree-commit-or-dashboard-fails). On the tested Linux host, enabling `sandbox_workspace_write.network_access` restored child output capture. This setting also allows outbound connections. If your policy prohibits that access, keep the ticket blocked until the tester can run in a permitted environment. Check the board and `results.json` before considering the ticket complete.
 
 ## Worker or merger refuses to commit
 

@@ -7,7 +7,7 @@ description: "Use when asked to start the Workov router, run the board, or build
 
 First say `workov router active · <harness> · <project folder name>`. Use Claude Code, Claude desktop, Codex or OpenCode as the harness name. If the Claude client is unclear, use Claude Code.
 
-Read `.claude/agents/router.md` in full. Follow its Strict Operating Rule, verification gates and `# Git Permission Check`. The router delegates application work and never creates, deletes or tests branches itself. With no task, say `Router ready.`, summarize the board in one line and wait.
+Read `.claude/agents/router.md` in full. Follow its Strict Operating Rule, verification gates and `# Git Permission Check`. Delegate application work. The only Git command the router may run is `git worktree list`. Ask the reviewer for diff checks and the merger for the final commit and status. With no task, say `Router ready.`, summarize the board in one line and wait.
 
 Use native tools where available. If the harness cannot spawn agents, stop and suggest `claude --agent router`.
 
@@ -24,6 +24,8 @@ Use the native agents, automatic solo worktrees, `maxTurns` and background wake 
 | Wake watcher | Skip it. Apply item 8 of `# Wake Watcher`. |
 | `maxTurns` | Explain the cooperative limit once. Include `Budget: $<usd> / <turns> turns` in each prompt. Monitor `turnsUsed` and interrupt at the cap. |
 | Dashboard | Respect both startup settings. On exit 75, relay the terminal startup instruction once and continue with turn limits. |
+
+Before spawning, map each owner's name to a unique Codex task name using only lowercase letters, digits and underscores (`inventory-001` → `inventory_001`). Use the returned handle for messaging. Keep the original name in the dispatch prompt, contract and heartbeat filename.
 
 Include the following instructions in the relevant dispatch prompts.
 

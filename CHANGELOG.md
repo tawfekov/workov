@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `workov-run.sh <codex|claude|opencode>` checks tickets and CLI support, respects dashboard startup settings and warns about unpriced models. Codex checks project trust and requests a Git exception only with `--allow-commits`.
 - The router leaves Git writes to agents. Codex teams share a worktree and publish named heartbeats in the primary checkout. See the [router evaluation](docs/router-evaluation.md) for scores and repeatable scenarios.
+- Codex uses compatible task names while preserving the original ticket owner names. The checker can verify a CLI-only ticket without a web server. A [live team test](tests/router-team/) covers local builds with Claude Code and Codex.
 - Added: `apply-setup.py --rate MODEL=IN/OUT[/CACHE]` sets a model's price in `telemetry.rates`.
 - Fixed: inside Codex, `start-dashboard.sh` started a server that Codex killed as soon as the command ended. It now refuses with exit 75 and says how to start the dashboard so it stays up.
 

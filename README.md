@@ -119,7 +119,7 @@ To start manually, run `claude --agent router --name router --permission-mode au
 
 `claude --agent router` shows `router` as the session's agent. The desktop app and Codex have no such label, so there the router's first line is `workov router active · <harness> · <project>`.
 
-See the [router evaluation](docs/router-evaluation.md) for scores, repeatable scenarios and the limits of the CLI tests.
+See the [router evaluation](docs/router-evaluation.md) for scores and live build results. The [team test](tests/router-team/) runs the same ticket in disposable repositories and verifies each committed result.
 
 **If your global `~/.claude/CLAUDE.md` forbids commits,** add an exception for workov projects before you start. Workers and the merger follow that file and cannot see permission you give in chat. The text to add is in [Worker or merger refuses to commit](TROUBLESHOOTING.md#worker-or-merger-refuses-to-commit).
 
