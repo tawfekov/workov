@@ -443,6 +443,32 @@ def _wv_db_steps(ticket, router, limit=300, base_root=None):
 _WV_LOG_LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ?(.*)$")
 
 
+def wv_worker_waiting(log):
+    """What a Claude worker is waiting for, or []. It also prints a `result` line when it only ends its turn until a background command is over, and
+    then goes on by itself. Its log gets a keep_alive line about every 30 seconds while it waits, so a quiet log means that it is gone."""
+    try:
+        if time.time() - Path(log).stat().st_mtime > 150:
+            return []
+    except OSError:
+        return []
+    tasks, ended = [], False
+    for ln in wv_tail_text(Path(log), 3_000_000).splitlines():
+        if '"type":"result"' not in ln and '"type":"assistant"' not in ln and '"background_tasks_changed"' not in ln and '"subtype":"init"' not in ln:
+            continue
+        try:
+            m = json.loads(ln)
+        except ValueError:
+            continue
+        kind = m.get("subtype") if m.get("type") == "system" else m.get("type")
+        if kind == "init":
+            tasks, ended = [], False
+        elif kind == "background_tasks_changed":
+            tasks = [str(x.get("description") or "a background command")[:120] for x in m.get("tasks") or [] if isinstance(x, dict)]
+        elif kind in ("result", "assistant"):
+            ended = kind == "result"
+    return tasks if ended else []
+
+
 def wv_claude_worker_agents(ticket, base, limit=300):
     """The runs of a Claude Code worker (job/logs/<NNN>-worker-run.log, stream-json) as timeline agents named worker."""
     f = Path(base) / "job" / "logs" / (str(ticket) + "-worker-run.log")
@@ -493,6 +519,10 @@ def wv_claude_worker_agents(ticket, base, limit=300):
         elif typ == "result":
             cur["done"] = True
             cur["steps"].append({"t": t, "k": "note", "text": "finished" + (" · $" + format(float(ev.get("total_cost_usd") or 0), ".2f") if ev.get("total_cost_usd") else "")})
+    waiting = wv_worker_waiting(f) if runs and runs[-1]["done"] else []
+    if waiting:
+        runs[-1]["done"] = False
+        runs[-1]["steps"][-1]["text"] = "waiting for: " + ", ".join(waiting)
     newest = max(body.rfind('{"event": "init"'), body.rfind('{"event":"init"'), body.rfind('{"type":"system","subtype":"init"'))
     out = []
     for i, r in enumerate(runs):
@@ -3205,6 +3235,8 @@ def wv_worker_say(tid, req):
     if not (inbox / (tid + "-prompt.txt")).exists():
         return 409, {"error": "This worker was started before live messages existed, or it is not a Claude worker. Stop and resume it to be able to message it."}
     if (Path(root) / "job" / "logs" / (tid + "-worker-run.log")).exists() and '"type":"result"' in wv_tail_text(Path(root) / "job" / "logs" / (tid + "-worker-run.log"), 4000):
+        if wv_worker_waiting(Path(root) / "job" / "logs" / (tid + "-worker-run.log")):
+            return 409, {"error": "The worker is waiting for a background command and cannot read messages until it ends. It goes on by itself."}
         return 409, {"error": "The worker already finished. Resume the ticket to continue it."}
     import uuid as _uuid
     mid = _uuid.uuid4().hex[:10]
@@ -3338,6 +3370,9 @@ def wv_worker_activity(tid, project):
                         shells.append(str(inp.get("command") or "")[:160])
                     detail = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("description") or ""
                     events.append({"kind": "tool", "name": name, "text": str(detail)[:200]})
+    waiting = wv_worker_waiting(log) if done else []
+    can_message = not done
+    done = done and not waiting
     history = wv_agent_history(Path(root), tid, live_run=(Path(root) / "job" / "inbox" / (tid + "-prompt.txt")).exists() and not done)
     inbox = Path(root) / "job" / "inbox"
     sent = []
@@ -3359,8 +3394,8 @@ def wv_worker_activity(tid, project):
         pass
     return 200, {"live": (inbox / (tid + "-prompt.txt")).exists() and not done, "done": done, "tools": tools, "mcp": mcp, "mcpServers": mcp_status,
                  "agents": agents[-20:], "backgroundShells": shells[-10:], "events": events[-60:], "messages": sent, "history": history,
-                 "turns": sum(tools.values()), "cost": cost, "model": model, "startedAt": started_at,
-                 "canMessage": (inbox / (tid + "-prompt.txt")).exists() and not done}
+                 "turns": sum(tools.values()), "cost": cost, "model": model, "startedAt": started_at, "waiting": waiting,
+                 "canMessage": (inbox / (tid + "-prompt.txt")).exists() and can_message}
 
 
 

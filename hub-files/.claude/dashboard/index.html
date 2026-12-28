@@ -17726,7 +17726,7 @@ window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.w
     var d = state.data;
     if (!d) { box.innerHTML = '<div class="wvl">' + (state.err ? '<div class="wvl-err">' + esc(state.err) + '</div>' : skel()) + '</div>'; return; }
     var live = d.live, last = (d.events || []).filter(function (e) { return e.kind === 'tool'; }).slice(-1)[0];
-    var nowTitle = live ? 'Worker is running' : d.done ? 'Worker finished' : 'No live Claude worker';
+    var nowTitle = live && d.waiting && d.waiting.length ? 'Worker is waiting for: ' + d.waiting.join(', ') : live ? 'Worker is running' : d.done ? 'Worker finished' : 'No live Claude worker';
     var html = '<div class="wvl">';
     html += '<div class="wvl-blk"><h3>' + ic('hist') + 'Previous agents<span class="sub">' + (d.history || []).length + ' runs</span></h3>' + histHtml(d) + '</div>';
     html += '<div class="wvl-blk"><h3><span class="lamp ' + (live ? 'run lit' : 'off') + '" aria-hidden="true"></span>' + esc(nowTitle) + '</h3><div class="wvl-now' + (live ? ' live' : '') + '">';
