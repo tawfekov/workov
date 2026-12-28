@@ -2704,7 +2704,7 @@ def _verified_attempt(ctx, retry=False):
     """The owner sees the exact commit the router verified, even after a retry."""
     ledger = ctx.fixture / "job/router-state.json"
     cfg = ctx.fixture / "specs/workov.config.json"
-    with _merge_gate_guard(ctx), FixtureRestore(ledger, cfg), _fixture_repo(ctx) as (git, extra):
+    with _merge_gate_guard(ctx), FixtureRestore(ledger, cfg, ctx.fixture / "src-999.txt"), _fixture_repo(ctx) as (git, extra):
         cfg.write_text(json.dumps(dict(json.loads(cfg.read_text()), landing="approve")))
         # The integration helper runs Git in a subprocess, even on CI without a global identity.
         git(ctx.fixture, "config", "user.name", "Workov tests")
@@ -2728,6 +2728,11 @@ def _verified_attempt(ctx, retry=False):
         yield git, wt, dict(action="approve_merge", ticket="999", target=target)
 
 
+def _integration_cmd(tid, program, *args):
+    return [sys.executable, "-I", ".claude/scripts/landing.py", "integrate", tid,
+            "--", sys.executable, "-I", "-c", program, *args]
+
+
 def check_fleet_integration(ctx):
     """The merger must be able to fail without rewriting another pending ticket."""
     with _verified_attempt(ctx) as (git, wt, request):
@@ -2741,8 +2746,7 @@ def check_fleet_integration(ctx):
         base = git(ctx.fixture, "rev-parse", "HEAD")
 
         def integrate(program):
-            return subprocess.run([sys.executable, "-I", ".claude/scripts/landing.py", "integrate", "999",
-                                   "--", sys.executable, "-c", program], cwd=ctx.fixture,
+            return subprocess.run(_integration_cmd("999", program), cwd=ctx.fixture,
                                   capture_output=True, text=True, timeout=30)
         result = integrate("from pathlib import Path; assert Path('src-999.txt').exists(); raise SystemExit('lint failed')")
         if not result.returncode or "lint failed" not in result.stderr:
@@ -2769,6 +2773,96 @@ def check_fleet_integration(ctx):
     return PASS, "isolated integrated build preserves concurrent approvals on failure and success"
 
 
+def check_fleet_concurrent(ctx):
+    """Two independent builds start on the same base. Only one may update the checkout."""
+    root = ctx.fixture
+    tickets = root / "specs/tickets"
+    with tempfile.TemporaryDirectory(prefix="020-", dir=tickets) as folder, FixtureRestore(root / "src-020.txt"):
+        (Path(folder) / "rd.md").write_text("**Status:** ready\n")
+        with _verified_attempt(ctx) as (git, wt, request):
+            extra = wt.parent
+            branch = "feat/020-test"
+            other = _branch_with_results(git, ctx, extra, "020", Path(folder).name, branch, {}, "other")
+            targets = {"999": request["target"], "020": dict(
+                branch=branch, attempt=1, commit=git(other, "rev-parse", "HEAD").strip())}
+            entries = [dict(ticket=tid, branch=t["branch"], attempt=1, verifiedCommit=t["commit"],
+                            lastPhase="merging", approvedTarget=t) for tid, t in targets.items()]
+            (root / "job/router-state.json").write_text(json.dumps({"dispatched": entries}))
+            _set_awaiting_merge(ctx, "020")
+            board = tickets / "BOARD.md"
+            pending = board.read_bytes()
+            base = git(root, "rev-parse", "HEAD").strip()
+            # Neither build can finish until both are in separate candidate worktrees.
+            barrier = """
+import sys, time
+from pathlib import Path
+sync = Path(sys.argv[1])
+(sync / (sys.argv[2] + '.ready')).touch()
+for _ in range(1000):
+    if len(list(sync.glob('*.ready'))) == 2:
+        break
+    time.sleep(.01)
+else:
+    raise SystemExit('builds did not overlap')
+"""
+            # Widen the gap between the last base check and the real fast-forward.
+            wrapper = extra / "git"
+            wrapper.write_text('#!/bin/sh\nif [ "$1 $2" = "merge --ff-only" ]; then sleep 1; fi\n'
+                               'exec "$REAL_GIT" "$@"\n')
+            wrapper.chmod(0o755)
+            env = dict(os.environ, REAL_GIT=shutil.which("git"), PATH=str(extra) + os.pathsep + os.environ["PATH"])
+            processes = {}
+            try:
+                for tid in targets:
+                    processes[tid] = subprocess.Popen(_integration_cmd(tid, barrier, str(extra), tid),
+                                                      cwd=root, env=env, stdout=subprocess.PIPE,
+                                                      stderr=subprocess.PIPE, text=True)
+                results = {tid: p.communicate(timeout=30) for tid, p in processes.items()}
+            finally:
+                for p in processes.values():
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+            winners = [tid for tid, p in processes.items() if p.returncode == 0]
+            if len(winners) != 1:
+                return FAIL, "expected one successful integration: {!r}".format(results)
+            winner, = winners
+            loser, = targets.keys() - {winner}
+            if "main changed" not in results[loser][1]:
+                return FAIL, "stale candidate reached Git: " + results[loser][1][:180]
+            if git(root, "rev-parse", "HEAD^1", "HEAD^2").splitlines() != [base, targets[winner]["commit"]]:
+                return FAIL, "unexpected promoted candidate"
+            if (git(root, "diff", "--cached", "--name-only") or board.read_bytes() != pending
+                    or git(root, "diff", "--name-only", "--", "src-*.txt")
+                    or (root / ("src-" + loser + ".txt")).exists()
+                    or git(root, "worktree", "list").count("\n") != 3):
+                return FAIL, "concurrent integration changed the index, checkout or worktrees"
+            retry = subprocess.run(_integration_cmd(loser, "from pathlib import Path; "
+                                                    "assert all(Path(f'src-{t}.txt').exists() for t in ('999', '020'))"),
+                                   cwd=root, capture_output=True, timeout=30)
+            if (retry.returncode or git(root, "rev-parse", "HEAD^2").strip() != targets[loser]["commit"]
+                    or git(root, "diff", "--cached", "--name-only") or board.read_bytes() != pending):
+                return FAIL, "could not rebuild the pending ticket on the new base"
+    return PASS, "parallel builds serialize promotion and the losing ticket can rebuild on the new base"
+
+
+def check_fleet_recovery_guard(ctx):
+    """Containment alone does not prove that the approved merge ran."""
+    with _verified_attempt(ctx) as (git, wt, request):
+        ledger = ctx.fixture / "job/router-state.json"
+        state = json.loads(ledger.read_text())
+        state["dispatched"][0].update(lastPhase="merging", approvedTarget=request["target"])
+        ledger.write_text(json.dumps(state))
+        target = request["target"]["commit"]
+        git(ctx.fixture, "merge", "--ff-only", target)
+        replay = subprocess.run(_integration_cmd("999", "pass"), cwd=ctx.fixture,
+                                capture_output=True, text=True, timeout=30)
+        if (not replay.returncode or "without an exact approved merge" not in replay.stderr
+                or git(ctx.fixture, "rev-parse", "HEAD").strip() != target):
+            return FAIL, "a fast-forward was accepted as a completed two-parent merge"
+    return PASS, "recovery rejects an ancestor without a matching merge"
+
+
 def check_fleet_resume(ctx):
     """The launcher must not let an approval hide unrelated uncommitted tickets."""
     board = ctx.fixture / "specs/tickets/BOARD.md"
@@ -2781,7 +2875,8 @@ def _check_approval_only(ctx):
     with _verified_attempt(ctx) as (git, wt, request), tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (ctx.fixture / "job/control").mkdir(exist_ok=True)
-        (ctx.fixture / "job/control/999.json").write_text(json.dumps(request))
+        intent = ctx.fixture / "job/control/999.json"
+        intent.write_text(json.dumps(request))
         for cli in ("claude", "codex"):
             stub = tmp / cli
             stub.write_text("#!/bin/sh\nexit 0\n")
@@ -2790,21 +2885,51 @@ def _check_approval_only(ctx):
         def launch(cli):
             return subprocess.run(["bash", ".claude/scripts/workov-run.sh", cli, "--dry-run"], cwd=ctx.fixture,
                                   env=env, text=True, capture_output=True, timeout=30)
-        for committed in (False, True):
-            if committed:
+        ledger = ctx.fixture / "job/router-state.json"
+        state = json.loads(ledger.read_text())
+        entry = state["dispatched"][0]
+        rd = ctx.fixture / "specs/tickets/999-fixture/rd.md"
+        for stage in ("queued", "queued-committed", "claimed", "merged", "committed"):
+            if stage == "queued-committed":
                 git(ctx.fixture, "add", "specs/tickets/BOARD.md")
+                if launch("claude").returncode != 1:
+                    return FAIL, "approval hid a staged ticket change"
                 git(ctx.fixture, "commit", "-qm", "approval pending")
+            elif stage == "claimed":
+                # The earlier dashboard audit check can leave this ticket in progress.
+                rd.write_text(re.sub(r"(?m)^\*\*Status:\*\* [a-z-]+$", "**Status:** awaiting-merge", rd.read_text()))
+                if not git(ctx.fixture, "diff", "--name-only", "--", str(rd)):
+                    return FAIL, "missing unstaged ticket edit in restart fixture"
+                intent.unlink()
+                entry.update(lastPhase="merging", approvedTarget=dict(request["target"], attempt=2))
+                ledger.write_text(json.dumps(state))
+                if launch("codex").returncode != 1:
+                    return FAIL, "stale claim bypassed the dirty ticket guard"
+                entry.update(approvedTarget=request["target"])
+                ledger.write_text(json.dumps(state))
+            elif stage == "merged":
+                subprocess.run(_integration_cmd("999", "pass"), cwd=ctx.fixture,
+                               check=True, capture_output=True, timeout=30)
+                merged = git(ctx.fixture, "rev-parse", "HEAD").strip()
+            elif stage == "committed":
+                git(ctx.fixture, "add", "specs/tickets")
+                git(ctx.fixture, "commit", "-qm", "record pending statuses")
             for cli in ("claude", "codex"):
                 res = launch(cli)
                 if res.returncode or "would run:" not in res.stdout or "approvals" not in res.stdout:
-                    return FAIL, "{} missed queued approval (committed={})".format(cli, committed)
+                    return FAIL, "{} missed approval at stage {}".format(cli, stage)
                 if cli == "codex" and "fleet" not in res.stdout:
                     return FAIL, "Codex did not select the fleet skill"
-        rd = ctx.fixture / "specs/tickets/999-fixture/rd.md"
+            if stage in ("merged", "committed"):
+                before = git(ctx.fixture, "rev-parse", "HEAD")
+                replay = subprocess.run(_integration_cmd("999", "raise SystemExit('unexpected rebuild')"),
+                                        cwd=ctx.fixture, text=True, capture_output=True, timeout=30)
+                if replay.returncode or replay.stdout.strip() != merged or git(ctx.fixture, "rev-parse", "HEAD") != before:
+                    return FAIL, "recovery did not recognize the original merge: " + replay.stderr[:180]
         rd.write_text(rd.read_text() + "\nUncommitted changes to the specification\n")
         if launch("codex").returncode != 1:
             return FAIL, "approval hid a changed specification"
-    return PASS, "Claude and Codex can resume approvals alone without bypassing the clean ticket check"
+    return PASS, "Claude and Codex resume queued and claimed approvals without repeating a merge"
 
 
 def check_fleet_approval_target(ctx):
@@ -3376,6 +3501,8 @@ RUN_ORDER = [
     ("awaiting_merge_status_valid", check_awaiting_merge_status_valid),
     ("approve_merge_requires_awaiting", check_approve_merge_requires_awaiting),
     ("fleet_integration", check_fleet_integration),
+    ("fleet_concurrent", check_fleet_concurrent),
+    ("fleet_recovery_guard", check_fleet_recovery_guard),
     ("fleet_resume", check_fleet_resume),
     ("fleet_approval_target", check_fleet_approval_target),
     ("fleet_landing_override", check_fleet_landing_override),

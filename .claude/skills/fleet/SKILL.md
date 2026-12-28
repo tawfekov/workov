@@ -7,7 +7,7 @@ description: "Run or resume Workov's fleet with /fleet in Claude desktop or $fle
 
 Read `.claude/agents/router.md` in full. Follow its Git Permission Check, ledger, dispatch guard, budgets, retry policy and verification steps. You orchestrate. Delegate application changes, testing, Git writes and landing. Use `git worktree list` to confirm this project folder is the primary checkout. Stop if it is a linked worktree. Respect both `dashboard.enabled` and `dashboard.autoStartWithRouter`.
 
-Read `specs/workov.config.json`. Announce the harness and landing default. Resolve each ticket's effective mode with `python3 -I .claude/scripts/landing.py mode NNN`. Only `approve` tickets wait for dashboard approval. Never infer permission to merge from a request to start the fleet.
+Read `specs/workov.config.json`. Announce the harness and landing default. Resolve each ticket's effective mode with `python3 -I .claude/scripts/landing.py mode NNN`. Only `approve` tickets wait for dashboard approval. Never infer permission to merge from a request to start the fleet. On restart, follow Step 1.5 for claimed approvals even if the queue is empty. Finish one merger and its status commit before starting another.
 
 ## Codex — `$fleet`
 
@@ -15,7 +15,7 @@ Use `.claude/skills/router/SKILL.md` for its Codex tool map, worktree setup and 
 
 Use Codex native subagents and their returned handles. Never call Claude session tools, install Claude hooks, or wait on `router-wake.sh`. On a new turn recover verified attempts from the ledger and committed results, even if the original worker is gone. For a refused merge or failed build follow the router's retry and re-verification rules.
 
-The dashboard runs outside Codex. If startup exits 75, give the terminal command once. When only approvals remain, report the waiting tickets and end the turn. Tell the owner to press **Approve merge** and invoke `$fleet` again (or run `bash .claude/scripts/workov-run.sh codex`). Do not poll, auto-approve, or dispatch a replacement for a verified ticket. The rest of this file applies only to Claude desktop.
+The dashboard runs outside Codex. If startup exits 75, give the terminal command once. When only tickets waiting for owner approval remain, report the waiting tickets and end the turn. Tell the owner to press **Approve merge** and invoke `$fleet` again (or run `bash .claude/scripts/workov-run.sh codex`). Do not poll, auto-approve, or dispatch a replacement for a verified ticket. The rest of this file applies only to Claude desktop.
 
 ## Claude desktop — `/fleet`
 
@@ -49,7 +49,7 @@ Add the ticket folder, port, test account, attempt and budget from `router.md` S
 
 ## Merge gate
 
-Use `router.md` Step 3 for verification and Step 1.5 for consuming `approve_merge`. Save each worker's actual branch, attempt and full verified commit. Never substitute a branch name for the approved commit. For a failed integration, use the session steering instructions below and require fresh verification and approval.
+Use `router.md` Step 3 for verification and Step 1.5 for consuming `approve_merge`. Save each worker's actual branch, attempt and full verified commit. Never substitute a branch name for the approved commit. If `main` advanced during verification, recheck the same claim per Step 1.5. For conflicts or failed builds, use the session steering instructions below and require fresh verification and approval.
 
 ## After a ticket lands
 

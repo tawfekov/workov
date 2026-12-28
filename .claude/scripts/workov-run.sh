@@ -90,8 +90,8 @@ fi
 
 READY="$(grep -icE '^[[:space:]]*\|[^|]*\|[^|]*\|[[:space:]]*ready[[:space:]]*\|' "$BOARD" || true)"
 if [ "$MODE" = resume ]; then
-  TASK='Resume queued merge approvals only. Validate each pinned target before merging. Do not dispatch new tickets in this run.'
-  say "resuming queued merge approvals."
+  TASK='Resume queued and claimed merge approvals only. Reconcile interrupted merges in Step 1.5, validate each pinned target and finish outstanding status and checker work. Do not dispatch new tickets in this run.'
+  say "resuming queued and claimed merge approvals."
 elif [ "${READY:-0}" -eq 0 ]; then
   say "no ready tickets on the board. Approve a draft first (dashboard: Approve & mark ready)."
   exit 0

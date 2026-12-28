@@ -1,6 +1,7 @@
 """Shared landing policy. Only the merger runs the write operation, integrate."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -145,10 +146,43 @@ def launch_mode(root):
     waiting = waiting_tickets(root)
     for tid in waiting:
         path = root / f"job/control/{tid}.json"
-        if path.is_file() and read_object(path).get("action") == "approve_merge":
-            if status_edits_only(root, waiting):
-                return "resume"
+        if not (path.is_file() and read_object(path).get("action") == "approve_merge"):
+            # The router persists a claim before consuming the dashboard intent.
+            try:
+                check_approval(root, tid, claimed=True)
+            except (FileNotFoundError, ValueError):
+                continue
+        if status_edits_only(root, waiting):
+            return "resume"
+        break
     return "fleet" if config.get("runtime") == "app" or config.get("landing") == "approve" else "router"
+
+
+def landed_merge(root, base, commit):
+    """Recognize the exact two-parent merge, even after a later status commit."""
+    try:
+        git(root, "merge-base", "--is-ancestor", commit, base)
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            return None
+        raise
+    merges = git(root, "log", "--first-parent", "--merges", "--format=%H %P", f"{commit}..{base}")
+    for line in merges.splitlines():
+        parents = line.split()
+        if len(parents) == 3 and parents[2] == commit:
+            return parents[0]
+    raise ValueError("main already contains the target without an exact approved merge")
+
+
+def lock_checkout(lock):
+    """Hold until close. Keep the lock file so all waiters use the same inode."""
+    if os.name == "nt":
+        import msvcrt
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 def integrate(root, tid, command):
@@ -159,6 +193,10 @@ def integrate(root, tid, command):
         raise ValueError("run integration in the main checkout")
     target = check_approval(root, tid, claimed=True)
     base = git(root, "rev-parse", "HEAD").strip()
+    landed = landed_merge(root, base, target["commit"])
+    if landed:
+        print(landed)
+        return
     with tempfile.TemporaryDirectory(prefix=f"workov-merge-{tid}-") as tmp:
         candidate = Path(tmp) / "candidate"
         git(root, "worktree", "add", "--detach", str(candidate), base)
@@ -171,11 +209,16 @@ def integrate(root, tid, command):
             if (git(candidate, "rev-parse", "HEAD").strip() != revision
                     or git(candidate, "status", "--porcelain", "--untracked-files=no")):
                 raise ValueError("integrated build changed tracked files or HEAD")
-            if (check_approval(root, tid, claimed=True) != target
-                    or git(root, "branch", "--show-current").strip() != "main"
-                    or git(root, "rev-parse", "HEAD").strip() != base):
-                raise ValueError("approval or main changed during verification")
-            git(root, "merge", "--ff-only", revision)
+            # Builds can overlap. Git's own locks do not cover the whole index
+            # and ref update, so serialize the final recheck and fast-forward.
+            with (root / "job/landing.lock").open("a+b") as lock:
+                lock_checkout(lock)
+                if (check_approval(root, tid, claimed=True) != target
+                        or git(root, "branch", "--show-current").strip() != "main"):
+                    raise ValueError("approval or checkout changed during verification")
+                if git(root, "rev-parse", "HEAD").strip() != base:
+                    raise ValueError("main changed during verification, rebuild the candidate")
+                git(root, "merge", "--ff-only", revision)
             print(revision)
         finally:
             # Only this call's disposable candidate can be discarded. The worker's

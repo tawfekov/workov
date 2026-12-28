@@ -27,7 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fleet approvals in Claude desktop and Codex
 
-- Codex now supports `$fleet`. Invoke it again after dashboard approval. The launcher can process queued approvals even with no ready tickets.
+- Codex now supports `$fleet`. Invoke it again after dashboard approval. The launcher can resume both queued and claimed approvals even with no ready tickets. It recognizes an already merged revision during recovery.
+- Concurrent approval builds can run together. Workov serializes the final check and update of local `main` so a stale candidate cannot leave its changes staged.
 - The dashboard and merger agree on the verified branch, attempt, commit and effective landing mode. Integration checks run in a temporary worktree to protect other pending tickets on failure.
 - The dashboard, watchdog and cleanup use the same activity timestamps and grace period for running tools. Setup preserves unrelated hooks with similar names.
 

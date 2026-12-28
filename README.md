@@ -226,9 +226,9 @@ To require approval before local merges, run this once in your primary checkout 
 python3 -I .claude/scripts/apply-setup.py --landing approve
 ```
 
-Type `$fleet` in Codex or run `codex '$fleet'`. It uses Codex subagents. To start the dashboard from your shell and launch Codex together, run `bash .claude/scripts/workov-run.sh codex`. The launcher selects `$fleet` for app mode, approval mode or a queued merge. Dashboard startup follows your project settings.
+Type `$fleet` in Codex or run `codex '$fleet'`. It uses Codex subagents. To start the dashboard from your shell and launch Codex together, run `bash .claude/scripts/workov-run.sh codex`. The launcher selects `$fleet` for app mode, approval mode or a queued or interrupted merge. Dashboard startup follows your project settings.
 
-After pressing **Approve merge**, invoke `$fleet` again. Codex has no background wake watcher. The launcher can also resume just the queued approvals when no ticket is ready. It accepts unstaged status changes for waiting tickets and still stops for changes to ticket content.
+After pressing **Approve merge**, invoke `$fleet` again. Codex has no background wake watcher. Even with no ready tickets, the launcher can resume queued approvals and merges the router claimed before an interruption. It accepts unstaged status changes for waiting tickets and still stops for changes to ticket content.
 
 ### Claude desktop
 
@@ -263,7 +263,9 @@ The router first tries to start each worker as an app session. The app only allo
 
 For a ticket using `approve`, verification changes its status to `awaiting-merge` and sends the `awaiting_merge` notification. Fleet Control shows the branch, attempt, commit, test results and diff size. **Approve merge** queues those exact revision details in `job/control/NNN.json`. A changed branch tip, attempt or landing mode invalidates the approval.
 
-The merger combines that commit with local `main` in a temporary worktree. Only a passing integrated build advances `main`. A conflict or failed check leaves your checkout and other pending tickets intact. The worker must fix the issue and the router must verify the new result before you approve again. This path never pushes. See the [fleet validation results](docs/fleet-validation.md) for the retry, rollback and live Codex tests.
+The merger combines that commit with local `main` in a temporary worktree. Only a passing integrated build advances `main`. Builds can overlap. Workov locks the final check and fast-forward so a competing candidate must rebuild against the new `main`. A conflict or failed check leaves your checkout and other pending tickets intact. The worker must fix the issue and the router must verify the new result before you approve again. This path never pushes. See the [fleet validation results](docs/fleet-validation.md) for the retry, rollback and live Codex tests.
+
+If the router stops after claiming approval while the ticket is still `awaiting-merge`, rerun the launcher. It checks the saved target even after the queue file is gone. If the exact merge already landed, the merger returns its original commit and finishes the outstanding status updates. The router then runs the checker.
 
 With `landing: "approve"`, a regression fix the reproducer produces is not merged for you: you get a `needs_human` notification naming the branch, and the router merges it only when you say so in the router chat. `direct` and `pr` landing are unchanged.
 

@@ -88,6 +88,8 @@ Run `$fleet` from the primary checkout. Check that `.agents/skills/fleet/SKILL.m
 1. If **Approve merge** is disabled, sign in with the dashboard access token. Check `dashboard.allowRemoteActions`. Only enable actions if you intend to control the router from the dashboard.
 2. Run `python3 -I .claude/scripts/landing.py mode NNN`. An explicit ticket mode overrides the project setting. If the branch or attempt changed, or an older ledger lacks a verified commit, ask the router to verify the ticket again. Refresh and review the new commit before approving.
 3. After approval, invoke `$fleet` again or run `bash .claude/scripts/workov-run.sh codex`. Codex requires a new turn. The launcher can resume approvals alone with unstaged status changes on waiting tickets. Review any other uncommitted ticket edits separately.
+4. If the router stopped while the dashboard showed **merging**, run `bash .claude/scripts/workov-run.sh codex` or `bash .claude/scripts/workov-run.sh claude` from the main checkout. A valid claim in `job/router-state.json` survives consumption of the queue file. Leave `job/landing.lock` in place. The OS releases the lock when the helper exits.
+5. If the helper reports `main changed during verification`, the candidate used an older base. Let the router recheck the same approval and rebuild against current `main`. A conflict or failed build still requires a fix, verification and fresh approval.
 
 ## Hooks not firing in a worker (app mode)
 
