@@ -28,9 +28,8 @@ Every cost figure is an ESTIMATE: tokens x the built-in price table, or the
 owner's own entries in specs/worker-fleet.config.json `telemetry.rates` (USD per
 1M tokens, keys are matched as substrings of the model name, own entries first,
 then longest key first). A model that
-matches no key is priced at the CHEAPEST configured rate and reported with
-`"rate": "unknown"` in `byModel` (and listed in `unknownModels`) - it is never
-dropped. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
+matches no key costs $0.00 and is reported with `"rate": "unknown"` in `byModel`
+(and listed in `unknownModels`); its tokens still count. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
 
 Attribution
 -----------
@@ -756,8 +755,7 @@ def _price(model: str, rates: dict):
     for key in sorted(rates, key=lambda k: (bool(rates[k].get("own")), len(k)), reverse=True):  # the owner's own prices first
         if key in m:
             return key, rates[key]
-    cheapest = min(rates.values(), key=lambda r: r["in"] + r["out"])
-    return "unknown", cheapest
+    return "unknown", {"in": 0.0, "out": 0.0, "cache": 0.0}  # no price is known: another model's price would be made up
 
 
 # --------------------------------------------------------------------------- #

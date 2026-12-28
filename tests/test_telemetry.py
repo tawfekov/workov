@@ -77,6 +77,11 @@ class Prices(Base):
         self.put(cfg, {"telemetry": {"rates": {"opus": {"in": 1, "out": 2, "cache": 0.1}}}})
         self.assertAlmostEqual(self.get()["totalCost"], 1, 3)
 
+    def test_a_model_without_a_price_is_not_given_another_models_price(self):
+        self.claude(self.hub, model="nvidia/nemotron", i=M)
+        got = self.get()
+        self.assertEqual((got["totalCost"], got["totalTokens"], got["unknownModels"]), (0, M, ["nvidia/nemotron"]))
+
     def test_setup_writes_the_same_table(self):
         spec = importlib.util.spec_from_file_location("apply_setup", SCRIPTS / "apply-setup.py")
         setup = importlib.util.module_from_spec(spec)
