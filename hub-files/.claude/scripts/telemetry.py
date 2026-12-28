@@ -306,7 +306,7 @@ def _claude_project_dirs(root: Path, home: Path, strict: bool = False):
         return []
     enc = re.sub(r"[^A-Za-z0-9]", "-", str(root))
     dirs = [d for d in base.iterdir()
-            if d.is_dir() and (d.name == enc or d.name.startswith(enc + "-"))]
+            if (d.name == enc or d.name.startswith(enc + "-")) and d.is_dir()]
     if not dirs and not strict:
         dirs = [d for d in base.glob(f"*{root.name}*") if d.is_dir()]
     return sorted(dirs)
@@ -906,6 +906,12 @@ def _extra_roots(root: Path, home: Path):
     except Exception:
         fleets = []
     here = str(root).replace("\\", "/").rstrip("/").lower()
+    # The logs keep the folder a session ran in. When the data folder was moved, the sessions before the move are under the default place,
+    # where a project folder had the project's name or the name it still has.
+    before = Path(home) / "Workov"
+    if str(before).replace("\\", "/").lower() == str(_wv_loc("root", None if Path(home) == Path.home() else home)).lower():
+        before = None
+    old = [("", before / "hub"), ("", before / "router")] if before else []
     for f in fleets if isinstance(fleets, list) else []:
         name, fr = str(f.get("name", "")), str(f.get("root", ""))
         letters = re.sub(r"[^A-Za-z]", "", name).upper() + "XXX"  # the same rule the board uses for its ticket prefixes
@@ -914,10 +920,12 @@ def _extra_roots(root: Path, home: Path):
         used.add(pick)
         if fr and fr.replace("\\", "/").rstrip("/").lower() != here:
             out.append((pick, Path(fr)))
+        if before and fr:
+            old += [(pick, before / "fleets" / n) for n in dict.fromkeys((name, Path(fr).name)) if n]
     neutral = Path(_wv_loc("router", None if Path(home) == Path.home() else home))
     if neutral.is_dir() and str(neutral).replace("\\", "/").rstrip("/").lower() != here:
         out.append(("", neutral))
-    return out
+    return out + old
 
 
 def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
@@ -942,10 +950,11 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
     totals_start = max([t for t in (win_start, baseline_ts) if t is not None], default=None)
     budget_since = _read_budget_since(root, now_ts)
 
-    c_recs, c_trunc = _collect_claude(root, home_dir)
+    extra = _extra_roots(root, home_dir)
+    c_recs, c_trunc = _collect_claude(root, home_dir, strict=bool(extra))  # the hub's own folder name is no clue in a list of many projects
     o_recs, _ = _collect_opencode(root, home_dir)
     x_recs, x_trunc = _collect_codex(root, home_dir)
-    for pre, r2 in _extra_roots(root, home_dir):  # the other projects and the router (see telemetry-all-projects)
+    for pre, r2 in extra:  # the other projects and the router (see telemetry-all-projects)
         try:
             cc, ct = _collect_claude(r2, home_dir, strict=True)
             oo, _ = _collect_opencode(r2, home_dir)

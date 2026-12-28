@@ -136,5 +136,19 @@ class OpenCode(Base):
         self.assertEqual(self.get()["totalTokens"], 35)
 
 
+class MovedData(Base):
+    def test_the_logs_from_before_the_data_folder_moved_still_count(self):
+        old = self.home / "Workov"
+        self.claude(old / "hub", i=1)
+        self.claude(old / "fleets" / "Ejad HR", i=10)
+        self.claude(old / "fleets" / "Ejad HR-018-tasks", i=100, gitBranch="feat/018-tasks")
+        self.claude(old / "fleets" / "ejad-hr", i=1000)
+        self.claude(self.project, i=10_000)
+        self.claude(self.home / "github", i=100_000)  # not Workov's
+        got = self.get()
+        self.assertEqual(got["totalTokens"], 11_111)
+        self.assertEqual(got["byTicket"]["EJA-018"]["tokens"], 100)
+
+
 if __name__ == "__main__":
     unittest.main()
