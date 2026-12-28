@@ -146,7 +146,7 @@ let last = performance.now(), px = 0, restT = 0, nap = 0, parked = false;
 // Asleep and settled, it is a still picture: nothing is drawn until an order comes or the mouse touches it
 function go() { nap = 0; if (!parked) return; parked = false; last = performance.now(); requestAnimationFrame(frame); }
 function frame(t) {
-  const b = phys.body, calmNow = phys.still() && !crack && !now && !rig.moving && !grab, gap = !calmNow ? 0 : mode === 'asleep' ? 200 : over || hearing || mode !== 'listening' ? 30 : 70; // at rest it only breathes: a few pictures a second are enough
+  const b = phys.body, calmNow = phys.still() && !crack && !now && !rig.moving && !grab, gap = !calmNow ? 0 : mode === 'asleep' ? 200 : over || hearing || mode !== 'listening' ? 30 : 200; // at rest it only breathes: a few pictures a second are enough
   if (mode !== 'asleep' || !calmNow) nap = 0; else if (nap > 3) { parked = true; return; }
   if (gap) setTimeout(() => requestAnimationFrame(frame), gap); else requestAnimationFrame(frame);
   const dt = Math.min(0.25, (t - last) / 1000); last = t; if (dt <= 0) return; nap += dt;
