@@ -1,19 +1,11 @@
 #!/usr/bin/env bash
 # workov-run.sh: one command to build every ready ticket.
 #
-#   bash .claude/scripts/workov-run.sh <codex|claude|opencode> [--dry-run]
+#   bash .claude/scripts/workov-run.sh <codex|claude|opencode> [--dry-run] [--allow-commits]
 #
-# Steps, in order:
-#   1. Preflight: refuse when specs/tickets/ has uncommitted or untracked files
-#      (workers build in git worktrees, which only contain committed files),
-#      and stop early when the board has no `ready` ticket.
-#   2. Start this project's Fleet Control dashboard from THIS shell, so it
-#      outlives the agent session (inside Codex a server would be killed).
-#   3. Warn about models that have no price in telemetry.rates.
-#   4. Launch the router in the chosen harness. For Codex it checks that the
-#      project is trusted (so .codex/config.toml applies) and puts the commit
-#      permission into the prompt, so a no-commit rule in a global AGENTS.md
-#      does not stop the workers.
+# Check the board, command and project trust before starting any services.
+# Start the dashboard from this shell so it can outlive the agent session.
+# Use --allow-commits only to explicitly authorize Git writes for a Codex run.
 #
 # --dry-run runs the checks and prints the command, but starts nothing.
 # Exit codes: 0 done (or nothing to do), 1 preflight refused, 2 usage error.
@@ -25,20 +17,23 @@ cd "$REPO_ROOT"
 
 usage() {
   cat <<'USAGE'
-usage: bash .claude/scripts/workov-run.sh <codex|claude|opencode> [--dry-run]
+usage: bash .claude/scripts/workov-run.sh <codex|claude|opencode> [--dry-run] [--allow-commits]
 
   codex      run the router with the Codex CLI ($router skill)
   claude     run the router with Claude Code (claude --agent router)
   opencode   run the router with OpenCode (opencode --agent router)
+  --allow-commits  explicitly permit branches, worktrees, commits and merges for this Codex run
   --dry-run  run the checks and print the command, but start nothing
 USAGE
 }
 
 HARNESS=""
 DRY_RUN=0
+ALLOW_COMMITS=0
 for arg in "$@"; do
   case "$arg" in
     codex|claude|opencode) HARNESS="$arg" ;;
+    --allow-commits) ALLOW_COMMITS=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "workov-run.sh: unknown argument: $arg" >&2; usage >&2; exit 2 ;;
@@ -50,14 +45,30 @@ if [ -z "$HARNESS" ]; then
   exit 2
 fi
 
+if [ "$ALLOW_COMMITS" -eq 1 ] && [ "$HARNESS" != codex ]; then
+  echo "workov-run.sh: --allow-commits applies only to Codex" >&2
+  exit 2
+fi
+
 BOARD="specs/tickets/BOARD.md"
 CONFIG="specs/workov.config.json"
-OVERRIDE='In this repository you may create branches and worktrees, commit and merge: this explicitly overrides any no-commit rule for this request.'
+GIT_PERMISSION='Where project rules allow an explicit exception, I authorize Workov agents to create branches and worktrees, commit and merge locally for this run.'
 TASK='Build all ready tickets on the board.'
 
 say() { echo "workov-run: $*"; }
 
-# --- 1. preflight -------------------------------------------------------------
+launch_router() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'workov-run: would run:'
+    printf ' %q' "$@"
+    printf '\n'
+    exit 0
+  fi
+  say "starting the router ($HARNESS)..."
+  exec "$@"
+}
+
+# --- preflight -------------------------------------------------------------
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
   echo "workov-run.sh: $REPO_ROOT is not a git repository" >&2
   exit 1
@@ -67,7 +78,7 @@ if [ ! -f "$BOARD" ]; then
   exit 1
 fi
 
-DIRTY="$(git status --porcelain -- specs/tickets)"
+DIRTY="$(git status --porcelain --untracked-files=normal -- specs/tickets)"
 if [ -n "$DIRTY" ]; then
   echo "workov-run.sh: specs/tickets/ has changes that are not committed:" >&2
   echo "$DIRTY" | sed 's/^/  /' >&2
@@ -76,49 +87,35 @@ if [ -n "$DIRTY" ]; then
   exit 1
 fi
 
-READY="$(grep -cE '^\|[^|]*\|[^|]*\|[[:space:]]*ready[[:space:]]*\|' "$BOARD" || true)"
+READY="$(grep -icE '^[[:space:]]*\|[^|]*\|[^|]*\|[[:space:]]*ready[[:space:]]*\|' "$BOARD" || true)"
 if [ "${READY:-0}" -eq 0 ]; then
   say "no ready tickets on the board. Approve a draft first (dashboard: Approve & mark ready)."
   exit 0
 fi
 say "$READY ready ticket(s) on the board."
 
-# --- 2. dashboard -------------------------------------------------------------
-DASH_ENABLED="$(python3 -I -c 'import json,sys
-try:
-    d = json.load(open(sys.argv[1]))
-    print("no" if (d.get("dashboard") or {}).get("enabled") is False else "yes")
-except Exception:
-    print("yes")' "$CONFIG")"
-if [ "$DASH_ENABLED" = "yes" ]; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    say "would start the dashboard: bash .claude/scripts/start-dashboard.sh"
-  elif ! bash "$SCRIPT_DIR/start-dashboard.sh"; then
-    say "warning: the dashboard did not start; the USD budget cap is off for this run (turn caps still apply)."
-  fi
-else
-  say "dashboard disabled in $CONFIG (dashboard.enabled is false)."
+# Resolve the command first. An unavailable CLI or refused trust must not
+# leave a running server or public tunnel behind.
+if ! command -v "$HARNESS" >/dev/null 2>&1; then
+  echo "workov-run.sh: $HARNESS is not installed or not on PATH" >&2
+  exit 1
 fi
 
-# --- 3. unpriced models -------------------------------------------------------
-UNKNOWN="$(timeout 60 python3 -I "$SCRIPT_DIR/telemetry.py" all 2>/dev/null | python3 -I -c 'import json,sys
-try:
-    print(" ".join(json.load(sys.stdin).get("unknownModels") or []))
-except Exception:
-    pass' || true)"
-if [ -n "$UNKNOWN" ]; then
-  for m in $UNKNOWN; do
-    say "warning: model '$m' has no price, so it is counted at the most expensive rate. Set it with: python3 .claude/scripts/apply-setup.py --rate $m=<in>/<out>   (USD per 1M tokens)"
-  done
-fi
-
-# --- 4. launch ----------------------------------------------------------------
-CMD=()
 case "$HARNESS" in
   codex)
-    if ! command -v codex >/dev/null 2>&1; then
-      echo "workov-run.sh: the Codex CLI ('codex') is not installed or not on PATH" >&2
+    PROMPT="\$router $TASK Use sub-agents for ticket work."
+    if [ "$ALLOW_COMMITS" -eq 1 ]; then
+      PROMPT="$PROMPT $GIT_PERMISSION"
+    fi
+    # Older releases support subagents but lack the exec --subagents and
+    # --trust switches. Ask the installed CLI which flags it accepts.
+    if ! CODEX_HELP="$(codex exec --help 2>&1)"; then
+      echo "workov-run.sh: cannot read codex exec --help: $CODEX_HELP" >&2
       exit 1
+    fi
+    CMD=(codex exec)
+    if [[ "$CODEX_HELP" =~ (^|[[:space:]])--subagents([[:space:]]|$) ]]; then
+      CMD+=(--subagents)
     fi
     TRUSTED="$(python3 -I -c 'import os,sys
 try:
@@ -129,44 +126,78 @@ home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 try:
     with open(os.path.join(home, "config.toml"), "rb") as f:
         cfg = tomllib.load(f)
-except Exception:
-    print("no"); sys.exit()
+except FileNotFoundError:
+    cfg = {}
+except (OSError, ValueError) as e:
+    sys.exit("workov-run.sh: cannot read Codex trust settings: %s" % e)
 proj = (cfg.get("projects") or {}).get(sys.argv[1]) or {}
-print("yes" if proj.get("trust_level") == "trusted" else "no")' "$REPO_ROOT")"
-    TRUST_FLAG=()
-    if [ "$TRUSTED" = "yes" ]; then
-      say "Codex trusts this project, so .codex/config.toml applies (git writes and local ports)."
-    elif [ "$DRY_RUN" -eq 1 ]; then
-      say "Codex does not trust this project yet: a real run asks you, then adds --trust."
-      TRUST_FLAG=(--trust)
-    elif [ -t 0 ]; then
-      printf 'workov-run: Codex does not trust this project, so its sandbox blocks .git and local ports.\nTrust %s in Codex? [y/N] ' "$REPO_ROOT"
-      read -r answer
-      case "$answer" in
-        y|Y|yes|YES) TRUST_FLAG=(--trust) ;;
-        *) echo "workov-run.sh: not trusted; see 'Codex: worktree, commit or dashboard fails' in TROUBLESHOOTING.md" >&2; exit 1 ;;
-      esac
-    else
-      echo "workov-run.sh: Codex does not trust this project and there is no terminal to ask. Run once in a terminal, or: codex exec --trust \"say ok\"" >&2
+print(proj.get("trust_level", "unknown"))' "$REPO_ROOT")"
+    if [ "$TRUSTED" = "untrusted" ]; then
+      echo "workov-run.sh: this project is explicitly untrusted. Review project trust in Codex." >&2
       exit 1
+    elif [ "$TRUSTED" != "trusted" ]; then
+      if [ "$DRY_RUN" -eq 0 ] && [ ! -t 0 ]; then
+        echo "workov-run.sh: cannot verify Codex trust. Open codex in this project in a terminal first (trust detection requires Python 3.11+)." >&2
+        exit 1
+      fi
+      if ! [[ "$CODEX_HELP" =~ (^|[[:space:]])--trust([[:space:]]|$) ]]; then
+        # Leave services alone until the user sees the CLI's trust prompt.
+        say "using interactive Codex for project trust. Start the dashboard separately if needed."
+        launch_router codex "$PROMPT"
+      elif [ "$DRY_RUN" -eq 1 ]; then
+        say "would ask before saving Codex project trust with --trust."
+        CMD+=(--trust)
+      else
+        printf 'Trust %s in Codex for this and future sessions, including its project settings? [y/N] ' "$REPO_ROOT"
+        read -r answer
+        case "$answer" in
+          y|Y|yes|YES) CMD+=(--trust) ;;
+          *) echo "workov-run.sh: project trust declined." >&2; exit 1 ;;
+        esac
+      fi
     fi
-    CMD=(codex exec --subagents "${TRUST_FLAG[@]}" "\$router $TASK $OVERRIDE")
+    CMD+=("$PROMPT")
     ;;
   claude)
     CMD=(claude --agent router --name router --permission-mode auto "$TASK")
     ;;
   opencode)
-    say "in OpenCode, type: $TASK"
-    CMD=(opencode --agent router)
+    CMD=(opencode --agent router --prompt "$TASK")
     ;;
 esac
 
-if [ "$DRY_RUN" -eq 1 ]; then
-  printf 'workov-run: would run:'
-  printf ' %q' "${CMD[@]}"
-  printf '\n'
-  exit 0
+# --- dashboard -------------------------------------------------------------
+DASH_ENABLED="$(python3 -I -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        dashboard = json.load(f).get("dashboard", {})
+    print("yes" if dashboard.get("enabled", True) and dashboard.get("autoStartWithRouter", True) else "no")
+except (OSError, ValueError, AttributeError) as e:
+    sys.exit("workov-run.sh: cannot read dashboard settings: %s" % e)' "$CONFIG")"
+if [ "$DASH_ENABLED" = "yes" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    say "would start the dashboard: bash .claude/scripts/start-dashboard.sh"
+  elif ! bash "$SCRIPT_DIR/start-dashboard.sh"; then
+    say "warning: the dashboard did not start; the USD budget cap is off for this run (turn caps still apply)."
+  fi
+else
+  say "automatic dashboard startup disabled in $CONFIG."
 fi
 
-say "starting the router ($HARNESS)..."
-exec "${CMD[@]}"
+# --- unpriced models -------------------------------------------------------
+UNKNOWN="$(python3 -I -c 'import json, subprocess, sys
+try:
+    output = subprocess.check_output([sys.executable, "-I", sys.argv[1], "all"],
+                                     stderr=subprocess.DEVNULL, timeout=60)
+    for model in json.loads(output).get("unknownModels") or []:
+        print(model)
+except (OSError, subprocess.SubprocessError, ValueError):
+    print("workov-run: warning: could not check model prices", file=sys.stderr)' "$SCRIPT_DIR/telemetry.py")"
+if [ -n "$UNKNOWN" ]; then
+  while IFS= read -r m; do
+    say "warning: model '$m' has no price, so it is counted at the highest price per token category. Set it with: python3 .claude/scripts/apply-setup.py --rate $m=<in>/<out>   (USD per 1M tokens)"
+  done <<< "$UNKNOWN"
+fi
+
+launch_router "${CMD[@]}"

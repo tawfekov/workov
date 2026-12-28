@@ -31,9 +31,9 @@ Quick reference:
 
 **Symptom.** Running the router in Codex, a worker reports `fatal: cannot lock ref 'refs/heads/feat/NNN-...'`, commits or merges fail, a dev server fails with `PermissionError: [Errno 1] Operation not permitted`, or `start-dashboard.sh` says `this session may not open network ports`.
 
-**Cause.** Codex's default `workspace-write` sandbox keeps `.git` read-only and blocks sockets. The project's `.codex/config.toml` allows both, but Codex reads a project's config only after you trust the project.
+**Cause.** The active sandbox may restrict Git writes or sockets. Codex loads project settings only after you trust the project. A lock error can also come from another Git process.
 
-**Fix.** Trust the project: answer yes when Codex asks on its first run in the repository. Then start the router again with `$router`. To check by hand, run `codex exec "run: git branch workov-probe && git branch -D workov-probe"` and look for exit code 0. A global `~/.codex/AGENTS.md` that forbids commits also stops workers and the merger. Relax that rule for this repository.
+**Fix.** Preserve the worker's checkout and check the exact error in its heartbeat. Review your Git rules, the project settings and the trust prompt in interactive Codex. The optional `bash workov/.claude/scripts/install.sh --codex /path/to/your-repo` creates `.codex/config.toml` if missing. It permits Git writes and outbound networking in trusted workspace-write sessions. Review an existing file manually. Restart Codex after any changes. For the dashboard alone, run `bash .claude/scripts/start-dashboard.sh` in a separate terminal.
 
 ## Worker or merger refuses to commit
 
@@ -49,7 +49,7 @@ Quick reference:
 
 With `landing: "pr"`, also allow pushing ticket branches there. To finish a ticket that is already blocked, commit in its worktree yourself and tell the router `committed`.
 
-**Fix, Codex.** Start with `bash .claude/scripts/workov-run.sh codex`, which puts the permission into the request, or type it yourself: `$router Build all ready tickets. In this repository you may create branches and worktrees, commit and merge: this overrides the no-commit rule for this request.`
+**Fix, Codex.** If the rule accepts a per-request exception, `bash .claude/scripts/workov-run.sh codex --allow-commits` authorizes local branches, worktrees, commits and merges for that run. It leaves sandbox settings alone. If the rule forbids exceptions, resolve that restriction before dispatch. Approving a ticket on the dashboard grants no Git permissions.
 
 ## Port conflicts
 

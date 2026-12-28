@@ -4,7 +4,7 @@
 # EXISTING git repository. Idempotent and non-destructive.
 #
 # Usage:
-#   bash .claude/scripts/install.sh /path/to/target-repo
+#   bash .claude/scripts/install.sh [--codex] /path/to/target-repo
 #   bash .claude/scripts/install.sh --help      (or -h: usage on stdout, exit 0)
 #
 # Behaviour:
@@ -27,6 +27,7 @@
 #     dotfiles, *.swp, *~ and *.pyc.
 #   * Creates the specs/ skeleton (specs/workov.config.json with
 #     defaults, specs/tickets/BOARD.md with the empty header) ONLY if absent.
+#   * Only --codex installs the project's Codex policy, and only if absent.
 #   * Stamps <target>/.claude/workov.version with the version read from
 #     the SOURCE specs/workov.config.json. An existing stamp that
 #     differs makes the script print "upgraded from <old> to <new>"; the
@@ -68,11 +69,14 @@ die() {
 
 usage_text() {
   cat <<'USAGEEOF'
-usage: bash .claude/scripts/install.sh <target-repo>
+usage: bash .claude/scripts/install.sh [--codex] <target-repo>
 
 Installs the workov workflow into an EXISTING git
 repository. Idempotent and non-destructive: files that would be
 overwritten are first moved to <target>/.workov-backup/<timestamp>[-N]/.
+
+--codex   Create .codex/config.toml only if absent. This allows Git writes
+          and outbound network access in trusted workspace-write sessions.
 USAGEEOF
 }
 
@@ -94,6 +98,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+INSTALL_CODEX=0
+if [[ "${1:-}" == --codex ]]; then
+  INSTALL_CODEX=1
+  shift
+fi
 # Any other dash-prefixed argument is an unknown option (never a directory).
 for arg in "$@"; do
   case "$arg" in
@@ -424,8 +433,18 @@ MANIFEST=(
   .opencode/agents
   .agents/skills
   opencode.json
-  .codex/config.toml
 )
+
+if [[ $INSTALL_CODEX -eq 1 ]]; then
+  guard_dest ".codex/config.toml"
+  if path_exists "$TGT/.codex/config.toml"; then
+    echo "  keep:   existing .codex/config.toml. Review the Workov settings manually."
+  elif [[ -e "$SRC/.claude/workov.version" ]]; then
+    die "use --codex from a Workov source checkout to avoid copying another project's Codex policy"
+  else
+    MANIFEST+=(.codex/config.toml)
+  fi
+fi
 
 echo "installing workov v$VERSION"
 echo "  source: $SRC"
@@ -631,7 +650,10 @@ echo "  2. Write your first tickets:        /write-tickets"
 echo "  3. Launch the router:"
 echo "       Claude Code:  claude --agent router --name router --permission-mode auto"
 echo "       OpenCode:     opencode --agent router"
-echo "       Codex:        codex '\$router Build all ready tickets'   (trust the project when Codex asks)"
+echo "       Codex:        codex '\$router Build all ready tickets'   (review project trust first)"
+if [[ $INSTALL_CODEX -eq 0 ]]; then
+  echo "       For Codex sandbox permissions, review .codex/config.toml in Workov and install with --codex."
+fi
 echo "       or, for any of them, one command: bash .claude/scripts/workov-run.sh <codex|claude|opencode>"
 echo "       Claude Desktop or any other session: type /router"
 echo "  4. Start the Fleet Control Dashboard:"

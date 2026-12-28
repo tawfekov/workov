@@ -242,8 +242,8 @@ CONFIG_REL = "specs/workov.config.json"
 # Default telemetry rate table (USD per 1M tokens). Written to
 # `telemetry.rates` in specs/workov.config.json (user-editable); the
 # telemetry module (.claude/scripts/telemetry.py) reads it from there. Keys are
-# matched as substrings of the model name; unmatched models get the most
-# expensive rate and are flagged `rate: unknown`. All resulting costs are estimates.
+# matched as substrings of the model name; unmatched models get the highest
+# price in each category and are flagged `rate: unknown`. All costs are estimates.
 DEFAULT_TELEMETRY_RATES = {
     "opus": {"in": 15.0, "out": 75.0, "cache": 1.5},
     "sonnet": {"in": 3.0, "out": 15.0, "cache": 0.3},

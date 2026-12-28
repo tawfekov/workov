@@ -1888,12 +1888,17 @@ def check_unknown_model_priced_high(ctx: Ctx):
     rates = {"cheap": {"in": 1e-7, "out": 2e-7, "cache": 1e-8},
              "dear": {"in": 1.5e-5, "out": 7.5e-5, "cache": 1.5e-6}}
     key, rate = mod._price("some-future-model", rates)
-    if key != "unknown" or rate is not rates["dear"]:
+    if key != "unknown" or rate != rates["dear"]:
         return FAIL, "unknown model priced as {!r} at {!r}, want 'unknown' at the dearest rate".format(key, rate)
+    # Like the shipped opus and o3 rates, different models can lead in each column.
+    rates["cached"] = {"in": 1e-5, "out": 4e-5, "cache": 2.5e-6}
+    key, rate = mod._price("some-future-model", rates)
+    if key != "unknown" or rate != dict(rates["dear"], cache=2.5e-6):
+        return FAIL, "fallback undercounts a category: {!r}".format(rate)
     key, rate = mod._price("model-cheap-1", rates)
     if key != "cheap" or rate is not rates["cheap"]:
         return FAIL, "a known model was priced as {!r}".format(key)
-    return PASS, "unknown model -> dearest rate (flagged 'unknown'); known model -> its own rate"
+    return PASS, "unknown model uses the highest input, output and cache prices; known model uses its own rate"
 
 
 def check_dashboard_reports_blocked_sockets(ctx: Ctx):
@@ -1924,18 +1929,7 @@ def check_dashboard_reports_blocked_sockets(ctx: Ctx):
 
 
 def check_codex_harness_files(ctx: Ctx):
-    """Codex support: project config shipped, and delegate-task.sh uses valid, safe flags."""
-    cfg = REPO_ROOT / ".codex" / "config.toml"
-    if not cfg.is_file():
-        return FAIL, ".codex/config.toml is missing"
-    text = cfg.read_text(encoding="utf-8")
-    for needle in ("network_access = true", 'writable_roots = ["../.git"]'):
-        if needle not in text:
-            return FAIL, ".codex/config.toml lacks {}".format(needle)
-    install = (REPO_ROOT / ".claude" / "scripts" / "install.sh").read_text(encoding="utf-8")
-    manifest = re.search(r"MANIFEST=\((.*?)\)", install, re.S)
-    if not manifest or ".codex/config.toml" not in manifest.group(1).split():
-        return FAIL, "install.sh MANIFEST does not include .codex/config.toml"
+    """Codex delegation must be safe regardless of local sandbox settings."""
     delegate = (REPO_ROOT / ".claude" / "scripts" / "delegate-task.sh").read_text(encoding="utf-8")
     code = "\n".join(l for l in delegate.splitlines() if not l.lstrip().startswith("#"))
     if "--full-auto" in code:
@@ -1943,7 +1937,7 @@ def check_codex_harness_files(ctx: Ctx):
     review = [l for l in code.splitlines() if "--sandbox read-only" in l]
     if not review or any("||" in l or "2>/dev/null" in l for l in review):
         return FAIL, "codex review must run read-only with no unsandboxed fallback and visible errors"
-    return PASS, ".codex/config.toml shipped and installed; delegate-task.sh codex flags valid and review stays read-only"
+    return PASS, "Codex delegate review stays read-only"
 
 
 def check_delegate_skips_inside_codex(ctx: Ctx):
@@ -1987,8 +1981,42 @@ def _git(repo: Path, *args):
                           cwd=str(repo), capture_output=True, text=True, timeout=30)
 
 
+def check_router_install(ctx: Ctx):
+    """Only opt-in installations can create Codex project permissions."""
+    if (REPO_ROOT / ".claude/workov.version").exists():
+        return SKIP, "installation tests require the Workov source checkout"
+    template = REPO_ROOT / ".codex/config.toml"
+    for needle in ("network_access = true", 'writable_roots = ["../.git"]'):
+        if needle not in template.read_text():
+            return FAIL, "Workov's Codex configuration lacks {}".format(needle)
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        _git(target, "init", "-q")
+        script = REPO_ROOT / ".claude" / "scripts" / "install.sh"
+        cfg = target / ".codex" / "config.toml"
+
+        def install(*flags):
+            subprocess.run(["bash", str(script), *flags, str(target)], cwd=target,
+                           capture_output=True, timeout=60, check=True)
+
+        install()
+        if cfg.exists():
+            return FAIL, "default install activated project-wide Codex permissions"
+        if not (target / ".agents/skills/router/SKILL.md").is_file():
+            return FAIL, "installed router skill is not discoverable"
+        install("--codex")
+        if cfg.read_bytes() != template.read_bytes():
+            return FAIL, "--codex did not install the project settings"
+        custom = 'sandbox_mode = "read-only"\n'
+        cfg.write_text(custom)
+        install("--codex")
+        if cfg.read_text() != custom:
+            return FAIL, "installer replaced existing Codex policy"
+    return PASS, "router installed, Codex settings opt-in and existing policy preserved"
+
+
 def check_run_dry_run(ctx: Ctx):
-    """workov-run.sh codex --dry-run: override in the prompt; uncommitted tickets refused."""
+    """Dry runs start no services, and even locally hidden untracked tickets block launch."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -2015,15 +2043,122 @@ def check_run_dry_run(ctx: Ctx):
         if proc.returncode != 0:
             return FAIL, "dry run exit {}: {}".format(proc.returncode, out.strip()[-200:])
         line = next((l for l in out.splitlines() if "would run:" in l), "")
-        if "codex exec --subagents" not in line or "router" not in line or "no-commit" not in line:
-            return FAIL, "dry-run command lacks codex exec --subagents, $router or the override: {!r}".format(line[:200])
+        if ("router" not in line or "no-commit" in line or "authorize" in line
+                or "would start the dashboard" in out):
+            return FAIL, "dry run ignores dashboard or Git permissions: {!r}".format(out[:300])
+        _git(repo, "config", "status.showUntrackedFiles", "no")
         (repo / "specs" / "tickets" / "124-untracked").mkdir()
         (repo / "specs" / "tickets" / "124-untracked" / "rd.md").write_text("x\n")
         proc = subprocess.run(["bash", str(script), "codex", "--dry-run"], cwd=str(repo),
                               env=env, capture_output=True, text=True, timeout=90)
         if proc.returncode != 1 or "not committed" not in proc.stderr:
             return FAIL, "an untracked ticket was not refused (exit {})".format(proc.returncode)
-    return PASS, "dry run prints codex exec --subagents with $router and the commit override; uncommitted tickets -> exit 1"
+    return PASS, "dry run respects project settings and untracked tickets still block launch"
+
+
+def check_router_launch(ctx: Ctx):
+    """Exercise real launcher argument vectors with local CLI and dashboard stand-ins."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        repo = _fixture_copy(ctx, tmp)
+        scripts = repo / ".claude" / "scripts"
+        marker = repo / "started"
+        (scripts / "start-dashboard.sh").write_text("touch started\n")
+        # Neither the host CLIs nor a developer's real telemetry may be used.
+        (scripts / "telemetry.py").write_text("print('{}')\n")
+        for cli in ("claude", "codex", "opencode"):
+            stub = tmp / cli
+            stub.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = exec ] && [ "$2" = --help ]; then echo "$FLAGS"; exit 0; fi\n'
+                'printf "%s\\n" "$@" > args\n')
+            stub.chmod(0o755)
+        config = repo / "specs" / "workov.config.json"
+        board = repo / "specs" / "tickets" / "BOARD.md"
+        board.write_text("  | 123 | New ticket | Ready | solo | P1 | alongside |\n")
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        if _git(repo, "commit", "-q", "-m", "fixture").returncode:
+            return FAIL, "could not commit launcher fixture"
+        env = dict(os.environ, PATH=str(tmp) + os.pathsep + os.environ["PATH"],
+                   HOME=str(tmp), CODEX_HOME=str(tmp), FLAGS="")
+        env.pop("CODEX_THREAD_ID", None)
+        args = repo / "args"
+
+        def launch(*options):
+            if args.exists():
+                args.unlink()
+            return subprocess.run(["bash", str(scripts / "workov-run.sh"), *options],
+                                  cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                                  text=True, capture_output=True, timeout=20)
+
+        def argv():
+            return args.read_text().splitlines() if args.exists() else []
+
+        task = "Build all ready tickets on the board."
+        for cli, expected in [
+            ("claude", ["--agent", "router", "--name", "router", "--permission-mode", "auto", task]),
+            ("opencode", ["--agent", "router", "--prompt", task]),
+        ]:
+            run = launch(cli)
+            if run.returncode or marker.exists() or argv() != expected:
+                return FAIL, "{} launch: dashboard={}, args={!r}".format(cli, marker.exists(), argv())
+        if launch("claude", "--allow-commits").returncode != 2 or args.exists():
+            return FAIL, "Claude accepted the Codex-only Git flag"
+        cfg = json.loads(config.read_text())
+        cfg["dashboard"].update(autoStartWithRouter=True, enabled=False)
+        config.write_text(json.dumps(cfg))
+        if launch("claude").returncode or marker.exists() or not args.exists():
+            return FAIL, "disabled dashboard prevented or interfered with Claude launch"
+        cfg["dashboard"]["enabled"] = True
+        config.write_text(json.dumps(cfg))
+        trust = tmp / "config.toml"
+        for contents in ("", "[invalid", '[projects."{}"]\ntrust_level="untrusted"'.format(repo)):
+            trust.write_text(contents)
+            if launch("codex").returncode != 1 or args.exists() or marker.exists():
+                return FAIL, "untrusted headless launch started the dashboard or Codex"
+        if sys.version_info >= (3, 11):
+            trust.write_text('[projects."{}"]\ntrust_level="trusted"'.format(repo))
+            for flags in ("", "--subagents --trust"):
+                env["FLAGS"] = flags
+                run = launch("codex")
+                got = argv()
+                prefix = ["exec", "--subagents"] if flags else ["exec"]
+                if (run.returncode or not marker.exists() or got[:-1] != prefix
+                        or not got[-1].startswith("$router ")
+                        or "no-commit" in got[-1] or "authorize" in got[-1]):
+                    return FAIL, "Codex launch with flags {!r}: {!r} {}".format(flags, got, run.stderr[:160])
+                marker.unlink()
+            run = launch("codex", "--allow-commits")
+            if run.returncode or not argv() or "I authorize Workov agents" not in argv()[-1]:
+                return FAIL, "explicit Codex Git authorization was not relayed"
+    return PASS, "launchers respect readiness, dashboard opt-out, trust, supported flags and Git permissions"
+
+
+def check_router_team_state(ctx: Ctx):
+    """Check the router handoff against the real dashboard's ledger and heartbeat readers."""
+    job = ctx.fixture / "job"
+    ledger = job / "router-state.json"
+    owners = [job / ("status-{}-024.json".format(role)) for role in ("backend", "frontend")]
+    try:
+        ledger.write_text(json.dumps({"pendingDecisions": ["022-lock"]}))
+        for path in owners:
+            path.write_text(json.dumps({"ticket": "024-team", "branch": "feat/024-team",
+                                        "phase": "implementing", "turnsUsed": 3}))
+        status, body = http_request(ctx.port, "GET", "/api/state")
+        if status != 200:
+            return FAIL, "GET /api/state returned {}".format(status)
+        state = json.loads(body)
+        if state["pipeline"].get("022", {}).get("phase") != "awaiting-user":
+            return FAIL, "dashboard missed the pending decision for 022"
+        found = {w["file"] for w in state["workers"] if w.get("ticket") == "024-team"}
+        if found != {"job/" + path.name for path in owners}:
+            return FAIL, "expected both team heartbeats, got {!r}".format(found)
+    finally:
+        for path in owners + [ledger]:
+            if path.exists():
+                path.unlink()
+    return PASS, "dashboard shows both named team heartbeats and the blocked ticket awaiting a decision"
 
 
 def check_dashboard_refuses_inside_codex(ctx: Ctx):
@@ -2074,6 +2209,7 @@ def check_apply_setup_rate_flag(ctx: Ctx):
 RUN_ORDER = [
     ("auth_loopback_read_open", check_auth_loopback_read_open),
     ("state_hides_token", check_state_hides_token),
+    ("router_team_state", check_router_team_state),
     ("api_files_hide_token", check_api_files_hide_token),
     ("auth_post_requires_token", check_auth_post_requires_token),
     ("auth_lan_spoof_rejected", check_auth_lan_spoof_rejected),
@@ -2112,12 +2248,15 @@ RUN_ORDER = [
     ("codex_harness_files", check_codex_harness_files),
     ("delegate_skips_inside_codex", check_delegate_skips_inside_codex),
     ("run_dry_run", check_run_dry_run),
+    ("router_install", check_router_install),
+    ("router_launch", check_router_launch),
     ("dashboard_refuses_inside_codex", check_dashboard_refuses_inside_codex),
     ("apply_setup_rate_flag", check_apply_setup_rate_flag),
 ]
 CHECK_NAMES = [name for name, _ in RUN_ORDER]
 SERVER_CHECKS = {
     "auth_loopback_read_open", "state_hides_token", "api_files_hide_token",
+    "router_team_state",
     "auth_post_requires_token",
     "auth_lan_spoof_rejected",
     "auth_query_token_post_rejected", "action_validation", "board_parsing",
