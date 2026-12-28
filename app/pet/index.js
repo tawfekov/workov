@@ -8,7 +8,7 @@ const { WHERE } = require('./actions');
 
 function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
   const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), ME = path.join(dir, 'voice.json'), memory = require('./memory').create(path.join(dir, 'memory.json'));
-  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, timer = null, light = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, recording = false, loud = 0, asked = null, told = '', since = 0, marks = {}, used = null;
+  let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, timer = null, light = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, recording = false, loud = 0, asked = null, told = '', since = 0, marks = {}, used = null, solid = false, watch = null;
   const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
   const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
   // the owner's voice, as numbers it cannot be played back from; kept only on this PC
@@ -24,7 +24,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   // ---------- states ----------
   const canHear = () => (recording || (cfg.listen && !cfg.muted)) && packs.has('ears');
-  function set(m) { mode = m; send('mode', m); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 1800000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function set(m) { const turned = (mode === 'asleep') !== (m === 'asleep'); mode = m; send('mode', m); if (turned) mouse(); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 1800000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
   function sleep() { if (mode === 'asleep') return; drop(); stopTalk(); if (asking) answer(false); set('asleep'); light = false; brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
   // awake but nobody has talked for half an hour (the big model can take half a minute to come back on a busy PC): still listening, without the big models and the Claude session. The next words bring them back.
   function rest() { if (mode !== 'listening' || light) return; if (near || recording || enrolling || packs.busy('ears') || packs.busy('voice')) { timer = setTimeout(rest, 30000); return; } light = true; brain.end(); stopEars(); startEars(); }
@@ -129,15 +129,21 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   function lock(w) { w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); w.webContents.on('will-navigate', (e) => e.preventDefault()); }
   const areas = () => screen.getAllDisplays().map((d) => ({ ...d.workArea }));
   function place(a) { if (!win || win.isDestroyed()) return; win.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height }); send('origin', { x: a.x, y: a.y, width: a.width, height: a.height }); }
+  // Clicks go through the window, except on the pet, so it has to know where the mouse is. Awake, Windows and macOS forward every movement, which costs
+  // processor time all day; asleep it looks a few times a second instead. Linux forwards nothing, so there it always looks.
+  const looks = () => process.platform === 'linux' || mode === 'asleep';
+  function through() { if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(!solid, { forward: !looks() }); }
+  function mouse() {
+    clearInterval(watch); through(); if (!win || !looks()) return; let was = ''; const w = win;
+    watch = setInterval(() => { if (w.isDestroyed()) return; const p = screen.getCursorScreenPoint(), k = p.x + ',' + p.y; if (k === was) return; was = k; const b = w.getBounds(); send('cursor', { x: p.x - b.x, y: p.y - b.y }); }, mode === 'asleep' ? 120 : 60);
+  }
   function start(asleep) {
     if (win) return;
     const all = areas(), at = all.find((a) => cfg.at && cfg.at.x >= a.x && cfg.at.x < a.x + a.width && cfg.at.y >= a.y && cfg.at.y <= a.y + a.height) || { ...screen.getPrimaryDisplay().workArea };
     win = new BrowserWindow({ x: at.x, y: at.y, width: at.width, height: at.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, title: cfg.name, webPreferences: { ...PREFS, backgroundThrottling: false } });
     win.setBounds(at); // Windows opens it at the wrong size on a screen with another scale, and the pet then stands below its own window
-    win.setIgnoreMouseEvents(true, { forward: true }); win.setAlwaysOnTop(cfg.onTop, 'floating'); lock(win);
-    win.loadFile(path.join(__dirname, 'pet.html')); win.on('closed', () => { win = null; }); const w = win;
-    // Linux tells a click-through window nothing about the mouse, so the pet asks where it is; Windows and macOS forward it
-    if (process.platform === 'linux') { let was = ''; const t = setInterval(() => { if (w.isDestroyed()) { clearInterval(t); return; } const p = screen.getCursorScreenPoint(), b = w.getBounds(), k = p.x + ',' + p.y; if (k !== was) { was = k; send('cursor', { x: p.x - b.x, y: p.y - b.y }); } }, 60); }
+    solid = false; mouse(); win.setAlwaysOnTop(cfg.onTop, 'floating'); lock(win);
+    win.loadFile(path.join(__dirname, 'pet.html')); win.on('closed', () => { win = null; clearInterval(watch); }); const w = win;
     w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set(asleep ? 'asleep' : 'listening'); startEars(); earMode(); if (!asleep) warm(); });
     w.webContents.on('render-process-gone', (_e, d) => { log('pet window gone: ' + d.reason); if (!w.isDestroyed()) w.destroy(); });
   }
@@ -166,7 +172,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   const S = session.fromPartition('pet'), own = (wc) => !!win && !win.isDestroyed() && wc === win.webContents || !!setWin && !setWin.isDestroyed() && wc === setWin.webContents;
   S.setPermissionRequestHandler((wc, perm, ok, d) => ok(perm === 'media' && own(wc) && !(d.mediaTypes || []).includes('video'))); S.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && own(wc));
   const on = {
-    solid: (v) => { if (win) win.setIgnoreMouseEvents(!v, { forward: true }); }, focus: (v) => { if (!win) return; if (v) win.focus(); else win.blur(); },
+    solid: (v) => { solid = v === true; through(); }, focus: (v) => { if (!win) return; if (v) win.focus(); else win.blur(); },
     audio: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'audio', data: a }); },
     raw: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'raw', data: a }); },
     enrol: (v) => enrol(v === true), forgetVoice: () => { me = null; loud = 0; fs.rmSync(ME, { force: true }); earsSet(); pushStatus(); },
