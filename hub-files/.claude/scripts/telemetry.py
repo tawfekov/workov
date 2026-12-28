@@ -24,9 +24,10 @@ read_history(repo_root=None) / snapshot_history(repo_root=None)
 read_baseline() / write_baseline()
     The reset baseline (`{"baseline": "<ISO-8601>"}`).
 
-Every cost figure is an ESTIMATE: tokens x the rates in
-specs/worker-fleet.config.json `telemetry.rates` (USD per 1M tokens, keys are
-matched as substrings of the model name, longest key first). A model that
+Every cost figure is an ESTIMATE: tokens x the built-in price table, or the
+owner's own entries in specs/worker-fleet.config.json `telemetry.rates` (USD per
+1M tokens, keys are matched as substrings of the model name, own entries first,
+then longest key first). A model that
 matches no key is priced at the CHEAPEST configured rate and reported with
 `"rate": "unknown"` in `byModel` (and listed in `unknownModels`) - it is never
 dropped. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
@@ -119,17 +120,37 @@ ROLES = (
 )
 WINDOWS = ("run", "today", "all")
 
-# Used ONLY when specs/worker-fleet.config.json carries no usable
-# telemetry.rates block (apply-setup.py writes the user-editable copy).
+# The price table (USD per 1M tokens). An entry of telemetry.rates in specs/worker-fleet.config.json wins over it, unless it is one of
+# _OLD_PRESETS: those were written by an earlier setup, not by the owner. "long" holds the prices of a prompt over LONG_PROMPT_TOKENS.
+# apply-setup.py DEFAULT_TELEMETRY_RATES is the same table.
+LONG_PROMPT_TOKENS = 100_000
 _FALLBACK_RATES = {
-    "opus": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    # Claude, from https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-28). A newer model needs its own line here.
+    "fable": {"in": 10.0, "out": 50.0, "cache": 1.0},
+    "fable-5-1": {"in": 10.0, "out": 50.0, "cache": 0.25},
+    "fable-5-2": {"in": 8.0, "out": 40.0, "cache": 0.2},
+    "opus": {"in": 5.0, "out": 25.0, "cache": 0.5},
+    "opus-4-1": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    "opus-4-2025": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    "opus-5-5": {"in": 4.0, "out": 20.0, "cache": 0.2},
+    "opus-5-6": {"in": 4.0, "out": 20.0, "cache": 0.2},
     "sonnet": {"in": 3.0, "out": 15.0, "cache": 0.3},
-    "haiku": {"in": 0.8, "out": 4.0, "cache": 0.08},
+    "sonnet-5": {"in": 2.0, "out": 10.0, "cache": 0.2},
+    "sonnet-5-5": {"in": 2.0, "out": 10.0, "cache": 0.1},
+    "sonnet-5-6": {"in": 2.0, "out": 10.0, "cache": 0.1},
+    "haiku": {"in": 1.0, "out": 5.0, "cache": 0.1},
+    "haiku-5-5": {"in": 0.1, "out": 0.5, "cache": 0.01, "long": {"in": 0.5, "out": 2.5, "cache": 0.05}},
     "gpt-5": {"in": 5.0, "out": 20.0, "cache": 1.25},
     "o3": {"in": 10.0, "out": 40.0, "cache": 2.5},
     "gpt-4.1-mini": {"in": 0.15, "out": 0.6, "cache": 0.075},
     "gpt-4.1": {"in": 2.0, "out": 8.0, "cache": 0.5},
     "deepseek": {"in": 0.14, "out": 0.28, "cache": 0.014},
+}
+
+_OLD_PRESETS = {
+    "opus": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    "sonnet": {"in": 3.0, "out": 15.0, "cache": 0.3},
+    "haiku": {"in": 0.8, "out": 4.0, "cache": 0.08},
 }
 
 _lock = threading.RLock()
@@ -709,28 +730,30 @@ def load_rates(repo_root=None):
     root = _resolve_root(repo_root)
     cfg = _read_json(root / "specs" / "worker-fleet.config.json")
     raw = ((cfg or {}).get("telemetry") or {}).get("rates") if isinstance(cfg, dict) else None
-    rates, source = {}, "config"
-    if isinstance(raw, dict):
-        for name, r in raw.items():
-            if isinstance(r, dict):
-                try:
-                    rates[str(name).lower()] = {
-                        "in": float(r["in"]) / 1e6,
-                        "out": float(r["out"]) / 1e6,
-                        "cache": float(r.get("cache", r["in"])) / 1e6,
-                    }
-                except Exception:
-                    continue
-    if not rates:
-        source = "builtin-fallback"
-        rates = {k: {f: v / 1e6 for f, v in r.items()} for k, r in _FALLBACK_RATES.items()}
+
+    def per_token(r):
+        out = {"in": float(r["in"]) / 1e6, "out": float(r["out"]) / 1e6, "cache": float(r.get("cache", r["in"])) / 1e6}
+        if isinstance(r.get("long"), dict):
+            out["long"] = per_token(r["long"])
+        return out
+
+    rates, source = {k: per_token(r) for k, r in _FALLBACK_RATES.items()}, "builtin"
+    for name, r in raw.items() if isinstance(raw, dict) else ():
+        key = str(name).lower()
+        try:
+            own = per_token(r)
+            if own in (rates.get(key), per_token(_OLD_PRESETS.get(key, r)) if key in _OLD_PRESETS else None):
+                continue
+            rates[key], source = dict(own, own=True), "config"
+        except Exception:
+            continue
     return rates, source
 
 
 def _price(model: str, rates: dict):
     """Return (matched key or "unknown", rate dict)."""
     m = (model or "").lower()
-    for key in sorted(rates, key=len, reverse=True):
+    for key in sorted(rates, key=lambda k: (bool(rates[k].get("own")), len(k)), reverse=True):  # the owner's own prices first
         if key in m:
             return key, rates[key]
     cheapest = min(rates.values(), key=lambda r: r["in"] + r["out"])
@@ -933,6 +956,8 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         if pk not in price_cache:
             price_cache[pk] = _price(pk, rates)
         rate_key, r = price_cache[pk]
+        if r.get("long") and i + cr + cc > LONG_PROMPT_TOKENS:
+            r = r["long"]
         if rec["cost"] is not None:
             cost, rate_key, savings = float(rec["cost"]), "reported", 0.0
         else:

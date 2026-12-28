@@ -1,0 +1,88 @@
+"""The telemetry figures match the usage logs. Run: python tests/test_telemetry.py"""
+import importlib.util, json, sqlite3, sys, tempfile, time, unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "hub-files" / ".claude" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import telemetry as t  # noqa: E402
+
+NOON = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+DAY = 86400
+M = 1_000_000
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Base(unittest.TestCase):
+    """A home folder with the hub at <tmp>/data/hub and one project, "Ejad HR" (tickets EJA-NNN)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name).resolve() / "home"
+        self.data = self.home.parent / "data"
+        self.hub, self.project = self.data / "hub", self.data / "fleets" / "Ejad" / "ejad-hr"
+        for d in (self.hub, self.project, self.data / "router", self.home / ".workov"):
+            d.mkdir(parents=True)
+        self.put(self.home / ".workov" / "location.json", {"root": str(self.data)})
+        self.put(self.home / ".workov" / "fleets.json", [{"name": "Ejad HR", "root": str(self.project)}])
+        self.n = 0
+
+    def put(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def claude(self, folder, *, model="claude-sonnet-5-6", ts=None, session="s1", first=None, sub=None, meta=None, w1=0, i=0, o=0, cr=0, cc=0, **rec):
+        """One answer in the log of a session that ran in `folder`."""
+        self.n += 1
+        d = self.home / ".claude" / "projects" / t.re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+        f = d / (session + ".jsonl") if not sub else d / session / "subagents" / ("agent-" + sub + ".jsonl")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if meta:
+            self.put(f.with_suffix(".meta.json"), meta)
+        usage = {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cc,
+                 "cache_creation": {"ephemeral_1h_input_tokens": w1, "ephemeral_5m_input_tokens": cc - w1}}
+        lines = [{"type": "user", "message": {"role": "user", "content": first}}] if first else []
+        lines.append({"type": "assistant", "timestamp": iso(ts or NOON), "sessionId": session, "requestId": f"r{self.n}", "cwd": str(folder),
+                      "message": {"id": f"m{self.n}", "model": model, "usage": usage}, **rec})
+        with open(f, "a", encoding="utf-8") as out:
+            out.writelines(json.dumps(x, separators=(",", ":")) + "\n" for x in lines)
+        return f
+
+    def get(self, window="all", now=None, **kw):
+        return t.get_telemetry(window, repo_root=self.hub, home=self.home, now=now or NOON + 3600, **kw)
+
+
+class Prices(Base):
+    def test_each_claude_model_has_its_own_price(self):
+        for model, usd in (("claude-opus-5-6", 4 + 20 + 0.2), ("claude-opus-4-8", 5 + 25 + 0.5), ("claude-opus-4-1-20250805", 15 + 75 + 1.5),
+                           ("claude-sonnet-5-5", 2 + 10 + 0.1), ("claude-sonnet-4-6", 3 + 15 + 0.3), ("claude-fable-5-2", 8 + 40 + 0.2)):
+            self.claude(self.hub, model=model, i=M, o=M, cr=M)
+            self.assertAlmostEqual(self.get()["byModel"][model]["cost"], usd, 3, model)
+
+    def test_haiku_costs_more_for_a_long_prompt(self):
+        self.claude(self.hub, model="claude-haiku-5-5", i=100_000)
+        self.assertAlmostEqual(self.get()["totalCost"], 0.01, 4)
+        self.claude(self.hub, model="claude-haiku-5-5", i=200_000)
+        self.assertAlmostEqual(self.get()["totalCost"], 0.01 + 0.1, 4)
+
+    def test_presets_of_an_old_setup_are_ignored_and_own_prices_win(self):
+        self.claude(self.hub, model="claude-opus-5-5", i=M)
+        cfg = self.hub / "specs" / "worker-fleet.config.json"
+        self.put(cfg, {"telemetry": {"rates": {"opus": {"in": 15, "out": 75, "cache": 1.5}}}})
+        self.assertAlmostEqual(self.get()["totalCost"], 4, 3)
+        self.put(cfg, {"telemetry": {"rates": {"opus": {"in": 1, "out": 2, "cache": 0.1}}}})
+        self.assertAlmostEqual(self.get()["totalCost"], 1, 3)
+
+    def test_setup_writes_the_same_table(self):
+        spec = importlib.util.spec_from_file_location("apply_setup", SCRIPTS / "apply-setup.py")
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        self.assertEqual(setup.DEFAULT_TELEMETRY_RATES, t._FALLBACK_RATES)
+
+
+if __name__ == "__main__":
+    unittest.main()

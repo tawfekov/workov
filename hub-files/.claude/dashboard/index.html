@@ -5104,14 +5104,14 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       <!-- Telemetry -->
       <section id="tab-telemetry" class="tab-content" aria-labelledby="h-tele">
         <div class="z-pg"><div class="z-pg-in">
-          <div class="z-pg-h"><h1 id="h-tele">Telemetry</h1><p>All cost figures are estimates (~ est.) from the rates in the config.</p><span class="z-sp"></span>
+          <div class="z-pg-h"><h1 id="h-tele">Telemetry</h1><p>All cost figures are estimates (~ est.) at API list prices, not your bill.</p><span class="z-sp"></span>
             <label class="z-muted" for="telemetry-window">Window</label>
             <select id="telemetry-window" class="z-sel2"><option value="run">This run</option><option value="today">Today</option><option value="all" selected>All time</option></select>
             <button type="button" class="z-btn" id="reset-telemetry-btn">Reset baseline</button></div>
           <p id="telemetry-window-note" class="z-muted" style="margin:0 0 10px"></p>
           <div class="z-tiles">
             <div class="z-tile"><span>Total tokens</span><b id="stat-total-tokens">0</b><small id="stat-cache-hit">0% Cache Hit Rate</small></div>
-            <div class="z-tile"><span>Estimated cost</span><b id="stat-total-cost">$0.00</b><small>~ est. at configured rates</small></div>
+            <div class="z-tile"><span>Estimated cost</span><b id="stat-total-cost">$0.00</b><small>~ est. at API list prices</small></div>
             <div class="z-tile"><span>Cache savings</span><b id="stat-cache-savings">$0.00</b><small>Saved via prompt caching (~ est.)</small></div>
             <div class="z-tile"><span>Sessions</span><b id="stat-sessions">0</b><small id="stat-harness-info">Claude + OpenCode + Codex</small></div>
           </div>

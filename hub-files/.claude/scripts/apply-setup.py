@@ -260,9 +260,21 @@ ENV_PREFIX = "WORKER_FLEET_"
 # matched as substrings of the model name; unmatched models get the cheapest
 # rate and are flagged `rate: unknown`. All resulting costs are estimates.
 DEFAULT_TELEMETRY_RATES = {
-    "opus": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    # Claude, from https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-28). A newer model needs its own line here.
+    "fable": {"in": 10.0, "out": 50.0, "cache": 1.0},
+    "fable-5-1": {"in": 10.0, "out": 50.0, "cache": 0.25},
+    "fable-5-2": {"in": 8.0, "out": 40.0, "cache": 0.2},
+    "opus": {"in": 5.0, "out": 25.0, "cache": 0.5},
+    "opus-4-1": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    "opus-4-2025": {"in": 15.0, "out": 75.0, "cache": 1.5},
+    "opus-5-5": {"in": 4.0, "out": 20.0, "cache": 0.2},
+    "opus-5-6": {"in": 4.0, "out": 20.0, "cache": 0.2},
     "sonnet": {"in": 3.0, "out": 15.0, "cache": 0.3},
-    "haiku": {"in": 0.8, "out": 4.0, "cache": 0.08},
+    "sonnet-5": {"in": 2.0, "out": 10.0, "cache": 0.2},
+    "sonnet-5-5": {"in": 2.0, "out": 10.0, "cache": 0.1},
+    "sonnet-5-6": {"in": 2.0, "out": 10.0, "cache": 0.1},
+    "haiku": {"in": 1.0, "out": 5.0, "cache": 0.1},
+    "haiku-5-5": {"in": 0.1, "out": 0.5, "cache": 0.01, "long": {"in": 0.5, "out": 2.5, "cache": 0.05}},
     "gpt-5": {"in": 5.0, "out": 20.0, "cache": 1.25},
     "o3": {"in": 10.0, "out": 40.0, "cache": 2.5},
     "gpt-4.1-mini": {"in": 0.15, "out": 0.6, "cache": 0.075},
