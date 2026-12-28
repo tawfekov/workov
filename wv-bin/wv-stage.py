@@ -27,12 +27,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATUSES = ("specifying", "draft", "designing", "todo", "ready", "in-progress", "in-review", "delivering", "blocked", "done", "failed", "budget-exceeded")
+STATUSES = ("specifying", "draft", "designing", "todo", "ready", "in-progress", "in-review", "awaiting-merge", "delivering", "blocked", "done", "failed", "budget-exceeded")
 NEED = ("blocked", "failed", "budget-exceeded")
 STAGES = ("draft", "plan", "design", "todo", "building", "review", "deliver", "done")
 STAGE_NAME = {"draft": "Draft", "plan": "Plan", "design": "Design", "todo": "Todo", "building": "Building", "review": "Review", "deliver": "Deliver", "done": "Done"}
 OF_STATUS = {"draft": "draft", "specifying": "plan", "designing": "design", "todo": "todo", "ready": "todo", "in-progress": "building",
-             "in-review": "review", "delivering": "deliver", "done": "done"}
+             "in-review": "review", "awaiting-merge": "deliver", "delivering": "deliver", "done": "done"}
 ENTRY_STATUS = {"plan": "specifying", "design": "designing", "todo": "todo", "building": "ready", "review": "in-review", "deliver": "delivering", "draft": "draft"}
 _LOCK = threading.RLock()
 

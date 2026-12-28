@@ -1424,6 +1424,12 @@
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
+      .worker-attn {
+        color: var(--lamp-attn);
+      }
+      .worker-link {
+        color: var(--lamp-info);
+      }
       .worker-note.open {
         display: block;
       }
@@ -2242,6 +2248,11 @@
       }
       #drawer-action-container .primary {
         flex: 1;
+      }
+      .merge-summary {
+        flex-basis: 100%;
+        display: grid;
+        gap: 2px;
       }
       .prio-label {
         font: 650 var(--fs-label)/1 var(--font-ui);
@@ -5040,6 +5051,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               </div>
             </details>
             <div id="matrix-grid" class="matrix-grid"><div class="sk-lines sk-tall" role="status" aria-label="Loading"></div></div>
+            <div
+              id="other-worktrees-note"
+              class="note-s"
+              style="display: none; margin-top: 8px"
+            ></div>
             <div id="completed-wrap" style="display: none">
               <div id="failed-grid" class="matrix-grid" style="display: none"></div>
               <button
@@ -5762,6 +5778,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         'ready',
         'in-progress',
         'in-review',
+        'awaiting-merge',
         'delivering',
         'blocked',
         'failed',
@@ -5778,6 +5795,12 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         ready: { lamp: 'ready', lit: false, label: 'READY', name: 'Ready' },
         'in-progress': { lamp: 'run', lit: true, label: 'IN PROGRESS', name: 'In Progress' },
         'in-review': { lamp: 'info', lit: true, label: 'IN REVIEW', name: 'In Review' },
+        'awaiting-merge': {
+          lamp: 'attn',
+          lit: true,
+          label: 'AWAITING MERGE',
+          name: 'Awaiting merge',
+        },
         blocked: { lamp: 'attn', lit: true, label: 'BLOCKED', name: 'Blocked' },
         failed: { lamp: 'stop', lit: true, label: 'FAILED', name: 'Failed' },
         'budget-exceeded': {
@@ -6975,6 +6998,18 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       // Attach the sub-badge directly after `anchorSel` inside `card`.
       function attachPipelineBadge(card, ticketId, status, anchorSel) {
         const num = pipelineNum(ticketId);
+        const ms = mergeStateOf(ticketId);
+        if (ms) {
+          const anchorEl = card.querySelector(anchorSel);
+          if (anchorEl) {
+            const el = document.createElement('span');
+            el.className = 'pipeline-badge pipeline-merging';
+            el.dataset.ticket = num;
+            el.textContent = ms === 'merging' ? 'merging' : 'merge approved';
+            anchorEl.after(el);
+          }
+          return;
+        }
         const e = pipelineEntryFor(num, status);
         const anchor = e && card.querySelector(anchorSel);
         if (anchor) anchor.after(buildPipelineBadge(num, e));
@@ -7017,9 +7052,20 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         const m = (stateData && stateData.pendingIntents) || {};
         return m[ticketId] || '';
       }
+      // The server's mergeState of an awaiting-merge ticket: 'merging' (router ledger), 'approved' (intent queued), or ''.
+      // Any other ticket has no mergeState, so this is '' for it.
+      function mergeStateOf(ticketId) {
+        const t = ticketById(ticketId);
+        return (t && t.mergeState) || '';
+      }
       function pendingWord(intent) {
         return (
-          { pause_ticket: 'pause', resume_ticket: 'resume', stop_worker: 'stop' }[intent] || ''
+          {
+            pause_ticket: 'pause',
+            resume_ticket: 'resume',
+            stop_worker: 'stop',
+            approve_merge: 'approve merge',
+          }[intent] || ''
         );
       }
 
@@ -7028,7 +7074,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         const rows = [];
         if (!stateData) return rows;
         const workers = (stateData.workers || []).filter((w) => !w.superseded);
-        const worktrees = (stateData.worktrees || []).filter((wt) => !wt.isMain && !wt.bare);
+        // Only workov worktrees (job/status.json or job/ticket.json) are agents;
+        // any other git worktree is counted in a muted line, never given a ticket number.
+        const worktrees = (stateData.worktrees || []).filter(
+          (wt) => !wt.isMain && !wt.bare && wt.isFleet === true,
+        );
         const mainWtPaths = (stateData.worktrees || [])
           .filter((wt) => wt.isMain)
           .map((wt) => wt.path);
@@ -7059,6 +7109,17 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           if (st === 'done') return 'completed';
           if (st === 'failed') return 'failed';
           return 'active';
+        }
+        // App mode: the tag kind comes from the hook; the link comes from the ledger and is passed on only when it is a safe scheme.
+        function workerKind(w) {
+          const k = String((w && ((w.hook && w.hook.kind) || w.kind)) || '').toLowerCase();
+          return k === 'session' ? 'Session' : k === 'subagent' ? 'Subagent' : '';
+        }
+        function workerLink(w) {
+          const l = w && w.link;
+          return typeof l === 'string' && (l.startsWith('claude://') || l.startsWith('https://'))
+            ? l
+            : '';
         }
 
         worktrees.forEach((wt) => {
@@ -7092,6 +7153,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             ageSec: match ? match.heartbeatAgeSec || 0 : null,
             note: (match && match.note) || '',
             budget: match ? match.budget : null,
+            kind: workerKind(match),
+            link: workerLink(match),
+            hook: (match && match.hook) || null,
+            hookAgeSec: match ? match.hookAgeSec : null,
           });
         });
 
@@ -7138,6 +7203,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             ageSec: w.heartbeatAgeSec || 0,
             note: w.note || '',
             budget: w.budget || null,
+            kind: workerKind(w),
+            link: workerLink(w),
+            hook: w.hook || null,
+            hookAgeSec: w.hookAgeSec,
           });
         });
         return rows;
@@ -7307,12 +7376,17 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         'in-progress': 'building',
         'in-review': 'review',
         delivering: 'deliver',
+        'awaiting-merge': 'deliver',
         blocked: 'building',
         failed: 'building',
         'budget-exceeded': 'building',
         done: 'done',
       };
-      const NEED_STATUS = ['blocked', 'failed', 'budget-exceeded'];
+      const NEED_STATUS = ['awaiting-merge', 'blocked', 'failed', 'budget-exceeded'];
+      // A ticket needs the owner unless it is an awaiting-merge ticket already approved or merging (same rule as the Needs you strip).
+      function needsOwner(status, id) {
+        return NEED_STATUS.includes(status) && !mergeStateOf(id);
+      }
       // The card's own wording and symbol per status (the lamp comes from STATUS_LAMP).
       const CARD_STATUS_WORD = {
         specifying: 'Planning',
@@ -7323,11 +7397,17 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         'in-progress': 'Building',
         'in-review': 'In review',
         delivering: 'Delivering',
+        'awaiting-merge': 'Awaiting merge',
         blocked: 'Blocked',
         failed: 'Failed',
         'budget-exceeded': 'Over budget',
       };
-      const CARD_STATUS_SYM = { blocked: 'ask', failed: 'fail', 'budget-exceeded': 'cap' };
+      const CARD_STATUS_SYM = {
+        'awaiting-merge': 'ask',
+        blocked: 'ask',
+        failed: 'fail',
+        'budget-exceeded': 'cap',
+      };
       const DONE_GROUPS = ['today', 'yesterday', 'earlier'];
       const DONE_GROUP_NAME = { today: 'Today', yesterday: 'Yesterday', earlier: 'Earlier' };
       const stageLampNow = {}; // stage -> [lamp, lit] of the last render: the header and the station show the same lamp
@@ -7450,10 +7530,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           deps: Array.isArray(ticket.deps) ? ticket.deps.slice() : [],
           paused: serverPaused(ticket.id),
           pending: pendingWord(pendingIntent(ticket.id)),
+          mergeState: mergeStateOf(ticket.id),
           pr: findPrUrl(ticket.id) || ticket.prUrl || '',
           stage: ticket.stage || null,
           writer: ticket.writer || '',
-          needsYou: !!ticket.needsYou || NEED_STATUS.indexOf(status) >= 0 || ticket.writer === 'needs you', // wv-writer-need
+          needsYou: !!ticket.needsYou || needsOwner(status, ticket.id) || ticket.writer === 'needs you', // wv-writer-need
           ask: ticket.ask || null,
           waits: Array.isArray(ticket.waits) ? ticket.waits.slice() : [],
           actions: Array.isArray(ticket.actions) ? ticket.actions : [],
@@ -7473,7 +7554,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
       // The status element of a card: a lamp, a symbol on the three states that need the user, and the word.
+      function mergeLabel(state) {
+        return state === 'merging' ? 'Merging' : 'Merge approved';
+      }
       function buildCardStatus(status, d) {
+        if (d && d.mergeState) return h('span', { class: 'card-status run', text: mergeLabel(d.mergeState) });
         const key = status === '' ? 'draft' : status;
         const known = !!(STATUS_LAMP[key] && CARD_STATUS_WORD[key]);
         const lamp = known ? STATUS_LAMP[key].lamp : 'off';
@@ -7622,10 +7707,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
       // Order inside a stage (FR-3): a part rank, then priority, then board order (the order of tickets[]).
-      function stagePart(stage, status) {
+      function stagePart(stage, status, id) {
         if (stage === 'plan') return status === 'specifying' ? 1 : 0;
         if (stage === 'building')
-          return NEED_STATUS.includes(status) ? 0 : status === 'in-progress' ? 1 : 2;
+          return needsOwner(status, id) ? 0 : status === 'in-progress' ? 1 : 2;
         return 0;
       }
       // Which Done group a done time falls in: local days, from the clock at this render.
@@ -7808,7 +7893,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (d.status === 'failed') return 'fail';
         if (d.needsYou || d.status === 'blocked') return 'att';
         if (d.status === 'in-progress') return 'run';
-        if (d.status === 'delivering') return 'deliv';
+        if (d.status === 'delivering' || d.status === 'awaiting-merge') return 'deliv';
         if (d.status === 'in-review') return 'rev';
         if (d.status === 'ready' || d.status === 'todo') return d.waits && d.waits.length ? 'wait' : 'ready';
         if (d.status === 'specifying' || d.status === 'designing') return 'plan';
@@ -7817,6 +7902,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       function zCtx(d, s) {
         const cut = (x, n) => (x.length > n ? x.slice(0, n - 1) + '\u2026' : x);
         if (s === 'perm') return d.permReq ? 'Waiting for permission: ' + cut(String(d.permReq.action || 'a command'), 60) : 'Waiting for permission';
+        if (d.status === 'awaiting-merge' && (s === 'att' || s === 'deliv')) return d.mergeState ? mergeLabel(d.mergeState) : 'Ready to merge: waits for your approval';
         if (s === 'att') return d.ask && d.ask.text ? cut(String(d.ask.text), 90) : 'Waiting for your answer';
         if (s === 'fail') return 'Failed' + (d.attempt ? ' \u00b7 ' + d.attempt : '');
         if (s === 'budget') return d.spend ? d.spend.text : 'Spend is over the cap';
@@ -9494,6 +9580,19 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             });
           }
         });
+        tickets.forEach((t) => {
+          const num = pipelineNum(t.id);
+          if (String(t.status || '').toLowerCase() === 'awaiting-merge' && !used.has(num)) {
+            used.add(num);
+            if (mergeStateOf(t.id)) return; // approved or merging: nothing left for the owner
+            rows.push({
+              kind: 'awaiting-merge',
+              ticket: t.id,
+              title: t.title || '',
+              text: 'Ticket ' + t.id + ' is ready to merge',
+            });
+          }
+        });
         agentRows
           .filter((r) => r.isStalled && r.cls === 'active')
           .forEach((r) => {
@@ -9522,6 +9621,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         'worker-dead': { label: 'Worker dead', tone: 'stop', lamp: 'stop' },
         failed: { label: 'Failed', tone: 'stop', lamp: 'stop' },
         'over-budget': { label: 'Over budget', tone: 'stop', lamp: 'stop' },
+        'awaiting-merge': { label: 'Ready to merge', tone: 'attn', lamp: 'attn' },
         stalled: { label: 'Stalled', tone: 'attn', lamp: 'attn' },
         drafts: { label: 'Drafts', tone: 'info', lamp: 'ready' },
       };
@@ -9601,7 +9701,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               : r.note || 'The worker is waiting for your answer.'
             : r.kind === 'worker-dead'
               ? (r.note ? r.note + ' ' : '') + 'Re-dispatch pending.'
-              : '';
+              : r.kind === 'awaiting-merge'
+                ? r.text
+                : '';
         const acts = [];
         if (r.kind === 'worker-dead')
           acts.push(
@@ -9815,6 +9917,48 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             );
           }
         }
+        if (r.kind || r.link) {
+          kids.push(
+            h(
+              'div',
+              { class: 'worker-metric worker-app' },
+              r.kind ? h('span', { class: 'plate quiet worker-kind', text: r.kind }) : null,
+              r.link
+                ? h('a', {
+                    class: 'worker-link',
+                    href: r.link,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    text: 'Open in Claude',
+                  })
+                : null,
+            ),
+          );
+        }
+        if (r.hook) {
+          kids.push(
+            h('div', {
+              class: 'worker-note worker-last',
+              'data-hook-age': r.key,
+              text: hookLastText(r),
+            }),
+          );
+          const done = (Array.isArray(r.hook.subagentsDone) ? r.hook.subagentsDone : [])
+            .map((x) => ({ tester: 'Tester done', reviewer: 'Reviewer done' })[x])
+            .filter(Boolean);
+          if (done.length)
+            kids.push(
+              h('div', { class: 'worker-note worker-subagents', text: done.join(' \u00b7 ') }),
+            );
+          if (r.hook.state === 'needs-attention' && r.cls === 'active' && !r.isDead) {
+            kids.push(
+              h('div', {
+                class: 'worker-note worker-attn',
+                text: 'Needs attention: ' + (r.hook.attention || ''),
+              }),
+            );
+          }
+        }
         const b = burnEl(r.budget);
         if (b) kids.push(b);
         if (r.isDead)
@@ -9834,6 +9978,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         );
         return card;
       }
+      function hookLastText(r) {
+        const hookAge = typeof r.hookAgeSec === 'number' ? shortAge(r.hookAgeSec) : '';
+        return 'Last: ' + (r.hook.lastTool || 'activity') + (hookAge ? ' \u00b7 ' + hookAge : '');
+      }
 
       function ageText(r) {
         if (r.ageSec == null) return '';
@@ -9849,8 +9997,18 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (window.wvAttachModels) window.wvAttachModels(rows);
         const parts = { active: [], completed: [], failed: [] };
         rows.forEach((r) => parts[r.cls].push(r));
+        // The ages and the hook's own timestamps change on every poll; the ages tick in place below and never rebuild a card.
         const sigOf = (list) =>
-          JSON.stringify(list.map((r) => Object.assign({}, r, { ageSec: null })));
+          JSON.stringify(
+            list.map((r) =>
+              Object.assign({}, r, {
+                ageSec: null,
+                hookAgeSec: null,
+                hook:
+                  r.hook && Object.assign({}, r.hook, { updatedAt: null, lastActivityAt: null }),
+              }),
+            ),
+          );
         const matrix = $('#matrix-grid'),
           completedGrid = $('#completed-grid'),
           failedGrid = $('#failed-grid');
@@ -9887,8 +10045,12 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         }
         // Ages tick in place; no node is replaced.
         rows.forEach((r) => {
-          const sel = '.age[data-age="' + String(r.key).replace(/"/g, '\\"') + '"]';
-          $$(sel).forEach((el) => {
+          const key = String(r.key).replace(/"/g, '\\"');
+          if (r.hook)
+            $$('.worker-last[data-hook-age="' + key + '"]').forEach((el) =>
+              setText(el, hookLastText(r)),
+            );
+          $$('.age[data-age="' + key + '"]').forEach((el) => {
             const base =
               el.getAttribute('data-base') != null ? el.getAttribute('data-base') : el.textContent;
             if (el.getAttribute('data-base') == null) el.setAttribute('data-base', base);
@@ -9898,6 +10060,19 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         });
 
         setText($('#active-worker-count'), `${parts.active.length} Active`);
+        const others = (stateData.worktrees || []).filter(
+          (wt) => !wt.isMain && !wt.bare && wt.isFleet !== true,
+        ).length;
+        const otherEl = $('#other-worktrees-note');
+        setText(
+          otherEl,
+          others === 1
+            ? '1 other git worktree is not shown (not a workov worker).'
+            : others > 1
+              ? others + ' other git worktrees are not shown (not workov workers).'
+              : '',
+        );
+        otherEl.style.display = others > 0 ? '' : 'none';
         const wrap = $('#completed-wrap');
         const cc = parts.completed.length,
           fc = parts.failed.length;
@@ -10036,6 +10211,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         failed: { look: 'lit', sym: 'x', word: 'failed' },
         'budget-exceeded': { look: 'lit', sym: 'coin', word: 'over budget' },
         'in-review': { look: 'lit', sym: 'eye', word: 'in review' },
+        'awaiting-merge': { look: 'lit', sym: 'ask', word: 'awaiting merge' },
         specifying: { look: 'dashed', sym: 'pencil', word: 'being written' },
         draft: { look: 'dashed', sym: '', word: 'draft' },
         ready: { look: 'solid', sym: '', word: 'ready' },
@@ -10081,6 +10257,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             num: pipelineNum(t.id),
             title: t.title || '',
             status: st,
+            mergeState: t.mergeState,
             rank: t.prio === 'P0' ? 0 : t.prio === 'P2' ? 2 : 1,
             idx: i,
             foreign: !!t.wvProject,
@@ -10159,6 +10336,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           .filter(
             (t) =>
               t.status === 'in-progress' ||
+              t.status === 'awaiting-merge' ||
               t.status === 'blocked' ||
               t.status === 'failed' ||
               t.status === 'budget-exceeded',
@@ -10240,7 +10418,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
       function ringWords(t, kind) {
-        return RING_LOOK[t.status].word + (kind ? RING_NEED_WORDS[kind] || ', needs you' : '');
+        return (
+          (t.mergeState ? mergeLabel(t.mergeState) : RING_LOOK[t.status].word) +
+          (kind ? RING_NEED_WORDS[kind] || ', needs you' : '')
+        );
       }
 
       // A node (waiting ring) or a lit segment (core): one <button>, outline and symbol per state (FR-8).
@@ -10252,7 +10433,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           'data-ring': slot ? 'slot' : 'node',
           'data-ticket': t.id,
           'data-status': t.status,
-          'data-lamp': STATUS_LAMP[t.status].lamp,
+          'data-lamp': t.mergeState ? 'run' : STATUS_LAMP[t.status].lamp,
           'data-look': lk.look,
           'aria-label':
             (slot ? 'Slot ' + slot + ', ticket ' + t.id : 'Ticket ' + t.id) + ', ' + words,
@@ -10264,7 +10445,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           el.setAttribute('data-needs', '1');
           el.append(h('span', { class: 'ring-halo', 'aria-hidden': 'true' }));
         }
-        if (lk.sym) el.append(icon(lk.sym));
+        if (lk.sym && !t.mergeState) el.append(icon(lk.sym));
         return el;
       }
 
@@ -10501,8 +10682,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           m.M,
           m.fleet,
           m.n,
-          m.slots.map((t) => t && [t.id, t.status, t.title, m.kind.get(t.id)]),
-          m.singles.map((t) => [t.id, t.status, t.title, m.kind.get(t.id)]),
+          m.slots.map((t) => t && [t.id, t.status, t.title, t.mergeState, m.kind.get(t.id)]),
+          m.singles.map((t) => [t.id, t.status, t.title, t.mergeState, m.kind.get(t.id)]),
           m.groups,
           m.done.slice(0, RING_TICK_MAX).map((t) => [t.id, t.title]),
           m.done.length,
@@ -10707,7 +10888,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       function graphBandOf(status) {
         const s = String(status || '').toLowerCase();
         if (isStopStatus(s)) return 'stopped';
-        if (s === 'in-progress' || s === 'in-review') return 'flight';
+        if (s === 'in-progress' || s === 'in-review' || s === 'awaiting-merge') return 'flight';
         if (s === 'ready') return 'ready';
         if (s === 'done') return 'done';
         return 'draft';
@@ -11629,12 +11810,28 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         const box = document.getElementById('drawer-stage-container');
         if (!box) return;
         const t = ticketById(id);
-        const sig = t ? JSON.stringify([t.id, t.status, t.actions, t.stageState, t.ask && t.ask.text, t.waits]) : '';
+        const sig = t ? JSON.stringify([t.id, t.status, t.actions, t.stageState, t.ask && t.ask.text, t.waits, t.merge, t.mergeState, isAuthed()]) : '';
         if (box.dataset.sig === sig) return;
         box.dataset.sig = sig;
         box.textContent = '';
         const row = t ? buildStageActions(t) : null;
         if (row) box.append(row);
+        if (t && String(t.status || '').toLowerCase() === 'awaiting-merge') {
+          const target = t.merge && t.merge.target;
+          box.append(
+            buildMergeSummary(t.merge),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn primary',
+                disabled: !isAuthed() || !target || !!t.mergeState,
+                onclick: () => approveMerge(id, target),
+              },
+              t.mergeState === 'approved' ? 'Merge approved, waiting for the router' : t.mergeState === 'merging' ? 'Merging…' : 'Approve merge',
+            ),
+          );
+        }
       }
 
       function syncDrawerFromState() {
@@ -11644,7 +11841,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (t) {
           setText($('#drawer-title'), t.title || currentTicket);
           const st = String(t.status || '').toLowerCase();
-          const sl = STATUS_LAMP[st] || STATUS_LAMP['draft'];
+          const sl = t.mergeState
+            ? { label: mergeLabel(t.mergeState), lamp: 'run' }
+            : STATUS_LAMP[st] || STATUS_LAMP['draft'];
           setText($('#drawer-status'), st === 'specifying' && t.writer === 'waiting for a writer' ? 'PRE-PLAN' : st === 'designing' && !(t.stageState && t.stageState.design) ? 'PRE-DESIGN' : sl.label);
           setClass(
             $('#drawer-status'),
@@ -11706,7 +11905,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (s === 'plan') return 1;
         if (s === 'ready' || s === 'wait') return 2;
         if (s === 'rev' || s === 'deliv') return 4;
-        if (d.status === 'in-review' || d.status === 'delivering') return 4;
+        if (d.status === 'in-review' || d.status === 'awaiting-merge' || d.status === 'delivering') return 4;
         return 3;
       }
       function zDrawerSync() {
@@ -11745,6 +11944,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         setText(document.getElementById('z-dr-bt'), need ? 'Question for you' : b[0]);
         let txt = need ? '' : b[1] || zCtx(d, s);
         if (!need && (s === 'fail' || s === 'budget' || s === 'run' || s === 'wait' || s === 'plan')) txt = zCtx(d, s);
+        if (!need && d.status === 'awaiting-merge') txt = zCtx(d, s);
         if (!need && s === 'rev') txt = d.pr ? 'Pull request is open and waiting for your review.' : 'Being reviewed.';
         setText(document.getElementById('z-dr-bx'), txt);
         const slug = document.getElementById('z-dr-chat');
@@ -12309,7 +12509,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         return d.stage && STAGES.indexOf(d.stage) >= 0 ? d.stage : STAGE_OF_STATUS[d.status] || 'draft';
       }
       function stagePart2(stage, d) {
-        return d.needsYou ? 0 : 1 + stagePart(stage, d.status);
+        return d.needsYou ? 0 : 1 + stagePart(stage, d.status, d.id);
       }
       function stageAskCount() {
         return ((stateData && stateData.tickets) || []).filter(
@@ -12730,6 +12930,53 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         btn.textContent = '';
         btn.append(icon(iconName), text);
       }
+      function buildMergeSummary(merge) {
+        if (!merge || typeof merge !== 'object' || merge.resultsMissing) {
+          const note = 'Verified results unavailable. Ask the router to verify this ticket again.';
+          const stat =
+            merge && typeof merge === 'object' && merge.diffStat
+              ? [h('div', null, String(merge.diffStat))]
+              : [];
+          return h('div', { class: 'merge-summary note-s' }, [h('div', null, note)].concat(stat));
+        }
+        const auto = merge.automated || {};
+        const lines = [
+          ['Build', 'build'],
+          ['Lint', 'lint'],
+          ['Test', 'test'],
+          ['Typecheck', 'typecheck'],
+        ].map(([label, key]) => h('div', null, label + ' ' + String(auto[key] || 'SKIP')));
+        lines.push(
+          h('div', null, 'Checks ' + (merge.checksPassed || 0) + '/' + (merge.checksTotal || 0)),
+        );
+        lines.push(h('div', null, 'Reviewer ' + String(merge.reviewer || '')));
+        if (merge.diffStat) lines.push(h('div', null, String(merge.diffStat)));
+        const target = merge.target;
+        lines.push(
+          h(
+            'div',
+            null,
+            target
+              ? target.branch + ' · ' + target.commit.slice(0, 12) + ' · attempt ' + target.attempt
+              : 'No verified local merge target. Ask the router to verify again.',
+          ),
+        );
+        return h('div', { class: 'merge-summary note-s' }, lines);
+      }
+
+      async function approveMerge(ticketId, target) {
+        if (!target) return;
+        const ok = await confirmDialog(
+          'Merge ticket ' +
+            ticketId +
+            ' at ' +
+            target.commit.slice(0, 12) +
+            ' into main? Nothing is pushed.',
+          { confirmLabel: 'Approve merge' },
+        );
+        if (!ok) return;
+        await postControlAction(ticketId, 'approve_merge', target);
+      }
 
       function renderActionRow(ticketId) {
         const box = $('#drawer-action-container');
@@ -12877,7 +13124,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (!['done', 'draft', 'todo', 'specifying', 'designing'].includes(st)) box.append(stopBtn);
       }
 
-      async function postControlAction(ticketId, action) {
+      async function postControlAction(ticketId, action, target) {
         const labels = {
           pause_ticket: 'pause',
           resume_ticket: 'resume',
@@ -12888,11 +13135,14 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           const res = await fetch('/api/action', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify({ action: action, ticket: ticketId }),
+            body: JSON.stringify({ action, ticket: ticketId, target }),
           });
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
-            const msg = `Queued ${labels[action] || action} for ${ticketId}. The router runs it on its next cycle.`;
+            const msg =
+              action === 'approve_merge'
+                ? 'Approval queued. Resume the router if it is not running.'
+                : `Queued ${labels[action] || action} for ${ticketId}. The router runs it on its next cycle.`;
             showToast(msg);
             announce(msg);
             await loadAllData();
@@ -17008,8 +17258,8 @@ window.wvMarkdown = function (text, into) {
           }
           if (!box) return;
           var timer = null;
-          var ORDER = ['blocked', 'failed', 'in-review', 'delivering', 'in-progress', 'ready', 'todo', 'designing', 'specifying', 'draft', 'budget-exceeded', 'done'];
-          var LABEL = { blocked: 'Needs you', failed: 'Failed', 'in-review': 'In review', 'in-progress': 'Building', ready: 'Queued', todo: 'Todo', designing: 'Design', delivering: 'Delivering', specifying: 'Planning', draft: 'Draft', 'budget-exceeded': 'Over budget', done: 'Done' };
+          var ORDER = ['blocked', 'failed', 'awaiting-merge', 'in-review', 'delivering', 'in-progress', 'ready', 'todo', 'designing', 'specifying', 'draft', 'budget-exceeded', 'done'];
+          var LABEL = { blocked: 'Needs you', 'awaiting-merge': 'Awaiting merge', failed: 'Failed', 'in-review': 'In review', 'in-progress': 'Building', ready: 'Queued', todo: 'Todo', designing: 'Design', delivering: 'Delivering', specifying: 'Planning', draft: 'Draft', 'budget-exceeded': 'Over budget', done: 'Done' };
           function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
           function token() { try { return localStorage.getItem('worker_fleet_token') || ''; } catch (e) { return ''; } }
           function link(p, t) {
@@ -17276,11 +17526,11 @@ window.wvMarkdown = function (text, into) {
         window.wvProjectList = (d.projects || []).map(function (p) { return { name: p.name, group: p.group || '', root: p.root || '', count: (p.tickets || []).length }; });
         (d.projects || []).forEach(function (p) {
           p.tickets.forEach(function (t) {
-            next.push({ id: pre(p.name) + '-' + t.id, title: t.title, status: t.status, mode: t.mode || 'solo', prio: t.prio || 'P1', runs: 'alongside', deps: (t.deps || []).map(function (d) { return pre(p.name) + '-' + d; }), dependents: [], doneAt: t.doneAt || null, wvProject: p.name, awaiting: !!t.awaiting, wvRaw: t.id, stage: t.stage, actions: t.actions, stageState: t.stageState, ask: t.ask, needsYou: t.needsYou, paused: t.paused, prUrl: t.prUrl, waits: t.waits, running: !!t.running, writer: t.writer || '', port: t.port, question: t.question || '', answer: t.answer || null });
+            next.push({ id: pre(p.name) + '-' + t.id, title: t.title, status: t.status, mode: t.mode || 'solo', prio: t.prio || 'P1', runs: 'alongside', deps: (t.deps || []).map(function (d) { return pre(p.name) + '-' + d; }), dependents: [], doneAt: t.doneAt || null, wvProject: p.name, awaiting: !!t.awaiting, wvRaw: t.id, stage: t.stage, actions: t.actions, stageState: t.stageState, ask: t.ask, needsYou: t.needsYou, paused: t.paused, prUrl: t.prUrl, waits: t.waits, running: !!t.running, writer: t.writer || '', port: t.port, question: t.question || '', answer: t.answer || null, merge: t.merge || null, mergeState: t.mergeState || '' });
           });
         });
         var byId = {}; next.forEach(function (t) { byId[t.id] = t; }); next.forEach(function (t) { t.deps.forEach(function (d) { if (byId[d]) byId[d].dependents.push(t.id); }); });
-        var sig = JSON.stringify([names, next.map(function (t) { return [t.id, t.status, t.title]; })]);
+        var sig = JSON.stringify([names, next.map(function (t) { return [t.id, t.status, t.title, t.merge, t.mergeState]; })]);
         foreign = next; window.wvProjectsLoaded = true; window.wvProjectsErr = false; fill();
         if (window.zBoardRefresh) window.zBoardRefresh();
         if (sig !== last) { last = sig; redraw(); }
@@ -17374,7 +17624,7 @@ window.wvMarkdown = function (text, into) {
   document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('.tab-btn') && !office()) S.tick(); }, true);
 
   // what changed on the board: every project's tickets, polled gently
-  var STAGE = { specifying: 'plan', draft: 'draft', designing: 'design', todo: 'todo', ready: 'todo', 'in-progress': 'building', 'in-review': 'review', delivering: 'deliver', done: 'done' };
+  var STAGE = { specifying: 'plan', draft: 'draft', designing: 'design', todo: 'todo', ready: 'todo', 'in-progress': 'building', 'in-review': 'review', 'awaiting-merge': 'deliver', delivering: 'deliver', done: 'done' };
   var NEED = { blocked: 1, failed: 1, 'budget-exceeded': 1 }, prev = null;
   function headers() { var t = new URLSearchParams(location.search).get('token'); return t ? { Authorization: 'Bearer ' + t } : {}; }
   function poll() {

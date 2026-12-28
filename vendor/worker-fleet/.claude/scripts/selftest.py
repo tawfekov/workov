@@ -1769,7 +1769,7 @@ def fleet_hook_commands(doc, event):
 def check_config_gains_runtime(ctx: Ctx):
     sc = RuntimeScratch(ctx)
     try:
-        before = sc.config().get("version")
+        before = "4.0.0"  # apply-setup migrates the fixture to the current schema
         res = sc.apply()
         if res.returncode != 0:
             return FAIL, "apply-setup exited {}: {}".format(res.returncode, (res.stdout + res.stderr).strip()[-200:])

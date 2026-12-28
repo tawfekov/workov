@@ -52,8 +52,8 @@
 #   * Ticket 061 liveness gates: every candidate is listed, and one that may
 #     still be in use is kept ("action": "keep" with a reason), never
 #     salvaged, unlocked or removed: an unparseable, fresh, "done" or
-#     "blocked" heartbeat; a ticket that is done, in-review or blocked on the
-#     board; a worktree locked by a live process or by hand; no way to list
+#     "blocked" heartbeat; a ticket that is done, in-review, awaiting-merge or
+#     blocked on the board; a worktree locked by a live process or by hand; no way to list
 #     processes (no /proc, no lsof); a live process whose cwd is inside it.
 #     A Claude Code lock whose process is gone is released before the removal.
 #     --reap-completed keeps a worktree with a live process inside as well.
@@ -1019,6 +1019,9 @@ def main():
     except Exception:
         pass
 
+    sys.path.insert(0, str(repo_root / ".claude/scripts"))
+    from worker_activity import read_hook, stall_window
+
     def heartbeat(wt):
         """Heartbeat facts from a worktree's job/status.json (ticket 061 FR-6).
 
@@ -1396,8 +1399,12 @@ def main():
         age = hb["age"]
         if age is None:
             return "cannot read the heartbeat file's modification time", None
-        if age <= threshold_sec:
+        hook = read_hook(wt / "job/status.json", hb["raw_ticket"])
+        idle, limit = stall_window(hook, now.timestamp(), age, threshold_sec)
+        if age <= threshold_sec:  # Never reap a recently written status file.
             return "heartbeat is fresh (%ds <= %ds)" % (age, threshold_sec), None
+        if idle <= limit:
+            return "heartbeat is fresh (hook activity %ds <= %ds)" % (idle, limit), None
         if hb["phase"] == "done":
             return ("heartbeat phase is 'done': the worker finished and its branch waits for verification "
                     "or merge (completed worktrees are reaped only by --reap-completed)"), None
@@ -1405,7 +1412,7 @@ def main():
             return "heartbeat phase is 'blocked': the worker waits for a user decision", None
         m = re.match(r"^(\d{3})(?:-|$)", hb["raw_ticket"])
         status = board.get(m.group(1)) if m else None
-        if status in ("done", "in-review"):
+        if status in ("done", "in-review", "awaiting-merge"):
             return ("ticket %s is '%s' on specs/tickets/BOARD.md: completed worktrees are reaped only "
                     "by --reap-completed" % (m.group(1), status)), None
         if status == "blocked":
@@ -2140,9 +2147,10 @@ def main():
     except Exception as e:
         anomalies.append("git worktree list failed: %s" % e)
 
+    sys.path.insert(0, str(repo_root / ".claude/scripts"))
+    from worker_activity import read_hook, stall_window
+
     # 2. Worker status files: heartbeat age, stall detection, ticket id.
-    #    Same file set as before: .claude/worktrees/*/job/status.json,
-    #    job/status-*.json, job/status.json.
     status_files = []
     candidate_paths = []
     for pattern in (
@@ -2152,9 +2160,29 @@ def main():
     ):
         candidate_paths.extend(sorted(glob.glob(str(repo_root / pattern))))
 
+    # Desktop sessions can live outside .claude/worktrees. Observe registered,
+    # marked workers only. This does not extend the scope of --reap.
+    common_dir = _common_dir()
+    for location in sorted(_registered_realpaths() or ()):
+        wt = Path(location)
+        job = wt / "job"
+        status = job / "status.json"
+        marker = job / "ticket.json"
+        if wt == repo_root or str(status) in candidate_paths or not marker.is_file():
+            continue
+        if (job.is_symlink() or status.is_symlink() or marker.is_symlink()
+                or not status.is_file() or not _trusted_worktree(common_dir, wt)):
+            continue
+        try:
+            session = json.loads(marker.read_text(encoding="utf-8"))
+            if isinstance(session, dict) and Path(session["main"]).resolve() == repo_root:
+                candidate_paths.append(str(status))
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
+
     # Finished or waiting work is not a stall (ticket 061 FR-7): a heartbeat whose
-    # phase is done, failed or blocked, or whose ticket is done, in-review or
-    # blocked on the board, is reported with a NOTE instead of a WARNING.
+    # phase is done, failed or blocked, or whose ticket is done, in-review,
+    # awaiting-merge or blocked on the board, is reported with a NOTE instead of a WARNING.
     board = _board_statuses()
 
     stalls = []
@@ -2182,7 +2210,8 @@ def main():
         if ticket and not SAFE_TICKET.match(ticket):
             anomalies.append("status file %s has an unparseable ticket field" % rel)
             ticket = ""
-        stalled = age > threshold_sec
+        age, limit = stall_window(read_hook(f, ticket), now_ts, age, threshold_sec)
+        stalled = age > limit
         why = ""
         if stalled:
             phase = str(data.get("phase") or "").strip().lower()
@@ -2190,7 +2219,7 @@ def main():
             status = board.get(m.group(1)) if m else None
             if phase in ("done", "failed", "blocked"):
                 why = "heartbeat phase is '%s'" % phase
-            elif status in ("done", "in-review", "blocked"):
+            elif status in ("done", "in-review", "awaiting-merge", "blocked"):
                 why = "ticket %s is '%s' on the board" % (m.group(1), status)
             if why:
                 stalled = False
