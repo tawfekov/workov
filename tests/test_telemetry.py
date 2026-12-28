@@ -82,6 +82,12 @@ class Prices(Base):
         got = self.get()
         self.assertEqual((got["totalCost"], got["totalTokens"], got["unknownModels"]), (0, M, ["nvidia/nemotron"]))
 
+    def test_against_a_cap_a_model_without_a_price_counts_at_the_highest_one(self):
+        self.put(self.hub / "job" / "router-state.json", {"startedAt": iso(NOON - DAY), "budgetSince": {"028": iso(NOON - DAY)}})
+        self.claude(self.hub, model="nvidia/nemotron", i=M, gitBranch="feat/028-x")
+        got = self.get()
+        self.assertEqual((got["totalCost"], got["byTicket"]["028"]["cost"], got["byTicketBudget"]["028"]["cost"]), (0, 0, 15))
+
     def test_setup_writes_the_same_table(self):
         spec = importlib.util.spec_from_file_location("apply_setup", SCRIPTS / "apply-setup.py")
         setup = importlib.util.module_from_spec(spec)

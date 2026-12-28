@@ -31,7 +31,9 @@ owner's own entries in specs/worker-fleet.config.json `telemetry.rates` (USD per
 1M tokens, keys are matched as substrings of the model name, own entries first,
 then longest key first). A model that
 matches no key costs $0.00 and is reported with `"rate": "unknown"` in `byModel`
-(and listed in `unknownModels`); its tokens still count. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
+(and listed in `unknownModels`); its tokens still count. Against a USD cap
+(`byTicketBudget`) it counts at the highest price of each token category, so a
+cap errs on the side of stopping early. Costs a harness itself reports (OpenCode `cost`) are used verbatim.
 
 Attribution
 -----------
@@ -836,7 +838,8 @@ def _price(model: str, rates: dict):
     for key in sorted(rates, key=lambda k: (bool(rates[k].get("own")), len(k)), reverse=True):  # the owner's own prices first
         if key in m:
             return key, rates[key]
-    return "unknown", {"in": 0.0, "out": 0.0, "cache": 0.0}  # no price is known: another model's price would be made up
+    # No price is known. get_telemetry() shows such a model as $0.00, and counts it at these prices, the highest of each kind, only against a USD cap.
+    return "unknown", {kind: max(x[kind] for x in rates.values()) for kind in ("in", "out", "cache")}
 
 
 # --------------------------------------------------------------------------- #
@@ -1161,6 +1164,9 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
             cost = i * r["in"] + o * r["out"] + cr * r["cache"] + r["in"] * (
                 (cc - cc1h) * CACHE_WRITE_MULTIPLIER + cc1h * CACHE_WRITE_1H_MULTIPLIER)
             savings = max(0.0, (i + cr + cc) * r["in"] + o * r["out"] - cost)
+        cap_cost = cost
+        if rate_key == "unknown":
+            cost = savings = 0.0
         toks = i + o + cr + cc
 
         if in_tickets and rec["ticket"]:
@@ -1170,7 +1176,7 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         if in_budget:
             be = out["byTicketBudget"].setdefault(rec["ticket"], {"tokens": 0, "cost": 0.0})
             be["tokens"] += toks
-            be["cost"] += cost
+            be["cost"] += cap_cost
         if in_counted:
             ce = out["byTicketCounted"].setdefault(rec["ticket"], {"tokens": 0, "cost": 0.0})
             ce["tokens"] += toks

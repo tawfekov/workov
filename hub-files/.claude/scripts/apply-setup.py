@@ -257,8 +257,8 @@ ENV_PREFIX = "WORKER_FLEET_"
 # Default telemetry rate table (USD per 1M tokens). Written to
 # `telemetry.rates` in specs/worker-fleet.config.json (user-editable); the
 # telemetry module (.claude/scripts/telemetry.py) reads it from there. Keys are
-# matched as substrings of the model name; unmatched models get the cheapest
-# rate and are flagged `rate: unknown`. All resulting costs are estimates.
+# matched as substrings of the model name; unmatched models get the highest
+# price in each category and are flagged `rate: unknown`. All costs are estimates.
 DEFAULT_TELEMETRY_RATES = {
     # Claude, from https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-28). A newer model needs its own line here.
     "fable": {"in": 10.0, "out": 50.0, "cache": 1.0},
@@ -1008,6 +1008,15 @@ def main():
         metavar="TOPIC",
         help="Add/update the ntfy provider in notifications.providers (target TOPIC or full URL, subscribed to all events)",
     )
+    parser.add_argument(
+        "--rate",
+        dest="rates",
+        action="append",
+        default=[],
+        metavar="MODEL=IN/OUT[/CACHE]",
+        help="Set the price of a model in telemetry.rates (USD per 1M tokens, cache defaults to 10%% of IN); "
+        "repeatable, e.g. --rate gpt-6.2-sol=5/20. MODEL is matched as a substring of the model name",
+    )
     parser.add_argument("--regenerate-token", action="store_true", help="Force regenerate dashboard auth token")
     parser.add_argument(
         "--show-token",
@@ -1017,6 +1026,22 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # --rate MODEL=IN/OUT[/CACHE]: parsed and validated before anything is written.
+    custom_rates = {}
+    for raw in args.rates:
+        name, sep, prices = raw.partition("=")
+        name = name.strip().lower()
+        parts = prices.split("/") if sep else []
+        try:
+            nums = [float(x) for x in parts]
+        except ValueError:
+            nums = []
+        if not name or len(nums) not in (2, 3) or not all(0 < n < float("inf") for n in nums):
+            parser.error("--rate must look like MODEL=IN/OUT or MODEL=IN/OUT/CACHE with positive "
+                         "USD per 1M tokens (got %r)" % raw)
+        custom_rates[name] = {"in": nums[0], "out": nums[1],
+                              "cache": nums[2] if len(nums) == 3 else round(nums[0] * 0.1, 6)}
 
     # Budget caps must be positive and finite: zero would trip instantly and
     # negative/NaN/inf values are meaningless. Reject before anything is written.
@@ -1239,6 +1264,9 @@ def main():
     if isinstance(rates_conf, dict):
         for rate_key, rate_val in DEFAULT_TELEMETRY_RATES.items():
             rates_conf.setdefault(rate_key, dict(rate_val))
+        # --rate overrides exactly the keys it names, nothing else.
+        for rate_key, rate_val in custom_rates.items():
+            rates_conf[rate_key] = dict(rate_val)
 
     # Landing mode (ticket 022): "direct" (merge straight to main, the
     # default) or "pr" (push the branch and open a GitHub PR). Same pattern
@@ -1535,6 +1563,9 @@ def main():
         print(f"                       OpenCode: {cost_per_role_line(config, 'opencode')}")
     else:
         print(f" • Cost Rates:         {cost_per_role_line(config)}")
+    for rate_key, rate_val in custom_rates.items():
+        print(f" • Rate set:           {rate_key} ~${rate_val['in']:g}/~${rate_val['out']:g} "
+              f"(cache ~${rate_val['cache']:g}) per 1M tokens")
     print(
         "                       ~ est. only (never an invoice); USD per 1M tokens in/out, "
         "from telemetry.rates in specs/worker-fleet.config.json"
