@@ -19,7 +19,7 @@ usage() {
   cat <<'USAGE'
 usage: bash .claude/scripts/workov-run.sh <codex|claude|opencode> [--dry-run] [--allow-commits]
 
-  codex      run the router with the Codex CLI ($router skill)
+  codex      run the router with the Codex CLI ($router or $fleet skill)
   claude     run the router with Claude Code (claude --agent router)
   opencode   run the router with OpenCode (opencode --agent router)
   --allow-commits  explicitly permit branches, worktrees, commits and merges for this Codex run
@@ -78,8 +78,9 @@ if [ ! -f "$BOARD" ]; then
   exit 1
 fi
 
+MODE="$(python3 -I "$SCRIPT_DIR/landing.py" launch)"
 DIRTY="$(git status --porcelain --untracked-files=normal -- specs/tickets)"
-if [ -n "$DIRTY" ]; then
+if [ -n "$DIRTY" ] && [ "$MODE" != resume ]; then
   echo "workov-run.sh: specs/tickets/ has changes that are not committed:" >&2
   echo "$DIRTY" | sed 's/^/  /' >&2
   echo "Workers build in git worktrees, which contain only committed files. Commit the tickets first:" >&2
@@ -88,11 +89,15 @@ if [ -n "$DIRTY" ]; then
 fi
 
 READY="$(grep -icE '^[[:space:]]*\|[^|]*\|[^|]*\|[[:space:]]*ready[[:space:]]*\|' "$BOARD" || true)"
-if [ "${READY:-0}" -eq 0 ]; then
+if [ "$MODE" = resume ]; then
+  TASK='Resume queued and claimed merge approvals only. Reconcile interrupted merges in Step 1.5, validate each pinned target and finish outstanding status and checker work. Do not dispatch new tickets in this run.'
+  say "resuming queued and claimed merge approvals."
+elif [ "${READY:-0}" -eq 0 ]; then
   say "no ready tickets on the board. Approve a draft first (dashboard: Approve & mark ready)."
   exit 0
+else
+  say "$READY ready ticket(s) on the board."
 fi
-say "$READY ready ticket(s) on the board."
 
 # Resolve the command first. An unavailable CLI or refused trust must not
 # leave a running server or public tunnel behind.
@@ -103,7 +108,9 @@ fi
 
 case "$HARNESS" in
   codex)
-    PROMPT="\$router $TASK Use sub-agents for ticket work."
+    SKILL='$router'
+    if [ "$MODE" = fleet ] || [ "$MODE" = resume ]; then SKILL='$fleet'; fi
+    PROMPT="$SKILL $TASK Use sub-agents for ticket work."
     if [ "$ALLOW_COMMITS" -eq 1 ]; then
       PROMPT="$PROMPT $GIT_PERMISSION"
     fi

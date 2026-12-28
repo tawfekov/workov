@@ -103,3 +103,11 @@ This is the repo's curated smoke list of critical flows. The `checker` agent's *
 - **Steps**
   1. In the Workov source checkout, run `python3 .claude/scripts/selftest.py --filter router`.
 - **Pass criteria** — Exit code 0 with `PASS router_skill_reachable`, `PASS router_install`, `PASS router_launch` and `PASS router_team_state`. The tests use temporary repositories, local CLI stand-ins and a temporary dashboard. Both owners appear in the dashboard and the blocked ticket awaits a decision.
+
+### R-10: Fleet approval and worker activity
+- Type: CLI
+- **Steps** (from the Workov source checkout)
+  1. Run `python3 -I .claude/scripts/selftest.py --filter fleet_`.
+  2. Run `python3 -I .claude/scripts/selftest.py --filter approve_merge`.
+  3. Run `python3 -I .claude/scripts/selftest.py --filter router_install`.
+- **Pass criteria** — All three commands exit 0 with no skips. A retained failed attempt cannot supply approval evidence. A changed branch or cancelled claim cannot land. A failed integrated check leaves both pending tickets intact. Concurrent builds leave the index matching the single winning merge. The other ticket can rebuild on the new base. Claude and Codex launchers resume queued and claimed approvals. The helper recognizes an exact previous merge and rejects a plain fast-forward. Setup preserves custom hooks and active workers survive cleanup. These tests use disposable repositories and require no model calls.

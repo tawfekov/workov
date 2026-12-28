@@ -16,8 +16,18 @@ You build one `solo` ticket end-to-end inside your isolated git worktree.
 - **Attempt number**: `Attempt: N of M+1` and `maxRetries: M` when the router re-dispatches you after a failed attempt. Echo it into your heartbeat as `"attempt": N` (`"attempt": 1` on a first dispatch).
 - **Previous attempt findings**: if your prompt contains a `## Previous attempt findings` block, read it FIRST and consume it — it is the failure context handed over from the attempt before you (the previous status note, last tester FAIL lines, last reviewer `CHANGES_REQUIRED` items, capped at 3). Fix the root causes it names; do not repeat what already failed.
 
+# Ticket Status Is Read From the Main Board
+The board in the main checkout is the source of truth for a ticket's status. The owner's approval is written there without a commit, so the `**Status:**` line in your own copy of `rd.md` may still say `draft`. A worker dispatched by the router treats the ticket as approved and never refuses or pauses because of that line.
+
+# First Step: Fleet Marker (`job/ticket.json`)
+If the router's brief gave you marker values (ticket number, slug, kind and main checkout path), do this before anything else, including before you read the ticket. Write `job/ticket.json` at the root of your working folder (the folder you start in, not a subdirectory; create `job/` if needed) with exactly:
+```json
+{"ticket": "NNN", "slug": "<slug>", "kind": "session|subagent", "main": "<absolute path of the main checkout>"}
+```
+and, if needed, exclude `job/` via the file returned by `git rev-parse --git-path info/exclude`. The fleet hooks use this file to recognise a fleet worker and to report its activity to the dashboard. If the brief gave no marker values (the terminal-mode router passes none), skip this step.
+
 # Status Heartbeat (`job/status.json`)
-Maintain a status file at `job/status.json` inside your worktree (create the `job/` directory if needed, and add `job/` to `.git/info/exclude` so it doesn't pollute commits). Update `job/status.json` whenever your phase changes so the `watchdog`, `router`, and Fleet Control Dashboard know you are alive:
+Maintain a status file at `job/status.json` inside your worktree (create the `job/` directory if needed, and keep it out of commits with `git rev-parse --git-path info/exclude` if needed). Update `job/status.json` whenever your phase changes so the `watchdog`, `router`, and Fleet Control Dashboard know you are alive:
 ```json
 {
   "ticket": "NNN-slug",
@@ -32,7 +42,7 @@ Maintain a status file at `job/status.json` inside your worktree (create the `jo
 }
 ```
 
-**`updatedAt` comes from the clock.** Run `date -u +%Y-%m-%dT%H:%M:%SZ` and put its output in `updatedAt` on every heartbeat write; never type, estimate or copy it. The dashboard, `watchdog-check.sh` and the router all age heartbeats by the heartbeat file's `modification time`, so a wrong `updatedAt` never decides a stall or a reap; writing the file on every phase change is what keeps you fresh.
+**`updatedAt` comes from the clock.** Run `date -u +%Y-%m-%dT%H:%M:%SZ` and put its output in `updatedAt` on every heartbeat write; never type, estimate or copy it. Write the heartbeat on every phase change. The dashboard and watchdog use its file modification time when there is no active session hook. An active hook supplies its own activity timestamp and gives a running tool four times the normal stall threshold.
 
 The `attempt` field comes verbatim from your prompt (`Attempt: N`; default `1` on a first dispatch). Keep it accurate on every heartbeat update — the router pairs it with the ledger's `attempt`/`retriesUsed` fields (Step 1 contract) to run the retry policy, and a stale attempt value can double-build a ticket.
 
@@ -102,4 +112,4 @@ If you are not already in your own worktree and creating it fails, or committing
      ```bash
      python3 -c "import json,sys; d=json.load(open('specs/tickets/NNN-slug/results.json')); S={'PASS','FAIL','SKIP'}; assert all(k in d for k in ('ticket','branch','finishedAt','automated','checks','reviewer','budget')); assert set(d['automated'])=={'build','lint','test','typecheck'} and set(d['automated'].values())<=S; assert d['checks'] and all(set(c)>={'id','title','status','evidence','exitCode'} and c['status'] in S for c in d['checks']); assert d['reviewer'] in ('APPROVED','CHANGES_REQUIRED'); assert set(d['budget'])>={'turnsUsed','estCostUsd'}; print('results.json OK')"
      ```
-7. **Stop Dev Server & Commit**: Stop your background dev server on `$PORT`, stage your feature changes plus `specs/tickets/NNN-slug/results.md`, `results.json` and `evidence/`, commit on your worktree branch (`feat(NNN): <title>`), update `job/status.json` to `"done"`, and return your branch name and summary to the router.
+7. **Stop Dev Server & Commit**: Stop your background dev server on `$PORT`, stage your feature changes plus `specs/tickets/NNN-slug/results.md`, `results.json` and `evidence/`, commit on your worktree branch (`feat(NNN): <title>`), update `job/status.json` to `"done"`, and return your branch name, full commit SHA (`git rev-parse HEAD`) and summary to the router.

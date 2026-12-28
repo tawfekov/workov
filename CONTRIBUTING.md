@@ -85,7 +85,7 @@ Work is specified in `specs/tickets/NNN-slug/` (three-digit, zero-padded, never 
 | 002 | Export orders as CSV | ready | solo | P1 | after: 001 — needs the orders API |
 ```
 
-- `Status`: `specifying` | `draft` | `ready` | `in-progress` | `blocked` | `done` | `failed` | `budget-exceeded` | `in-review`. `/write-tickets` writes `specifying` while a writer works and flips it to `draft` when finished; the user approves to `ready`; the router mirrors worker progress; the merger sets `done` (or `in-review` in PR landing mode); the router sets `failed` and `budget-exceeded`.
+- `Status`: `specifying` | `draft` | `ready` | `in-progress` | `blocked` | `awaiting-merge` | `done` | `failed` | `budget-exceeded` | `in-review`. `/write-tickets` writes `specifying` while a writer works and flips it to `draft` when finished; the user approves to `ready`; the router mirrors worker progress; the merger sets `done` (or `in-review` in PR landing mode); the router sets `failed` and `budget-exceeded`.
 - `Mode`: `solo` or `team`. `Prio`: `P0` (dispatched first), `P1` (default), `P2`.
 - `Runs`: `alongside` (no dependencies) or `after: 003, 005 — <reason>` (comma-separated ids, em dash before the reason). The legacy form `waits for 003: <reason>` / `waits for 001+005: <reason>` parses to the same edges, and the existing board still uses it. `/write-tickets` rejects dangling or cyclic references at write time, and the dashboard renders the edges as a dependency graph.
 - Tickets that touch the same file should declare the dependency in `Runs` rather than race each other.
@@ -104,6 +104,6 @@ If you add a critical user flow, append an `R-N` entry to `specs/regression.md` 
 
 ## Pull requests and landing
 
-By default verified tickets merge straight to `main`. With `landing=pr` (`python3 .claude/scripts/apply-setup.py --landing pr`, or `## Landing` / `- Mode: pr` in a ticket) the merger pushes the branch and opens a PR instead (needs `gh` and an `origin` remote), and the ticket waits `in-review`.
+By default verified tickets merge straight to `main`. With `landing=approve` the ticket waits at `awaiting-merge` for the owner to approve the exact commit locally. An explicit `## Landing` mode in the ticket overrides the project setting. With `landing=pr` (`python3 .claude/scripts/apply-setup.py --landing pr`, or `## Landing` / `- Mode: pr` in a ticket) the merger pushes the branch and opens a PR instead (needs `gh` and an `origin` remote), and the ticket waits `in-review`.
 
 Keep commits focused: one ticket, one branch (`feat(NNN): <title>`). A change needs: passing build/lint/selftest, a `results.md` with evidence, and an independent reviewer pass against `rd.md`.
