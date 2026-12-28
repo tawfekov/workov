@@ -89,5 +89,14 @@ class Prices(Base):
         self.assertEqual(setup.DEFAULT_TELEMETRY_RATES, t._FALLBACK_RATES)
 
 
+class CacheWrites(Base):
+    def test_cache_writes_are_tokens_and_a_one_hour_write_costs_more(self):
+        self.claude(self.hub, cr=8 * M, cc=2 * M, w1=M)
+        got = self.get()
+        self.assertEqual((got["totalTokens"], got["cacheHitRate"]), (10 * M, 80.0))
+        self.assertAlmostEqual(got["totalCost"], 8 * 0.1 + 2 * 1.25 + 2 * 2, 3)
+        self.assertAlmostEqual(got["cacheSavings"], 10 * 2 - 7.3, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

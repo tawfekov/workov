@@ -111,7 +111,8 @@ MAX_LINES_PER_FILE = 50_000
 HISTORY_DAYS = 30
 HISTORY_MAX_ENTRIES = HISTORY_DAYS * 24 * 4
 RESULT_TTL_SECONDS = 5.0
-CACHE_WRITE_MULTIPLIER = 1.25  # Anthropic prompt-cache writes cost 1.25x input
+CACHE_WRITE_MULTIPLIER = 1.25  # a 5-minute Anthropic prompt-cache write costs 1.25x input
+CACHE_WRITE_1H_MULTIPLIER = 2.0  # a 1-hour one costs 2x
 
 ROLES = (
     "router", "worker", "teammate", "reviewer", "reproducer", "tester",
@@ -356,6 +357,8 @@ def _parse_claude_file(path: Path):
         i, o = _int(usage.get("input_tokens")), _int(usage.get("output_tokens"))
         cr = _int(usage.get("cache_read_input_tokens"))
         cc = _int(usage.get("cache_creation_input_tokens"))
+        split = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+        cc1h = min(cc, _int(split.get("ephemeral_1h_input_tokens")))
         if not (i or o or cr or cc):
             continue
 
@@ -381,7 +384,7 @@ def _parse_claude_file(path: Path):
             "ticket": ticket,
             "cwd": str(rec.get("cwd") or ""),
             "model": str(msg.get("model") or "").lower(),
-            "in": i, "out": o, "cr": cr, "cc": cc, "cost": None,
+            "in": i, "out": o, "cr": cr, "cc": cc, "cc1h": cc1h, "cost": None,
             "sid": str(rec.get("sessionId") or path.stem),
         }
         if item["k"] is None:
@@ -391,7 +394,7 @@ def _parse_claude_file(path: Path):
         if prev is None:
             groups[item["k"]] = item
         else:
-            for f in ("in", "out", "cr", "cc"):
+            for f in ("in", "out", "cr", "cc", "cc1h"):
                 prev[f] = max(prev[f], item[f])
     out.extend(groups.values())
     return {"records": out, "truncated": truncated,
@@ -852,9 +855,9 @@ def _empty_result():
             "claude": {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
                        "cacheCreateTokens": 0, "cost": 0.0, "sessions": 0},
             "opencode": {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
-                         "cost": 0.0, "sessions": 0},
+                         "cacheCreateTokens": 0, "cost": 0.0, "sessions": 0},
             "codex": {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
-                      "cost": 0.0, "sessions": 0},
+                      "cacheCreateTokens": 0, "cost": 0.0, "sessions": 0},
         },
         "byRole": {r: {"tokens": 0, "cost": 0.0} for r in ROLES},
         "byTicket": {},
@@ -930,7 +933,7 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
     seen = set()
     unknown = {}
     price_cache = {}
-    tot_in = tot_out = tot_cache = 0
+    tot_in = tot_out = tot_cache = tot_write = 0
 
     for rec in c_recs + o_recs + x_recs:
         if rec["k"]:
@@ -949,7 +952,7 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         if not (in_totals or in_tickets or in_budget):
             continue
 
-        i, o, cr, cc = rec["in"], rec["out"], rec["cr"], rec["cc"]
+        i, o, cr, cc, cc1h = rec["in"], rec["out"], rec["cr"], rec["cc"], rec.get("cc1h", 0)
         pk = rec["model"]
         if pk not in price_cache:
             price_cache[pk] = _price(pk, rates)
@@ -959,9 +962,10 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         if rec["cost"] is not None:
             cost, rate_key, savings = float(rec["cost"]), "reported", 0.0
         else:
-            cost = i * r["in"] + o * r["out"] + cr * r["cache"] + cc * r["in"] * CACHE_WRITE_MULTIPLIER
-            savings = max(0.0, (i + cr) * r["in"] + o * r["out"] - cost)
-        toks = i + o + cr
+            cost = i * r["in"] + o * r["out"] + cr * r["cache"] + r["in"] * (
+                (cc - cc1h) * CACHE_WRITE_MULTIPLIER + cc1h * CACHE_WRITE_1H_MULTIPLIER)
+            savings = max(0.0, (i + cr + cc) * r["in"] + o * r["out"] - cost)
+        toks = i + o + cr + cc
 
         if in_tickets and rec["ticket"]:
             te = out["byTicket"].setdefault(rec["ticket"], {"tokens": 0, "cost": 0.0})
@@ -978,11 +982,10 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         h["inputTokens"] += i
         h["outputTokens"] += o
         h["cacheReadTokens"] += cr
-        if rec["h"] == "claude":
-            h["cacheCreateTokens"] += cc
+        h["cacheCreateTokens"] += cc
         h["cost"] += cost
         out["cacheSavings"] += savings
-        tot_in, tot_out, tot_cache = tot_in + i, tot_out + o, tot_cache + cr
+        tot_in, tot_out, tot_cache, tot_write = tot_in + i, tot_out + o, tot_cache + cr, tot_write + cc
         sessions[rec["h"]].add(rec["sid"])
 
         br = out["byRole"][rec["role"]]
@@ -999,11 +1002,11 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
     for name, ids in sessions.items():
         out["harnesses"][name]["sessions"] = len(ids)
         out["harnesses"][name]["cost"] = round(out["harnesses"][name]["cost"], 4)
-    out["totalTokens"] = tot_in + tot_out + tot_cache
+    out["totalTokens"] = tot_in + tot_out + tot_cache + tot_write
     out["totalCost"] = round(sum(h["cost"] for h in out["harnesses"].values()), 4)
     out["cacheSavings"] = round(out["cacheSavings"], 4)
-    if tot_in + tot_cache > 0:
-        out["cacheHitRate"] = round(tot_cache / (tot_in + tot_cache) * 100, 1)
+    if tot_in + tot_cache + tot_write > 0:  # the share of everything sent to the models that came from the cache
+        out["cacheHitRate"] = round(tot_cache / (tot_in + tot_cache + tot_write) * 100, 1)
     for tid, ts_since in budget_since.items():
         be = out["byTicketBudget"].get(tid, {"tokens": 0, "cost": 0.0})
         out["byTicketBudget"][tid] = {"tokens": be["tokens"], "cost": round(be["cost"], 4),
