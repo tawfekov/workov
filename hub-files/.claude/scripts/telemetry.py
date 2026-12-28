@@ -11,7 +11,8 @@ get_telemetry(window="all", run_id=None, repo_root=None) -> dict
                (`run_id`, when given, must match the ledger's `runId`); in a
                hub without a ledger, each project since its own `startedAt`
       "today"  since local midnight
-      "all"    everything on disk
+      "all"    everything on disk, and the days kept in job/telemetry-days.json
+               whose logs are gone; `countedFrom` is the first day per tool
 
     A reset baseline (job/telemetry-baseline.json, written by
     write_baseline()) is a lower bound for EVERY window's totals, so "Reset"
@@ -115,6 +116,7 @@ def _wv_loc(key="root", home=None):
 
 MAX_LINES_PER_FILE = 50_000
 HISTORY_DAYS = 30
+HISTORY_VERSION = 2
 HISTORY_MAX_ENTRIES = HISTORY_DAYS * 24 * 4
 RESULT_TTL_SECONDS = 5.0
 CACHE_WRITE_MULTIPLIER = 1.25  # a 5-minute Anthropic prompt-cache write costs 1.25x input
@@ -931,6 +933,85 @@ def _read_budget_since(root: Path, now_ts=None) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# kept days: Claude Code deletes its logs after a month, so each day's usage is kept in job/telemetry-days.json
+# --------------------------------------------------------------------------- #
+
+_TOKEN_FIELDS = ("in", "out", "cr", "cc", "cc1h")
+_ROW_KEY = ("h", "role", "ticket", "project", "model", "long")
+
+
+def _days_path(root: Path) -> Path:
+    return root / "job" / "telemetry-days.json"
+
+
+def _day_of(ts) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+def _row_tokens(rec) -> int:
+    return rec["in"] + rec["out"] + rec["cr"] + rec["cc"]
+
+
+def _read_days(root: Path) -> dict:
+    data = _read_json(_days_path(root))
+    days = data.get("days") if isinstance(data, dict) else None
+    out = {}
+    for day, rows in (days.items() if isinstance(days, dict) else ()):
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+            if all(isinstance(r["sids"], list) and r["h"] in ("claude", "opencode", "codex") and r["role"] in ROLES
+                   and isinstance(_row_tokens(r) + r["cc1h"], int) and all(k in r for k in _ROW_KEY + ("cost",)) for r in rows):
+                out[day] = rows
+        except Exception:
+            continue
+    return out
+
+
+def _day_rows(records) -> dict:
+    """{day: rows}: the records of a day added up per role, ticket and model. Tokens are kept, not dollars, so a later price fix reaches them too."""
+    days = {}
+    for rec in records:
+        if rec["ts"] is None:
+            continue
+        rec = dict(rec, project=rec.get("project", ""), long=rec["in"] + rec["cr"] + rec["cc"] > LONG_PROMPT_TOKENS)
+        rows = days.setdefault(_day_of(rec["ts"]), {})
+        key = tuple(rec[k] for k in _ROW_KEY) + (rec["cost"] is None,)
+        row = rows.setdefault(key, dict({k: rec[k] for k in _ROW_KEY}, cost=None if rec["cost"] is None else 0.0, sids=set(), **dict.fromkeys(_TOKEN_FIELDS, 0)))
+        for f in _TOKEN_FIELDS:
+            row[f] += rec.get(f, 0)
+        if rec["cost"] is not None:
+            row["cost"] += rec["cost"]
+        row["sids"].add(rec["sid"])
+    return {day: [dict(r, sids=sorted(r["sids"])) for r in rows.values()] for day, rows in days.items()}
+
+
+def _with_kept_days(records, kept: dict):
+    """The records, with a kept day in place of a day whose logs are (partly) gone."""
+    if not kept:
+        return records
+    live = collections.Counter()
+    for rec in records:
+        if rec["ts"] is not None:
+            live[_day_of(rec["ts"])] += _row_tokens(rec)
+    gone = {day for day, rows in kept.items() if sum(map(_row_tokens, rows)) > live[day]}
+    out = [rec for rec in records if rec["ts"] is None or _day_of(rec["ts"]) not in gone]
+    for day in gone:
+        noon = datetime.strptime(day, "%Y-%m-%d").replace(hour=12).timestamp()
+        out += [dict(row, k=None, ts=noon, sid=None, cwd="") for row in kept[day]]
+    return out
+
+
+def _keep_days(root: Path, records) -> None:
+    kept = _read_days(root)
+    new = dict(kept)
+    for day, rows in _day_rows(records).items():
+        if sum(map(_row_tokens, rows)) >= sum(map(_row_tokens, kept.get(day, []))):
+            new[day] = rows
+    if new != kept:
+        _atomic_write_json(_days_path(root), {"days": dict(sorted(new.items()))})
+
+
+# --------------------------------------------------------------------------- #
 # aggregation
 # --------------------------------------------------------------------------- #
 
@@ -988,7 +1069,7 @@ def _extra_roots(root: Path, home: Path):
 
 
 def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
-                  apply_baseline=True, now=None):
+                  apply_baseline=True, now=None, keep_days=False):
     """Return the telemetry document for `window` (see module docstring)."""
     if window not in WINDOWS:
         raise ValueError(f"window must be one of {WINDOWS}, got {window!r}")
@@ -1033,16 +1114,21 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         note = "each project since its own run started, without the router and the chats outside a project"
     out = _empty_result()
     sessions = {"claude": set(), "opencode": set(), "codex": set()}
-    seen = set()
     unknown = {}
     price_cache = {}
     tot_in = tot_out = tot_cache = tot_write = 0
 
+    records, seen = [], set()
     for rec in c_recs + o_recs + x_recs:
         if rec["k"]:
             if rec["k"] in seen:
                 continue
             seen.add(rec["k"])
+        records.append(rec)
+    if keep_days:
+        _keep_days(root, records)
+    first_ts = {}
+    for rec in _with_kept_days(records, _read_days(root)):
         ts = rec["ts"]
         in_totals = totals_start is None or (ts is not None and ts >= totals_start)
         in_run = True
@@ -1067,7 +1153,7 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         if pk not in price_cache:
             price_cache[pk] = _price(pk, rates)
         rate_key, r = price_cache[pk]
-        if r.get("long") and i + cr + cc > LONG_PROMPT_TOKENS:
+        if r.get("long") and rec.get("long", i + cr + cc > LONG_PROMPT_TOKENS):
             r = r["long"]
         if rec["cost"] is not None:
             cost, rate_key, savings = float(rec["cost"]), "reported", 0.0
@@ -1100,7 +1186,9 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         h["cost"] += cost
         out["cacheSavings"] += savings
         tot_in, tot_out, tot_cache, tot_write = tot_in + i, tot_out + o, tot_cache + cr, tot_write + cc
-        sessions[rec["h"]].add(rec["sid"])
+        sessions[rec["h"]].update(rec.get("sids") or [rec["sid"]])
+        if ts is not None:
+            first_ts[rec["h"]] = min(ts, first_ts.get(rec["h"], ts))
 
         br = out["byRole"][rec["role"]]
         br["tokens"] += toks
@@ -1136,6 +1224,7 @@ def get_telemetry(window="all", run_id=None, repo_root=None, *, home=None,
         "window": window,
         "windowStart": _iso(win_start) if win_start is not None else None,
         "windowNote": note,
+        "countedFrom": {name: _day_of(ts) for name, ts in sorted(first_ts.items())},
         "baseline": baseline_iso,
         "estimate": True,
         "ratesSource": rates_source,
@@ -1158,10 +1247,16 @@ def _history_path(root: Path) -> Path:
     return root / "job" / "telemetry-history.json"
 
 
-def read_history(repo_root=None):
-    data = _read_json(_history_path(_resolve_root(repo_root)))
+def _all_history(root: Path):
+    data = _read_json(_history_path(root))
     entries = data.get("entries") if isinstance(data, dict) else data
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def read_history(repo_root=None):
+    entries = _all_history(_resolve_root(repo_root))
+    # entries without "v" were counted with old prices and missing logs: next to the new ones they would draw a jump that never happened
+    return [e for e in entries if e.get("v") == HISTORY_VERSION] or entries
 
 
 def snapshot_history(repo_root=None, *, home=None, now=None) -> dict:
@@ -1169,16 +1264,17 @@ def snapshot_history(repo_root=None, *, home=None, now=None) -> dict:
     root = _resolve_root(repo_root)
     now_ts = time.time() if now is None else float(now)
     # Cumulative lifetime figures, independent of the dashboard reset baseline.
-    t = get_telemetry("all", repo_root=root, home=home, apply_baseline=False, now=now_ts)
+    t = get_telemetry("all", repo_root=root, home=home, apply_baseline=False, now=now_ts, keep_days=True)
     entry = {
         "ts": _iso(now_ts),
+        "v": HISTORY_VERSION,
         "totalTokens": t["totalTokens"],
         "totalCost": t["totalCost"],
         "byRole": {k: dict(v) for k, v in t["byRole"].items()},
     }
     cutoff = now_ts - HISTORY_DAYS * 86400
     with _history_lock:
-        entries = [e for e in read_history(root)
+        entries = [e for e in _all_history(root)
                    if (_parse_ts(e.get("ts")) or 0) >= cutoff]
         # A restart storm replaces the last entry instead of piling up.
         if entries and now_ts - (_parse_ts(entries[-1].get("ts")) or 0) < 60:

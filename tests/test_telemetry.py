@@ -197,5 +197,36 @@ class Runs(Base):
         self.assertEqual((got["totalTokens"], got["windowNote"]), (1111, "no job/router-state.json - showing all"))
 
 
+class KeptDays(Base):
+    def test_a_day_stays_when_its_logs_are_deleted(self):
+        old = self.claude(self.project, session="s0", ts=NOON - 40 * DAY, model="claude-haiku-5-5", i=200_000, gitBranch="feat/028-x")
+        self.claude(self.hub, session="s1", i=7)
+        before = self.get()
+        t.snapshot_history(self.hub, home=self.home, now=NOON + 3600)
+        self.assertEqual(self.get(), before, "nothing is counted twice")
+        old.unlink()
+        after = self.get()
+        for key in ("totalTokens", "totalCost", "byTicket", "byRole", "byModel", "harnesses", "countedFrom"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual(self.get("today")["totalTokens"], 7)
+        t.snapshot_history(self.hub, home=self.home, now=NOON + 7200)
+        self.assertEqual(self.get()["totalTokens"], before["totalTokens"], "the next snapshot keeps the day")
+
+    def test_a_broken_file_is_ignored(self):
+        self.claude(self.hub, i=7)
+        self.put(self.hub / "job" / "telemetry-days.json", {"days": {"2026-01-01": [{"h": "claude"}], "x": 1, "2026-01-02": None}})
+        self.assertEqual(self.get()["totalTokens"], 7)
+
+    def test_the_trend_starts_again_with_the_new_figures(self):
+        path = self.hub / "job" / "telemetry-history.json"
+        self.put(path, {"entries": [{"ts": iso(NOON - DAY), "totalCost": 595}]})
+        self.assertEqual(len(t.read_history(self.hub)), 1)
+        self.claude(self.hub, i=7)
+        t.snapshot_history(self.hub, home=self.home, now=NOON)
+        t.snapshot_history(self.hub, home=self.home, now=NOON + 3600)
+        self.assertEqual([e["totalTokens"] for e in t.read_history(self.hub)], [7, 7])
+        self.assertEqual(len(json.loads(path.read_text(encoding="utf-8"))["entries"]), 3, "the old entries stay in the file")
+
+
 if __name__ == "__main__":
     unittest.main()

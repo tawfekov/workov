@@ -11237,6 +11237,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (wnote) {
           const bits = [];
           if (telemetryData.windowStart) bits.push('since ' + telemetryData.windowStart);
+          else {
+            const names = { claude: 'Claude', opencode: 'OpenCode', codex: 'Codex' };
+            const from = Object.entries(telemetryData.countedFrom || {}).map(([k, day]) => names[k] + ' from ' + day);
+            if (from.length) bits.push('first day with logs: ' + from.join(', '));
+          }
           if (telemetryData.baseline) bits.push('baseline ' + telemetryData.baseline);
           if (telemetryData.windowNote) bits.push(telemetryData.windowNote);
           if ((telemetryData.unknownModels || []).length)
