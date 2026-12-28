@@ -822,15 +822,17 @@ SETTINGS_ENV_DEFAULTS = {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "3",
 }
-FLEET_HOOK_MARKER = "fleet-hook.py"
 # `|| true`: a missing script makes python3 exit 2, which Claude Code treats as a blocking error.
-FLEET_HOOK_COMMAND = 'python3 -I "${CLAUDE_PROJECT_DIR}/.claude/hooks/fleet-hook.py" || true'
+LEGACY_FLEET_HOOK_COMMAND = 'python3 -I "${CLAUDE_PROJECT_DIR}/.claude/hooks/fleet-hook.py"'
+FLEET_HOOK_COMMAND = LEGACY_FLEET_HOOK_COMMAND + " || true"
 FLEET_HOOK_REL = Path(".claude") / "hooks" / "fleet-hook.py"
 FLEET_HOOK_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "SubagentStop", "Stop", "Notification", "SessionEnd")
 
 
 def _is_fleet_handler(handler) -> bool:
-    return isinstance(handler, dict) and FLEET_HOOK_MARKER in str(handler.get("command", ""))
+    # Only Workov's current command and the original form without the exit guard.
+    return (isinstance(handler, dict) and handler.get("type") == "command"
+            and handler.get("command") in (FLEET_HOOK_COMMAND, LEGACY_FLEET_HOOK_COMMAND))
 
 
 def merge_claude_settings(existing: dict, runtime: str) -> dict:
@@ -838,7 +840,7 @@ def merge_claude_settings(existing: dict, runtime: str) -> dict:
 
     Both env keys are set only where absent. runtime "app" ensures one fleet hook
     group per event in FLEET_HOOK_EVENTS (an event already counts when any handler
-    command in any of its groups contains fleet-hook.py, and its command is set to
+    command matches the installed Workov hook, and its command is set to
     FLEET_HOOK_COMMAND when it differs); runtime "terminal" removes
     every fleet handler and prunes the groups, events and `hooks` key left empty.
     Everything else is returned untouched. A shape that cannot be merged raises ValueError.

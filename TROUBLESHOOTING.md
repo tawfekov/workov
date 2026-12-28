@@ -81,6 +81,14 @@ With `landing: "pr"`, also allow pushing ticket branches there. To finish a tick
 
 **Fix:** open the app session in the repository's own folder and type `/fleet` there.
 
+## Codex fleet or merge approval is waiting
+
+Run `$fleet` from the primary checkout. Check that `.agents/skills/fleet/SKILL.md` resolves there. If missing, update your Workov installation. Configure `--landing approve` for local approval. Claude desktop's `--runtime app` is optional in Codex.
+
+1. If **Approve merge** is disabled, sign in with the dashboard access token. Check `dashboard.allowRemoteActions`. Only enable actions if you intend to control the router from the dashboard.
+2. Run `python3 -I .claude/scripts/landing.py mode NNN`. An explicit ticket mode overrides the project setting. If the branch or attempt changed, or an older ledger lacks a verified commit, ask the router to verify the ticket again. Refresh and review the new commit before approving.
+3. After approval, invoke `$fleet` again or run `bash .claude/scripts/workov-run.sh codex`. Codex requires a new turn. The launcher can resume approvals alone with unstaged status changes on waiting tickets. Review any other uncommitted ticket edits separately.
+
 ## Hooks not firing in a worker (app mode)
 
 **Symptom:** a worker shows no activity, tester or reviewer completion on the dashboard, and `job/hook-status.json` is missing from its worktree.

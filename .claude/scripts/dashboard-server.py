@@ -35,6 +35,8 @@ import urllib.parse
 # telemetry.py sits next to this script (ticket 014).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import telemetry as telemetry_mod  # noqa: E402
+import landing
+from worker_activity import hook_age_seconds, read_hook, stall_window
 
 
 def utc_now_iso() -> str:
@@ -551,7 +553,7 @@ def get_pipeline_state() -> dict:
         return {}
 
 
-def get_pending_intents() -> dict:
+def get_pending_intents(approval_targets=None) -> dict:
     """Not-yet-consumed intents: {ticketId: action} from job/control/*.json."""
     out = {}
     try:
@@ -564,6 +566,10 @@ def get_pending_intents() -> dict:
             action = data.get("action") if isinstance(data, dict) else None
         except Exception:
             continue
+        if action == "approve_merge" and approval_targets is not None:
+            current = approval_targets.get(f.stem)
+            if not current or current != data.get("target"):
+                continue
         if action in CONTROL_ACTIONS:
             out[f.stem] = action
     return out
@@ -620,10 +626,12 @@ def get_ticket_status_for_control(ticket_id: str) -> str:
     return ""
 
 
-def write_control_intent(ticket_id: str, action: str) -> Path:
+def write_control_intent(ticket_id: str, action: str, target=None) -> Path:
     """Write (or overwrite) the single intent file for a ticket (FR-2):
     the latest intent wins and refreshes issuedAt."""
     intent = {"action": action, "issuedAt": utc_now_iso(), "by": "dashboard"}
+    if target is not None:
+        intent["target"] = target
     CONTROL_DIR.mkdir(parents=True, exist_ok=True)
     path = CONTROL_DIR / f"{ticket_id}.json"
     # Atomic: temp file in the same dir, then os.replace — the router can
@@ -786,7 +794,8 @@ def stall_push_candidates(report: dict, now: float, threshold_sec: float) -> dic
             continue
         if not path.is_file() or not isinstance(data, dict):
             continue
-        if not (now - st.st_mtime > threshold_sec):
+        idle, limit = stall_window(read_hook(path, data.get("ticket")), now, now - st.st_mtime, threshold_sec)
+        if idle <= limit:
             continue
         phase = data.get("phase")
         if not is_active_phase(phase) or str(phase).strip().lower() == "blocked":
@@ -794,7 +803,7 @@ def stall_push_candidates(report: dict, now: float, threshold_sec: float) -> dic
         m = re.match(r"^(\d{1,3})(?:-|$)", str(entry.get("ticket") or ""))
         out[rel] = {
             "mtime": int(st.st_mtime),
-            "idleMin": int((now - st.st_mtime) // 60),
+            "idleMin": int(idle // 60),
             "ticket": m.group(1).zfill(3) if m else "",
         }
     return out
@@ -1719,9 +1728,6 @@ def get_swarm_state() -> dict:
         return default
 
 
-_HOOK_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-
-
 def _json_object(text):
     """The parsed JSON object, or None when the text is not a JSON object. Never raises."""
     try:
@@ -1742,10 +1748,6 @@ def _read_text_or_empty(path) -> str:
 # Only these hook-status.json fields leave the server (never transcriptPath or sessionId).
 HOOK_PUBLIC_FIELDS = ("kind", "lastTool", "state", "attention", "updatedAt", "lastActivityAt", "toolRunning")
 HOOK_DONE_SUBAGENTS = ("tester", "reviewer")
-# A worker whose hook says a tool is running (PreToolUse seen, no PostToolUse
-# yet) is stalled only after this many stall thresholds without hook activity:
-# one long tool call is work, not a stall.
-HOOK_TOOL_RUNNING_STALL_FACTOR = 4
 
 
 def hook_public_view(doc):
@@ -1763,22 +1765,6 @@ def hook_public_view(doc):
     }
     out["subagentsDone"] = [t for t in HOOK_DONE_SUBAGENTS if t in seen]
     return out
-
-
-def hook_age_seconds(hook, now: float):
-    """Seconds since hook.lastActivityAt (falling back to hook.updatedAt), or None."""
-    if not isinstance(hook, dict):
-        return None
-    for key in ("lastActivityAt", "updatedAt"):
-        raw = hook.get(key)
-        if not isinstance(raw, str):
-            continue
-        try:
-            when = datetime.strptime(raw, _HOOK_TS_FORMAT).replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
-        return max(0, int(now - when.timestamp()))
-    return None
 
 
 def is_ticket_ref(value, tid: str) -> bool:
@@ -1841,7 +1827,7 @@ def _merge_git_cached(kind: str, branch: str, sig, args):
     return value
 
 
-def read_results_doc(ticket, branch: str, wt_path: str, sig=None):
+def read_results_doc(ticket, branch: str, wt_path: str, sig=None, *, pinned=False):
     """results.json of a ticket as a dict, or None. Sources, in order: the
     worker's worktree, `git show <branch>:...` (the worker commits results.json
     on its branch, so it is not in the main checkout until after the merge),
@@ -1849,11 +1835,12 @@ def read_results_doc(ticket, branch: str, wt_path: str, sig=None):
     rel = "specs/tickets/{}/results.json".format(str(ticket.get("folder", "")))
     branch = str(branch or "").strip()
     sources = []
-    if wt_path:
+    if wt_path and not pinned:
         sources.append(lambda: _read_text_or_empty(Path(wt_path) / rel))
     if branch and not branch.startswith("-"):
         sources.append(lambda: _merge_git_cached("show:" + rel, branch, sig, ["show", "{}:{}".format(branch, rel)]))
-    sources.append(lambda: _read_text_or_empty(REPO_ROOT / rel))
+    if not pinned:
+        sources.append(lambda: _read_text_or_empty(REPO_ROOT / rel))
     for read in sources:
         doc = _json_object(read())
         if doc is not None:
@@ -1868,7 +1855,7 @@ def find_merge_sources(tid: str, workers, worktrees):
     any other git worktree is never a merge source."""
     branch, wt_path = "", ""
     for w in workers:
-        if worker_belongs_to_ticket(w, tid) and w.get("branch"):
+        if worker_belongs_to_ticket(w, tid) and not w.get("superseded") and w.get("branch"):
             branch = str(w["branch"])
             wt_path = str(w.get("worktree") or "")
             break
@@ -1886,20 +1873,21 @@ def find_merge_sources(tid: str, workers, worktrees):
     return branch, wt_path
 
 
-def read_merge_summary(ticket, branch: str, wt_path: str = "", sig=None):
+def read_merge_summary(ticket, branch: str, wt_path: str = "", sig=None, *, target=None):
     """The /api/state `merge` block of an awaiting-merge ticket. When results.json
     is missing or corrupt the block still carries the real diffStat, with
     `automated: null`, zero checks and `resultsMissing: true`; it is None only
     when neither results nor a branch can be found. `sig` is the cache
     signature of the branch (merge_cache_sig), None for no cache. Never raises."""
     try:
-        doc = read_results_doc(ticket, branch, wt_path, sig)
+        doc = read_results_doc(ticket, branch, wt_path, sig, pinned=target is not None)
         if doc is None and not str(branch or "").strip():
             return None
         found = doc or {}
         checks = found.get("checks")
         checks = checks if isinstance(checks, list) else []
         reviewer = found.get("reviewer")
+        automated = found.get("automated")
         summary = {
             "automated": found.get("automated"),
             "checksPassed": sum(
@@ -1912,9 +1900,36 @@ def read_merge_summary(ticket, branch: str, wt_path: str = "", sig=None):
         }
         if doc is None:
             summary["resultsMissing"] = True
+        elif (target and reviewer == "APPROVED" and doc.get("branch") == target["branch"]
+              and is_ticket_ref(doc.get("ticket"), ticket["id"])
+              and isinstance(automated, dict)
+              and all(automated.get(key) in ("PASS", "SKIP") for key in ("build", "lint", "test", "typecheck"))
+              and checks and summary["checksPassed"] == len(checks)):
+            summary["target"] = target
         return summary
     except Exception:
         return None
+
+
+def approval_summary(ticket, workers=(), worktrees=()):
+    """A ledger entry is authoritative. Never substitute another attempt's evidence."""
+    tid = ticket["id"]
+    try:
+        entry = landing.dispatch(REPO_ROOT, tid)
+    except FileNotFoundError:
+        entry = None
+    except (OSError, ValueError, TypeError):
+        return None
+    if entry:
+        target = landing.verified_target(REPO_ROOT, tid, entry)
+        if not target:
+            return None
+        # The immutable SHA identifies both the results and the diff. Ignore dirty worktrees.
+        sig = merge_cache_sig(target["branch"], worktrees)
+        return read_merge_summary(ticket, target["commit"], sig=sig, target=target)
+    # Legacy summaries remain readable, but carry no approvable target.
+    branch, wt_path = find_merge_sources(tid, workers, worktrees)
+    return read_merge_summary(ticket, branch, wt_path, merge_cache_sig(branch, worktrees))
 
 
 def git_diff_stat_summary(branch: str, sig=None) -> str:
@@ -2010,7 +2025,7 @@ def get_worker_statuses():
                     )
             data["heartbeatAgeSec"] = age
             data["isActive"] = is_active_phase(data.get("phase"))
-            data["hook"] = hook_public_view(_json_object(_read_text_or_empty(fpath.parent / "hook-status.json")))
+            data["hook"] = hook_public_view(read_hook(fpath, data.get("ticket")))
             data["hookAgeSec"] = hook_age_seconds(data["hook"], now)
             link = ledger_links.get(_ticket_num(data.get("ticket")))
             if link:
@@ -2029,14 +2044,9 @@ def get_worker_statuses():
                     phase_l not in ("done", "waiting-user", "")
                     and age > 2 * _get_stall_threshold_seconds()
                 )
-            elif (isinstance(data["hook"], dict) and data["hook"].get("state") == "active"
-                    and data["hookAgeSec"] is not None and data["isActive"]):
-                # App mode: the hook's own activity clock decides for a worker
-                # the hook reports as active; the heartbeat age is not used.
-                factor = HOOK_TOOL_RUNNING_STALL_FACTOR if data["hook"].get("toolRunning") else 1
-                data["isStalled"] = data["hookAgeSec"] > factor * _get_stall_threshold_seconds()
             else:
-                data["isStalled"] = (age > 900) and data["isActive"]
+                idle, limit = stall_window(data["hook"], now, age, _get_stall_threshold_seconds())
+                data["isStalled"] = idle > limit and data["isActive"] and data.get("phase") != "blocked"
             statuses.append(data)
         except Exception:
             pass
@@ -3094,18 +3104,19 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             for t in tickets:
                 t["doneAt"] = read_done_at(t)
 
-            # App mode: the merge gate summary of each awaiting-merge ticket.
+            # Only show an approval that matches the exact evidence in this response.
+            approval_targets = {}
             for t in tickets:
                 if t["status"] != "awaiting-merge":
                     continue
-                branch, wt_path = find_merge_sources(t["id"], workers, worktrees)
-                t["merge"] = read_merge_summary(t, branch, wt_path, merge_cache_sig(branch, worktrees))
+                t["merge"] = approval_summary(t, workers, worktrees)
+                approval_targets[t["id"]] = (t["merge"] or {}).get("target")
 
             # Remote-control pause state (ticket 013): the router ledger's
             # `paused` set is the server-side truth; pending (unconsumed)
             # intents are shown separately.
             paused_ids = get_paused_tickets()
-            pending_ids = get_pending_intents()
+            pending_ids = get_pending_intents(approval_targets)
             pipeline_state = get_pipeline_state()
             for t in tickets:
                 t["paused"] = t["id"] in paused_ids
@@ -3727,6 +3738,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                     self._audit_action(req, "ok")
                     self._send_json(200, {"ok": True, "ticket": ticket_id, "action": action, "note": "already stopped"})
                     return
+                target = None
                 if action == "approve_merge":
                     if ticket_status != "awaiting-merge":
                         # The merge gate: only a ticket waiting at it can be approved.
@@ -3738,12 +3750,20 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                         self._audit_action(req, "error:409")
                         self._send_json(409, {"error": f"Merge already in progress for ticket {ticket_id}."})
                         return
-                    if gate == "approved":
+                    folder = find_ticket_folder(ticket_id)
+                    summary = approval_summary({"id": ticket_id, "folder": folder.name}) if folder else None
+                    target = (summary or {}).get("target")
+                    if not target or target != req.get("target"):
+                        self._audit_action(req, "error:409")
+                        self._send_json(409, {"error": "Approval target changed or is unverified. Refresh and verify again."})
+                        return
+                    queued = _json_object(_read_text_or_empty(CONTROL_DIR / f"{ticket_id}.json"))
+                    if gate == "approved" and queued and queued.get("target") == target:
                         # Idempotent: keep the queued intent (issuedAt, mtime) as is.
                         self._audit_action(req, "ok")
                         self._send_json(200, {"ok": True, "ticket": ticket_id, "action": action, "queued": True, "note": "already queued"})
                         return
-                intent_path = write_control_intent(ticket_id, action)
+                intent_path = write_control_intent(ticket_id, action, target)
                 self._audit_action(req, "ok")
                 self._send_json(
                     200,

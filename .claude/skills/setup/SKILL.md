@@ -28,7 +28,8 @@ Supported flags:
 - `reproducer_port=<int>` (`--reproducer-port`): the reproducer's dev server port, default `3090`.
 - `worker_base_port=<int>` (`--worker-base-port`): the first worker dev server port, default `3101`; worker slot N uses base + N - 1.
 - `dashboard_port=<int>` (`--port`): the Fleet Control Dashboard port, default `3080`. Give each workov project on one machine its own ports (`main_port`, `reproducer_port`, `worker_base_port` and `dashboard_port`), so two projects can run at once.
-- `landing=<direct | pr>` — how verified tickets land: `direct` merges straight to `main` (default, full autopilot); `pr` pushes the branch and opens a GitHub PR, leaving the ticket `in-review` for human review. **Warning (non-fatal)**: when `landing=pr` is set but the `gh` CLI is not on PATH or no `origin` git remote exists, `apply-setup.py` prints a warning — setup still completes, but the merger will abort PR creation cleanly (ticket stays `ready`, nothing pushed) until `gh` is installed and/or the remote is added.
+- `runtime=<terminal | app>` (`--runtime`) selects the terminal default or enables Claude desktop session hooks. Switching to app mode defaults direct landing to `approve` and preserves `pr`. Use `--landing approve` alone for Codex.
+- `landing=<direct | pr | approve>` (`--landing`) sets the project default. `direct` merges into local `main`, `pr` pushes the branch and opens a GitHub PR, and `approve` waits for local merge approval on the dashboard. A ticket's explicit `## Landing` mode takes precedence. **Warning (non-fatal)**: when `landing=pr` is set but the `gh` CLI is not on PATH or no `origin` git remote exists, `apply-setup.py` prints a warning — setup still completes, but the merger will abort PR creation cleanly (ticket stays `ready`, nothing pushed) until `gh` is installed and/or the remote is added.
 - `install_into=<path>` — install the workflow into an EXISTING repo at `<path>` (see mode 3 below)
 
 ### 2. Interactive Interview Mode
@@ -95,6 +96,7 @@ python3 .claude/scripts/apply-setup.py \
   --dashboard <on|off> \
   --tunnel <cloudflared|ngrok|local> \
   --remote-actions <on|off> \
+  [--runtime <terminal|app>] [--landing <direct|pr|approve>] \
   [--auto-dispatch-on-approve <on|off>] \
   [--main-port <main_port>] [--reproducer-port <reproducer_port>] \
   [--worker-base-port <worker_base_port>] [--port <dashboard_port>]
@@ -124,8 +126,9 @@ After running `apply-setup.py`, print a clean summary to the user:
    ```bash
    opencode --agent router
    ```
-5. How to start the Fleet Control Dashboard:
+5. In Claude desktop app mode, type `/fleet`. In Codex, type `$fleet`, then invoke `$fleet` again after **Approve merge**. Keep the configured landing policy unless the owner explicitly requests a change.
+6. How to start the Fleet Control Dashboard:
    ```bash
    bash .claude/scripts/start-dashboard.sh
    ```
-6. The summary shows the dashboard auth token masked (last 4 characters). Never pass `--show-token` and never print `job/dashboard-auth.json`; tell the user they can read the token from `job/dashboard-auth.json` themselves.
+7. The summary shows the dashboard auth token masked (last 4 characters). Never pass `--show-token` and never print `job/dashboard-auth.json`; tell the user they can read the token from `job/dashboard-auth.json` themselves.

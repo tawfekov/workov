@@ -12,6 +12,14 @@ You merge one finished branch (or team checkout) into `main` in the primary repo
 - Always work in the main checkout directory where you start. Never `cd` into `.claude/worktrees/*`.
 - Never push to remote or delete worktrees unless explicitly instructed. PR landing mode is that explicit instruction: push the ticket branch to `origin` and open the PR — but never force-push, never delete the branch after opening the PR, and never merge the PR yourself.
 
+# Landing policy
+
+Before any Git write for a ticket, run `python3 -I .claude/scripts/landing.py mode NNN`. Use the single returned mode. On error or a mismatch with the dispatch mode, stop. A dashboard approval permits only a local `approve` merge. If given an approval target, never switch to `pr` or `direct`.
+
+- **`approve`**: require the router's claimed target. Run `python3 -I .claude/scripts/landing.py check NNN` and compare the entire result with that target. On mismatch stop. Then run `python3 -I .claude/scripts/landing.py integrate NNN -- bash -ec 'npm run lint && npm run build'`, replacing the example with the project's actual integrated checks. The helper merges the verified commit in a temporary detached worktree, runs the checks there and fast-forwards local `main` only on success. Include the project's approved dependency setup in the command if a fresh checkout requires it. Never run commands from a dashboard payload. On failure report the exact error without changing any status or retrying. On success go directly to step 3 below.
+- **`pr`**: use the PR-mode workflow only.
+- **`direct`** and explicitly requested local reproducer fixes: use the workflow below.
+
 # Workflow
 
 1. **Ensure Clean Main Checkout**:
@@ -19,20 +27,16 @@ You merge one finished branch (or team checkout) into `main` in the primary repo
    - If merge conflicts occur, read `specs/tickets/NNN-slug/rd.md` and the conflicting ticket's `rd.md` to preserve both features' requirements cleanly.
 2. **Verify Integrated Build**:
    - Run the project's lint and build commands (e.g., `npm run lint && npm run build`).
-   - If either fails and cannot be trivially resolved from `rd.md`, abort/reset the merge (`git merge --abort` or `git reset --hard ORIG_HEAD`) and report the exact failure to the router.
+   - If either fails and cannot be trivially resolved from `rd.md`, abort an in-progress merge with `git merge --abort`. For a merge already committed by this operation use `git reset --merge ORIG_HEAD` only after verifying HEAD is your merge and ORIG_HEAD its first parent. Never reset a team checkout or discard unrelated edits. Stop and report the exact error if rollback is unsafe.
 3. **Mark Ticket Done (for ticket merges)**:
-   - In `specs/tickets/NNN-slug/rd.md`, change `**Status:** ready` (or `draft`, or `awaiting-merge`) to `**Status:** done` — or `**Status:** in-review` when operating in PR mode, where the branch lands as a pull request that waits for human review instead of merging directly.
+   - In `specs/tickets/NNN-slug/rd.md`, change `**Status:** ready` (or `draft`, `in-progress` or `awaiting-merge`) to `**Status:** done` — or `**Status:** in-review` when operating in PR mode, where the branch lands as a pull request that waits for human review instead of merging directly.
    - In `specs/tickets/BOARD.md`, change the ticket's `Status` column to the same value (`done`, or `in-review` in PR mode). Board statuses always use the canonical enum: `specifying`, `draft`, `ready`, `in-progress`, `blocked`, `awaiting-merge`, `done`, `failed`, `budget-exceeded`, `in-review`.
-   - Stage the updated `rd.md` and `BOARD.md` and commit (`Merge ticket NNN (<branch>)` or `Merge fix (<branch>)` for reproducer branches).
+   - Stage only the ticket’s own status changes in `rd.md` and `BOARD.md`, preserving other pending and staged edits, and commit (`Merge ticket NNN (<branch>)` or `Merge fix (<branch>)` for reproducer branches).
 4. Report the merged commit hash, updated `BOARD.md` status and whether `git status --short` shows a clean working tree to the router.
 
 # PR Landing Mode (ticket 022)
 
-Determine the landing mode **before** touching anything: read `landing` from `specs/workov.config.json` (default `direct`), then check the ticket's `rd.md` for an optional `## Landing` section. A per-ticket override (`- Mode: pr` or `- Mode: direct`) wins over the config value.
-
-- `direct`: the workflow above, unchanged — merge to `main`, mark `done`.
-- `approve`: the same merge to `main` as `direct`. The router spawns you only after the owner approved the merge from the dashboard, so the ticket's board status is `awaiting-merge` when you start; treat that like `ready` and mark it `done` when the merge and the integrated build pass. If the merge, lint or build fails, undo the merge as in step 2, leave `rd.md` and `BOARD.md` untouched, and report the exact error to the router. Never leave the ticket looking approvable: the router sets it back to `in-progress` and asks the worker to fix it, and a fresh approval is needed afterwards.
-- `pr`: land the verified work as a pull request instead of a direct merge. The ticket waits in `in-review` for a human reviewer; the router polls the PR state (see `router.md` Step 5).
+Only an effective `pr` ticket authorizes a push. A dashboard merge approval never does.
 
 ## PR-mode workflow
 

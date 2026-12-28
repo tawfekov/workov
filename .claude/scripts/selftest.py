@@ -2338,6 +2338,9 @@ def check_router_install(ctx: Ctx):
             return FAIL, "default install activated project-wide Codex permissions"
         if not (target / ".agents/skills/router/SKILL.md").is_file():
             return FAIL, "installed router skill is not discoverable"
+        fleet = target / ".agents/skills/fleet/SKILL.md"
+        if not fleet.is_file() or "$fleet" not in fleet.read_text() or "Codex" not in fleet.read_text():
+            return FAIL, "installed skill lacks the Codex $fleet entry point"
         install("--codex")
         if cfg.read_bytes() != template.read_bytes():
             return FAIL, "--codex did not install the project settings"
@@ -2636,6 +2639,229 @@ def check_approve_merge_requires_awaiting(ctx: Ctx):
     return PASS, "approve_merge on in-progress, done and ready -> 400 naming the status, no intent file"
 
 
+def check_fleet_custom_hooks(ctx: Ctx):
+    sc = RuntimeScratch(ctx)
+    try:
+        custom = ["python3 /project/tools/pre-fleet-hook.py", "python3 other/fleet-hook.py"]
+        sc.write_settings({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": cmd} for cmd in custom]}]}})
+        for flags in [(), ("--runtime", "app"), ("--runtime", "terminal")]:
+            sc.apply(*flags).check_returncode()
+            actual = fleet_hook_commands(sc.settings_doc(), "Stop")
+            if actual[:2] != custom or len(actual) != len(custom) + ("app" in flags):
+                return FAIL, "setup {} changed custom hooks: {!r}".format(flags, actual)
+        return PASS, "only exact Workov hook commands are managed"
+    finally:
+        sc.cleanup()
+
+
+def check_fleet_activity(ctx: Ctx):
+    """Compare the live API, watchdog report and non-destructive reaper."""
+    with _fixture_repo(ctx) as (git, extra):
+        wt = ctx.fixture / ".claude/worktrees/050-running"
+        git(ctx.fixture, "worktree", "add", "-q", "-b", "feat/050-running", str(wt))
+        try:
+            job = wt / "job"
+            job.mkdir()
+            hb = job / "status.json"
+            hb.write_text(json.dumps({"ticket": "050-task", "phase": "testing"}))
+            before = time.time() - 1200
+            os.utime(hb, (before, before))
+
+            def watchdog(arg):
+                return json.loads(subprocess.check_output(
+                    ["bash", ".claude/scripts/watchdog-check.sh", arg], cwd=ctx.fixture, timeout=30))
+
+            for age, tool, want in [(5, None, False), (1200, "Bash", False), (4200, "Bash", True)]:
+                (job / "hook-status.json").write_text(json.dumps(_hook_doc("active", age, tool)))
+                w = next(w for w in _get_state(ctx)[1]["workers"] if w["ticket"] == "050-task")
+                stalled = any(s["ticket"] == "050-task" for s in watchdog("--json")["stalls"])
+                if stalled != want or w["isStalled"] != want:
+                    return FAIL, "hook age {}, tool {}: watchdog {}, dashboard {}".format(
+                        age, tool, stalled, w["isStalled"])
+                if not want:
+                    rows = watchdog("--reap")["reap"]
+                    if not any(r["worktree"] == str(wt) and r["action"] == "keep" for r in rows):
+                        return FAIL, "reaper did not protect active worker"
+            # Desktop apps may choose a repository sibling for a session checkout.
+            sibling = extra / "desktop-worker"
+            git(ctx.fixture, "worktree", "move", str(wt), str(sibling))
+            wt = sibling
+            job = wt / "job"
+            (job / "ticket.json").write_text(json.dumps(dict(ticket="050", main=str(ctx.fixture))))
+            for age, want in [(1200, False), (4200, True)]:
+                (job / "hook-status.json").write_text(json.dumps(_hook_doc("active", age, "Bash")))
+                stalled = any(s["ticket"] == "050-task" for s in watchdog("--json")["stalls"])
+                if stalled != want:
+                    return FAIL, "watchdog missed hook activity for a registered desktop checkout"
+            return PASS, "hook activity and running tools protect live workers across all three readers"
+        finally:
+            git(ctx.fixture, "worktree", "remove", "--force", str(wt))
+
+
+@contextlib.contextmanager
+def _verified_attempt(ctx, retry=False):
+    """The owner sees the exact commit the router verified, even after a retry."""
+    ledger = ctx.fixture / "job/router-state.json"
+    cfg = ctx.fixture / "specs/workov.config.json"
+    with _merge_gate_guard(ctx), FixtureRestore(ledger, cfg), _fixture_repo(ctx) as (git, extra):
+        cfg.write_text(json.dumps(dict(json.loads(cfg.read_text()), landing="approve")))
+        # The integration helper runs Git in a subprocess, even on CI without a global identity.
+        git(ctx.fixture, "config", "user.name", "Workov tests")
+        git(ctx.fixture, "config", "user.email", "test@example.invalid")
+        _set_awaiting_merge(ctx)
+        for attempt in ([1, 2] if retry else [1]):
+            failed = retry and attempt == 1
+            branch = "feat/999-{}".format(attempt)
+            doc = dict(ticket="999-fixture", branch=branch,
+                       automated=dict(build="PASS", lint="PASS", test="PASS", typecheck="SKIP"),
+                       reviewer="CHANGES_REQUIRED" if failed else "APPROVED",
+                       checks=[{"id": "E-1", "status": "FAIL" if failed else "PASS"}])
+            wt = _branch_with_results(git, ctx, extra, "999", "999-fixture", branch, doc, str(attempt))
+            (wt / "job").mkdir()
+            (wt / "job/status.json").write_text(json.dumps(dict(
+                ticket="999-fixture", attempt=attempt, branch=branch, phase="failed" if failed else "done")))
+        target = dict(branch=branch, attempt=attempt, commit=git(wt, "rev-parse", "HEAD").strip())
+        entry = dict(ticket="999-fixture", worktree=str(wt), lastPhase="approved-awaiting-merge",
+                     branch=branch, attempt=attempt, verifiedCommit=target["commit"])
+        ledger.write_text(json.dumps({"dispatched": [entry]}))
+        yield git, wt, dict(action="approve_merge", ticket="999", target=target)
+
+
+def check_fleet_integration(ctx):
+    """The merger must be able to fail without rewriting another pending ticket."""
+    with _verified_attempt(ctx) as (git, wt, request):
+        board = ctx.fixture / "specs/tickets/BOARD.md"
+        board.write_text(board.read_text().replace("| ready |", "| awaiting-merge |"))
+        pending = board.read_bytes()
+        ledger = ctx.fixture / "job/router-state.json"
+        state = json.loads(ledger.read_text())
+        state["dispatched"][0].update(lastPhase="merging", approvedTarget=request["target"])
+        ledger.write_text(json.dumps(state))
+        base = git(ctx.fixture, "rev-parse", "HEAD")
+
+        def integrate(program):
+            return subprocess.run([sys.executable, "-I", ".claude/scripts/landing.py", "integrate", "999",
+                                   "--", sys.executable, "-c", program], cwd=ctx.fixture,
+                                  capture_output=True, text=True, timeout=30)
+        result = integrate("from pathlib import Path; assert Path('src-999.txt').exists(); raise SystemExit('lint failed')")
+        if not result.returncode or "lint failed" not in result.stderr:
+            return FAIL, "failed integrated build did not surface the lint error: " + result.stderr[:180]
+        if git(ctx.fixture, "rev-parse", "HEAD") != base or board.read_bytes() != pending:
+            return FAIL, "failed integration changed main or pending approvals"
+        # Simulate another router cycle cancelling the claim while the build runs.
+        intent = ctx.fixture / "job/control/999.json"
+        intent.parent.mkdir(exist_ok=True)
+        intent.write_text(json.dumps(request))
+        unclaimed = json.loads(ledger.read_text())
+        unclaimed["dispatched"][0].update(lastPhase="approved-awaiting-merge")
+        result = integrate("from pathlib import Path; Path({!r}).write_text({!r})".format(
+            str(ledger), json.dumps(unclaimed)))
+        if not result.returncode or git(ctx.fixture, "rev-parse", "HEAD") != base:
+            return FAIL, "integrated without a current router claim"
+        ledger.write_text(json.dumps(state))
+        intent.unlink()
+        result = integrate("from pathlib import Path; assert Path('src-999.txt').exists()")
+        if result.returncode or git(ctx.fixture, "rev-parse", "HEAD^2").strip() != request["target"]["commit"]:
+            return FAIL, "merger did not land the verified revision: " + result.stderr[:180]
+        if board.read_bytes() != pending or git(ctx.fixture, "worktree", "list").count("\n") != 2:
+            return FAIL, "merger rewrote the board or left a scratch worktree"
+    return PASS, "isolated integrated build preserves concurrent approvals on failure and success"
+
+
+def check_fleet_resume(ctx):
+    """The launcher must not let an approval hide unrelated uncommitted tickets."""
+    board = ctx.fixture / "specs/tickets/BOARD.md"
+    with FixtureRestore(board):
+        board.write_text(board.read_text().replace("| ready |", "| done |"))
+        return _check_approval_only(ctx)
+
+
+def _check_approval_only(ctx):
+    with _verified_attempt(ctx) as (git, wt, request), tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (ctx.fixture / "job/control").mkdir(exist_ok=True)
+        (ctx.fixture / "job/control/999.json").write_text(json.dumps(request))
+        for cli in ("claude", "codex"):
+            stub = tmp / cli
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+        env = dict(os.environ, HOME=str(tmp), CODEX_HOME=str(tmp), PATH=str(tmp) + os.pathsep + os.environ["PATH"])
+        def launch(cli):
+            return subprocess.run(["bash", ".claude/scripts/workov-run.sh", cli, "--dry-run"], cwd=ctx.fixture,
+                                  env=env, text=True, capture_output=True, timeout=30)
+        for committed in (False, True):
+            if committed:
+                git(ctx.fixture, "add", "specs/tickets/BOARD.md")
+                git(ctx.fixture, "commit", "-qm", "approval pending")
+            for cli in ("claude", "codex"):
+                res = launch(cli)
+                if res.returncode or "would run:" not in res.stdout or "approvals" not in res.stdout:
+                    return FAIL, "{} missed queued approval (committed={})".format(cli, committed)
+                if cli == "codex" and "fleet" not in res.stdout:
+                    return FAIL, "Codex did not select the fleet skill"
+        rd = ctx.fixture / "specs/tickets/999-fixture/rd.md"
+        rd.write_text(rd.read_text() + "\nUncommitted changes to the specification\n")
+        if launch("codex").returncode != 1:
+            return FAIL, "approval hid a changed specification"
+    return PASS, "Claude and Codex can resume approvals alone without bypassing the clean ticket check"
+
+
+def check_fleet_approval_target(ctx):
+    with _verified_attempt(ctx, retry=True) as (git, wt, request):
+        summary = _merge_of(ctx, "999")
+        if summary.get("reviewer") != "APPROVED" or summary.get("checksPassed") != 1:
+            return FAIL, "superseded attempt supplied the approval summary: {!r}".format(summary)
+        target = request["target"]
+        if summary.get("target") != target:
+            return FAIL, "summary does not identify the verified commit"
+        for stale in (None, dict(target, attempt=1), dict(target, branch="feat/999-1")):
+            if _post_action(ctx, dict(request, target=stale))[0] != 409:
+                return FAIL, "missing or stale approval accepted"
+        if _post_action(ctx, request)[0] != 200:
+            return FAIL, "valid approval refused"
+        intent = json.loads((ctx.fixture / "job/control/999.json").read_text())
+        if intent.get("target") != target:
+            return FAIL, "intent does not pin the target"
+        def check():
+            return subprocess.run([sys.executable, "-I", ".claude/scripts/landing.py", "check", "999"],
+                                  cwd=ctx.fixture, capture_output=True, timeout=10)
+        if check().returncode:
+            return FAIL, "router could not validate the queued approval"
+        def displayed_approval():
+            status, state = _get_state(ctx)
+            assert status == 200
+            row = next(t for t in state["tickets"] if t["id"] == "999")
+            return (row.get("mergeState"), row.get("pendingIntent"), state["pendingIntents"].get("999"))
+        if displayed_approval() != ("approved", "approve_merge", "approve_merge"):
+            return FAIL, "current approval missing from dashboard"
+        git(wt, "commit", "--allow-empty", "-qm", "move branch after approval")
+        if check().returncode == 0 or _post_action(ctx, request)[0] != 409:
+            return FAIL, "stale approval valid after branch moved"
+        if (_merge_of(ctx, "999") or {}).get("target"):
+            return FAIL, "moved branch still approvable"
+        if displayed_approval() != ("", None, None):
+            return FAIL, "stale intent still shown as approved after the branch moved"
+    return PASS, "dashboard, queued approval and consumer agree on the verified retry and reject drift"
+
+
+def check_fleet_landing_override(ctx):
+    with _verified_attempt(ctx) as (git, wt, request):
+        rd = ctx.fixture / "specs/tickets/999-fixture/rd.md"
+        text = rd.read_text()
+        cfg = ctx.fixture / "specs/workov.config.json"
+        rd.write_text(text + "\n```markdown\n## Landing\n- Mode: pr\n```\n")
+        if _post_action(ctx, request)[0] != 200:
+            return FAIL, "a fenced example changed the landing policy"
+        for default, override in [("approve", "pr"), ("approve", "direct"), ("pr", "approve")]:
+            cfg.write_text(json.dumps(dict(json.loads(cfg.read_text()), landing=default)))
+            rd.write_text(text + "\n## Landing\n- Mode: " + override + "\n")
+            status = _post_action(ctx, request)[0]
+            if status != (200 if override == "approve" else 409):
+                return FAIL, "project {}, override {}: approval returned {}".format(default, override, status)
+    return PASS, "ticket overrides take precedence and only effective approve accepts local approval"
+
+
 def check_approve_merge_queues_intent(ctx: Ctx):
     intent = ctx.fixture / "job" / "control" / "999.json"
     audit = ctx.fixture / "job" / "audit.jsonl"
@@ -2643,10 +2869,9 @@ def check_approve_merge_queues_intent(ctx: Ctx):
     def audit_lines():
         return len(audit.read_text(encoding="utf-8").splitlines()) if audit.is_file() else 0
 
-    with _merge_gate_guard(ctx):
-        _set_awaiting_merge(ctx)
+    with _verified_attempt(ctx) as (_, _, request):
         before = audit_lines()
-        s, b = _post_action(ctx, {"action": "approve_merge", "ticket": "999"})
+        s, b = _post_action(ctx, request)
         if s != 200:
             return FAIL, "approve_merge returned {}: {!r}".format(s, b[:200])
         try:
@@ -3086,9 +3311,8 @@ def check_approve_merge_refused_when_merging(ctx: Ctx):
 
 def check_approve_merge_idempotent_when_queued(ctx: Ctx):
     intent = ctx.fixture / "job" / "control" / "999.json"
-    with _merge_gate_guard(ctx):
-        _set_awaiting_merge(ctx)
-        s, _ = _post_action(ctx, {"action": "approve_merge", "ticket": "999"})
+    with _verified_attempt(ctx) as (_, _, request):
+        s, _ = _post_action(ctx, request)
         if s != 200:
             return FAIL, "first approve_merge returned {}".format(s)
         first = intent.read_bytes()
@@ -3096,7 +3320,7 @@ def check_approve_merge_idempotent_when_queued(ctx: Ctx):
         os.utime(str(intent), (old, old))
         mtime = intent.stat().st_mtime
         time.sleep(1.1)  # issuedAt has one-second resolution
-        s, b = _post_action(ctx, {"action": "approve_merge", "ticket": "999"})
+        s, b = _post_action(ctx, request)
         if s != 200:
             return FAIL, "second approve_merge returned {}: {!r}".format(s, b[:200])
         try:
@@ -3151,6 +3375,12 @@ RUN_ORDER = [
     ("audit_logged", check_audit_logged),
     ("awaiting_merge_status_valid", check_awaiting_merge_status_valid),
     ("approve_merge_requires_awaiting", check_approve_merge_requires_awaiting),
+    ("fleet_integration", check_fleet_integration),
+    ("fleet_resume", check_fleet_resume),
+    ("fleet_approval_target", check_fleet_approval_target),
+    ("fleet_landing_override", check_fleet_landing_override),
+    ("fleet_custom_hooks", check_fleet_custom_hooks),
+    ("fleet_activity", check_fleet_activity),
     ("approve_merge_queues_intent", check_approve_merge_queues_intent),
     ("approve_merge_requires_token", check_approve_merge_requires_token),
     ("approve_merge_refused_when_merging", check_approve_merge_refused_when_merging),
@@ -3212,6 +3442,7 @@ RUN_ORDER = [
 ]
 CHECK_NAMES = [name for name, _ in RUN_ORDER]
 SERVER_CHECKS = {
+    "fleet_approval_target", "fleet_landing_override", "fleet_activity",
     "awaiting_merge_status_valid", "approve_merge_requires_awaiting", "approve_merge_queues_intent", "approve_merge_requires_token", "approve_merge_refused_when_merging", "approve_merge_idempotent_when_queued", "worktrees_marked_fleet", "hook_status_merged", "hook_stall_rule", "hook_stall_requires_active", "hook_status_corrupt_ignored", "worker_link_from_ledger", "merge_summary",
     "merge_summary_from_worktree", "merge_summary_branch_only", "merge_branch_boundary", "merge_source_fleet_only",
     "auth_loopback_read_open", "state_hides_token", "api_files_hide_token",

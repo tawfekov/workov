@@ -1,24 +1,25 @@
 ---
 name: fleet
-description: "Turn this Claude desktop app session into the router for the project: start ready tickets as worker sessions (or subagents when the app refuses a session start), verify their results, hold finished tickets for the owner's merge approval, and wake on dashboard approvals. Use when the user types /fleet, or asks to run, start or resume the fleet or the router in the app. Not for terminal mode, where the router runs as `claude --agent router`."
+description: "Run or resume Workov's fleet with /fleet in Claude desktop or $fleet in Codex. Dispatch ready tickets, verify worker evidence and process queued dashboard merge approvals. Use for explicit fleet requests, not code reviews or read-only board questions."
 ---
 
-# Fleet (router in the Claude app)
+# Run the Workov fleet
 
-You are the router for this project, running in the Claude desktop app. Follow `.claude/agents/router.md` for every rule not overridden here: the ledger in `job/router-state.json`, retry policy, budget caps, degradation, reconcile on resume. Never write application code. Exception to `router.md`'s no-git rule: this skill's read-only `git rev-parse` and `git worktree list` calls are allowed.
+Read `.claude/agents/router.md` in full. Follow its Git Permission Check, ledger, dispatch guard, budgets, retry policy and verification steps. You orchestrate. Delegate application changes, testing, Git writes and landing. Use `git worktree list` to confirm this project folder is the primary checkout. Stop if it is a linked worktree. Respect both `dashboard.enabled` and `dashboard.autoStartWithRouter`.
 
-This skill changes only how workers are started, when merges happen, and how you wait. Anything it does not mention works as `router.md` says. Where `router.md` says to spawn a worker, use "Starting a worker" below.
+Read `specs/workov.config.json`. Announce the harness and landing default. Resolve each ticket's effective mode with `python3 -I .claude/scripts/landing.py mode NNN`. Only `approve` tickets wait for dashboard approval. Never infer permission to merge from a request to start the fleet.
 
-Setup check: `specs/workov.config.json` should have `runtime: "app"` (set with `python3 .claude/scripts/apply-setup.py --runtime app`). If it does not, tell the owner and stop. Also confirm this session's working folder is the main checkout: `git rev-parse --git-dir` must equal `git rev-parse --git-common-dir`. If they differ, this is a worktree: tell the owner to open the session in the main checkout and stop.
+## Codex — `$fleet`
 
-## Cycle
+Use `.claude/skills/router/SKILL.md` for its Codex tool map, worktree setup and named team heartbeats. A bare `$fleet` requests a full cycle, including outstanding approvals. Run Step 1 and Step 1.5 even when no ticket is ready. For an approvals-only request do not dispatch new work. Follow the shared merge gate in `router.md`. Use separate tester, reviewer, merger and checker agents. Give every worker its budget and monitor the cooperative turn limit.
 
-1. Start the dashboard if it is not running (`bash .claude/scripts/start-dashboard.sh`).
-2. Reconcile: read `specs/tickets/BOARD.md`, the ledger and the worker heartbeats.
-3. Dispatch every dispatchable `ready` ticket, up to `concurrency.maxParallelWorkers`.
-4. Verify finished workers against `results.json` (see "How you learn a worker finished").
-5. Move verified tickets to `awaiting-merge`, or run the merger for tickets whose merge was approved.
-6. Arm `router-wake.sh` in the background and end the turn.
+Use Codex native subagents and their returned handles. Never call Claude session tools, install Claude hooks, or wait on `router-wake.sh`. On a new turn recover verified attempts from the ledger and committed results, even if the original worker is gone. For a refused merge or failed build follow the router's retry and re-verification rules.
+
+The dashboard runs outside Codex. If startup exits 75, give the terminal command once. When only approvals remain, report the waiting tickets and end the turn. Tell the owner to press **Approve merge** and invoke `$fleet` again (or run `bash .claude/scripts/workov-run.sh codex`). Do not poll, auto-approve, or dispatch a replacement for a verified ticket. The rest of this file applies only to Claude desktop.
+
+## Claude desktop — `/fleet`
+
+Require `runtime: "app"`. If missing, explain `python3 -I .claude/scripts/apply-setup.py --runtime app` and stop. Follow the normal router cycle. Replace solo worker startup and waiting as below. Keep the shared team and merge instructions from `router.md`.
 
 ## Starting a worker
 
@@ -30,7 +31,7 @@ Try a session first. Call `start_session` with:
 - `source_branch: "main"`
 - `branch_name: "feat-NNN-slug"` (a request: see below)
 - `model`: the value of `models.worker.claude.model` in the config
-- the worker brief below as the prompt
+- the worker brief below as the prompt, including `Budget: $<usd> / <turns> turns`
 
 If the result is an error whose text contains `Start sessions only on the user's own words`, the app refused because this turn was not started by the owner. Start the ticket as a subagent instead: the Agent tool with `subagent_type: "worker"` and `isolation: "worktree"`, and the same worker brief as the prompt. Any other error is reported to the owner in one line, and the ticket stays `ready`.
 
@@ -42,20 +43,13 @@ Record `kind: "session"` or `kind: "subagent"` in the ticket's `dispatched` ledg
 
 Use this text, with `NNN`, `<slug>`, `<kind>` and `<main path>` (the absolute path of this main checkout) filled in:
 
-> You are the worker for ticket NNN in this repository. First, before anything else, create `job/ticket.json` in your working folder with exactly: `{"ticket": "NNN", "slug": "<slug>", "kind": "<kind>", "main": "<main path>"}` and add `job/` to `.git/info/exclude`. Then read `.claude/agents/worker.md` and follow it for ticket NNN. Run the tester and reviewer as subagents. The board in the main checkout is the source of truth for the ticket's status: the `**Status:**` line in your own copy of `rd.md` may still say `draft` because the owner's approval is not committed, so treat the ticket as approved and never refuse or pause because of that line. Do not merge and do not push. Finish with one message: your branch name, PASS or FAIL, and one line of summary.
+> You are the worker for ticket NNN in this repository. First, before anything else, create `job/ticket.json` in your working folder with exactly: `{"ticket": "NNN", "slug": "<slug>", "kind": "<kind>", "main": "<main path>"}` and exclude `job/` if needed using the path returned by `git rev-parse --git-path info/exclude`. Then read `.claude/agents/worker.md` and follow it for ticket NNN. Run the tester and reviewer as subagents. The board in the main checkout is the source of truth for the ticket's status: the `**Status:**` line in your own copy of `rd.md` may still say `draft` because the owner's approval is not committed, so treat the ticket as approved and never refuse or pause because of that line. Do not merge or push. Finish with your branch, full commit SHA, PASS or FAIL, and a one-line summary.
 
-Add the usual inputs from `router.md` Step 2 (ticket folder, port, test account, attempt) after the brief.
+Add the ticket folder, port, test account, attempt and budget from `router.md` Step 2. Require the worker to return the full committed SHA with the actual branch. Pass `maxTurns` to the fallback agent and to the session tool if supported. When a hard limit is unavailable, state that once, track `turnsUsed` in the heartbeat and stop the session at the cap.
 
 ## Merge gate
 
-With `landing: "approve"` (or a ticket's `## Landing` section saying `approve`):
-
-- After verification passes, set `lastPhase: "approved-awaiting-merge"`, set the board status to `awaiting-merge` and the `**Status:**` line of the ticket's `rd.md` to `awaiting-merge` (flip both, as `router.md` Step 3 says), run `bash .claude/scripts/notify.sh awaiting_merge 'Ticket NNN ready to merge' NNN || true`, and do not spawn the merger.
-- When `job/control/NNN.json` holds `action: "approve_merge"` and the board status is `awaiting-merge` AND the ledger `lastPhase` is `approved-awaiting-merge`, set the ledger `lastPhase` to `"merging"` first, then delete the intent, then spawn `merger` and after it `checker` as subagents.
-- Otherwise delete the intent and report one line: `approve_merge for NNN ignored: status is <status>, phase is <lastPhase>`.
-- If the merger reports a failed merge (conflict, lint or build), follow `router.md` Step 1.5 `approve_merge`: board and `rd.md` back to `in-progress`, ledger `lastPhase: "changes-requested"`, the exact error to the worker (see "Steering a session worker"), and a fresh approval after re-verification.
-
-With `direct` or `pr`, `router.md` applies unchanged.
+Use `router.md` Step 3 for verification and Step 1.5 for consuming `approve_merge`. Save each worker's actual branch, attempt and full verified commit. Never substitute a branch name for the approved commit. For a failed integration, use the session steering instructions below and require fresh verification and approval.
 
 ## After a ticket lands
 

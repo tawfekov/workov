@@ -665,6 +665,8 @@ if [[ $INSTALL_CODEX -eq 0 ]]; then
 fi
 echo "       or, for any of them, one command: bash .claude/scripts/workov-run.sh <codex|claude|opencode>"
 echo "       Claude Desktop or any other session: type /router"
+echo '       For dashboard merge approvals, configure --landing approve and use $fleet in Codex.'
+echo '       In Claude desktop, configure --runtime app and use /fleet.'
 echo "  4. Start the Fleet Control Dashboard:"
 echo "       bash .claude/scripts/start-dashboard.sh"
 

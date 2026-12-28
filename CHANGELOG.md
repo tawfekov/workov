@@ -25,7 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added: the router checks for instructions that forbid commits before the first dispatch in every harness, not only Codex, and shows the exception to add. Before, a no-commit rule in `~/.claude/CLAUDE.md` stopped each ticket only after it was built.
 - Added: a router started through the skill announces itself with `workov router active · <harness> · <project>`, because the desktop app and Codex show no agent label.
 
-App mode: run the router from the Claude desktop app.
+### Fleet approvals in Claude desktop and Codex
+
+- Codex now supports `$fleet`. Invoke it again after dashboard approval. The launcher can process queued approvals even with no ready tickets.
+- The dashboard and merger agree on the verified branch, attempt, commit and effective landing mode. Integration checks run in a temporary worktree to protect other pending tickets on failure.
+- The dashboard, watchdog and cleanup use the same activity timestamps and grace period for running tools. Setup preserves unrelated hooks with similar names.
 
 - `/fleet` skill: runs the router in a Claude desktop app session. Workers start as app sessions when the app allows it and as subagents when it refuses; the ledger records `kind`, and for sessions `sessionId` and `link`.
 - Merge gate: landing mode `approve`, board status `awaiting-merge`, dashboard action `approve_merge` and notify event `awaiting_merge`. The merger accepts a ticket in `awaiting-merge`.

@@ -211,16 +211,30 @@ Skills live in `.claude/skills/` (`.agents/skills` is a symlink to the same fold
 | --- | --- |
 | `/write-tickets` | Turns feature requests into tickets: `rd.md`, `eval.md`, a board row, and `contract.md` for team tickets. Seeds `specs/regression.md` when the repository has none. |
 | `/router` | Makes the current session the router when it was not started with `--agent router`: the Claude desktop app, Codex (`$router`) or another harness. It maps the router's tool names to the harness and names the fallbacks where one is missing. |
-| `/fleet` | Runs the router inside a Claude desktop app session. See [App mode](#app-mode). |
+| `/fleet` in Claude desktop, `$fleet` in Codex | Starts the router or resumes queued merge approvals. See [App mode](#app-mode). |
 | `/setup` | Configures the workflow by interview or by flags (`/setup harness=both preset=hybrid-bridge max_workers=4 dashboard=on tunnel=local`), and installs it into another repository with `install_into=<path>`. |
 
 ## App mode
 
-App mode runs the router inside a Claude desktop app session instead of a terminal. Terminal mode is unchanged and stays the default.
+The fleet skill uses the same approval process in Codex and Claude desktop. Terminal mode is the default.
+
+### Codex
+
+To require approval before local merges, run this once in your primary checkout and commit the configuration with your tickets.
+
+```bash
+python3 -I .claude/scripts/apply-setup.py --landing approve
+```
+
+Type `$fleet` in Codex or run `codex '$fleet'`. It uses Codex subagents. To start the dashboard from your shell and launch Codex together, run `bash .claude/scripts/workov-run.sh codex`. The launcher selects `$fleet` for app mode, approval mode or a queued merge. Dashboard startup follows your project settings.
+
+After pressing **Approve merge**, invoke `$fleet` again. Codex has no background wake watcher. The launcher can also resume just the queued approvals when no ticket is ready. It accepts unstaged status changes for waiting tickets and still stops for changes to ticket content.
+
+### Claude desktop
 
 **What differs from terminal mode**
 
-- The router is the `/fleet` skill, run in an app session, not `claude --agent router`.
+- Type `/fleet` in the app session.
 - Workers are app sessions with their own worktree when the app allows it, and subagents otherwise. The dashboard tags each worker `Session` or `Subagent`, and a session worker gets an `Open in Claude` link when the app reported one.
 - Hooks (`.claude/hooks/fleet-hook.py`) report each worker's activity to the dashboard: last tool, tester and reviewer completion, and a request for attention. A worker with a hook heartbeat older than `watchdog.stallThresholdMinutes` shows as stalled; while one tool call is still running, only after four times that long.
 - Landing is `approve` by default (a project already on `pr` keeps `pr`): a verified ticket waits in `awaiting-merge` until you approve the merge.
@@ -235,7 +249,7 @@ This registers the seven hook events in `.claude/settings.json` (it merges into 
 
 **Run**
 
-Open the app session in the repository's own folder (the main checkout) and type `/fleet`. A session opened in another folder, even one with a similar name, has neither the `/fleet` skill nor the `worker`, `merger` and `checker` agents. The router starts the dashboard, starts one worker per `ready` ticket (up to `concurrency.maxParallelWorkers`), and verifies finished work against `eval.md` as in terminal mode. Each turn ends with `router-wake.sh` running in the background, so a dashboard action wakes the router without a message from you. The app also notifies the router when a session it started ends its turn. Whether that notification turn may start the next app session is not yet verified (see `docs/superpowers/dry-run-2026-11-12.md` for what the first dry run did and did not cover).
+Open the primary checkout in Claude desktop and type `/fleet`. The router starts the dashboard when enabled, dispatches workers up to `concurrency.maxParallelWorkers`, and verifies their work against `eval.md`. It runs `router-wake.sh` in the background to pick up dashboard actions. The app can also notify the router when a worker ends its turn.
 
 **Sessions and subagents**
 
@@ -245,9 +259,11 @@ The router first tries to start each worker as an app session. The app only allo
 - Whether a worker-finish wake can start the next app session is not yet verified. The subagent fallback covers it either way.
 - A session worker that gets blocked asks in its own session, and the router tells you which one to open.
 
-**The merge gate**
+### Approving a local merge
 
-With `landing: "approve"`, a ticket that passes verification gets the board status `awaiting-merge`, and you get an `awaiting_merge` notification. The dashboard card shows the `results.json` summary and the diff stat. **Approve merge** queues `job/control/NNN.json` with `action: "approve_merge"`. The server refuses it unless the ticket is `awaiting-merge`. On the next wake the router runs the merger and then the checker as subagents. The merge is local; nothing is pushed. If the merge fails (conflict, lint or build), the merger undoes it, the ticket goes back to `in-progress` and its worker gets the error, and you must approve again after it is re-verified.
+For a ticket using `approve`, verification changes its status to `awaiting-merge` and sends the `awaiting_merge` notification. Fleet Control shows the branch, attempt, commit, test results and diff size. **Approve merge** queues those exact revision details in `job/control/NNN.json`. A changed branch tip, attempt or landing mode invalidates the approval.
+
+The merger combines that commit with local `main` in a temporary worktree. Only a passing integrated build advances `main`. A conflict or failed check leaves your checkout and other pending tickets intact. The worker must fix the issue and the router must verify the new result before you approve again. This path never pushes. See the [fleet validation results](docs/fleet-validation.md) for the retry, rollback and live Codex tests.
 
 With `landing: "approve"`, a regression fix the reproducer produces is not merged for you: you get a `needs_human` notification naming the branch, and the router merges it only when you say so in the router chat. `direct` and `pr` landing are unchanged.
 
@@ -396,9 +412,11 @@ Two projects on one machine need different ports. `apply-setup.py` refuses ports
 
 ### Landing mode
 
+An explicit `- Mode: direct`, `- Mode: approve` or `- Mode: pr` in a ticket's `## Landing` section overrides the project default. Omit the section to inherit the project setting. Check a ticket with `python3 -I .claude/scripts/landing.py mode NNN`.
+
 - **`direct`** (default): the merger merges a verified ticket into `main`.
 - **`pr`**: the merger pushes the branch and opens a GitHub pull request, the ticket waits as `in-review`, and the router polls the pull request until a human merges it. Set it for the project with `--landing pr`, or for one ticket with a `## Landing` section (`- Mode: pr`) in its `rd.md`. It needs `gh` and an `origin` remote.
-- **`approve`**: the merge is the same as `direct`, but a verified ticket waits as `awaiting-merge` until you press **Approve merge** on the dashboard. Set it with `--landing approve` (the default after `--runtime app`, unless landing was already `pr`), or for one ticket with `- Mode: approve` in its `## Landing` section.
+- **`approve`** requires [approval for the verified commit](#approving-a-local-merge) before the merger can advance local `main`. Set it with `--landing approve` (the default after `--runtime app`, unless landing was already `pr`), or for one ticket with `- Mode: approve` in its `## Landing` section.
 
 ### Notifications
 
@@ -452,8 +470,8 @@ If you paste a secret inline, the next `apply-setup.py` run moves it into `job/n
 | --- | --- |
 | **Claude Code** | Runs the router and every agent. Team tickets use agent teams, which `.claude/settings.json` switches on. The router arms `.claude/scripts/router-wake.sh` in the background, so an approval, a dashboard action or a decision wakes an idle router within seconds without a chat message and without spending tokens while it waits. |
 | **OpenCode** | Runs the router (`opencode --agent router`) from the generated `.opencode/agents/` and `opencode.json`. The wake watcher is not available, so dashboard changes are picked up when you next message the router. |
-| **Claude desktop app** | Runs the router through the `/router` skill, because the app has no `--agent` flag. It follows the same `router.md` and starts the same agents as Claude Code. Differences: no `router` label (the first line of the reply says `workov router active`), and the router runs on the model and effort picked in the app, not the ones configured for the router. |
-| **Codex CLI** | Runs `$router` with Codex subagents. Workers set up their own worktrees. Team owners share one ticket worktree and publish distinct heartbeats in the primary checkout. Turn limits are cooperative. Dashboard approvals are picked up on the next message because there is no wake watcher. A nested `delegate-task.sh codex` call skips with exit 75. |
+| **Claude desktop app** | Use `/router` or [`/fleet` in app mode](#app-mode). It follows the same `router.md` and starts the same agents as Claude Code. Differences: no `router` label (the first line of the reply says `workov router active`), and the router runs on the model and effort picked in the app, not the ones configured for the router. |
+| **Codex CLI** | Runs `$router` or [`$fleet`](#codex) with Codex subagents. Workers set up their own worktrees. Team owners share one ticket worktree and publish distinct heartbeats in the primary checkout. Turn limits are cooperative. Dashboard approvals are picked up on the next message because there is no wake watcher. A nested `delegate-task.sh codex` call skips with exit 75. |
 
 With `--worker-delegate codex` a worker can hand off tasks listed under `## Delegatable subtasks` to `delegate-task.sh codex exec`. A reviewer can request a second opinion with `delegate-task.sh codex review`. The worker reviews every delegated diff and the tester and reviewer gates stay the same. `--worker-delegate opencode` does the same through OpenCode.
 
@@ -494,12 +512,14 @@ The server listens on all network interfaces, so who may see what is decided per
 │   │   ├── router/SKILL.md      # /router or $router
 │   │   ├── setup/SKILL.md       # /setup
 │   │   ├── write-tickets/SKILL.md   # /write-tickets
-│   │   └── fleet/SKILL.md       # /fleet: the router in the Claude desktop app
+│   │   └── fleet/SKILL.md       # /fleet in Claude desktop or $fleet in Codex
 │   ├── hooks/
 │   │   └── fleet-hook.py        # reports worker activity to the dashboard in app mode
 │   ├── scripts/
 │   │   ├── install.sh           # install workov into an existing repository
-│   │   ├── workov-run.sh        # run the ready tickets in the chosen CLI
+│   │   ├── workov-run.sh        # run ready tickets or resume approvals
+│   │   ├── landing.py           # resolve landing mode and integrate approved commits
+│   │   ├── worker_activity.py   # shared heartbeat and stall rules
 │   │   ├── apply-setup.py       # write the config, set agent models, generate the OpenCode files
 │   │   ├── start-dashboard.sh   # start or stop the dashboard and its tunnel
 │   │   ├── dashboard-server.py  # dashboard API and page server

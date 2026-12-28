@@ -25,10 +25,10 @@ If the router's brief gave you marker values (ticket number, slug, kind and main
 ```json
 {"ticket": "NNN", "slug": "<slug>", "kind": "session|subagent", "main": "<absolute path of the main checkout>"}
 ```
-and add `job/` to `.git/info/exclude`. The fleet hooks use this file to recognise a fleet worker and to report its activity to the dashboard. If the brief gave no marker values (the terminal-mode router passes none), skip this step.
+and, if needed, exclude `job/` via the file returned by `git rev-parse --git-path info/exclude`. The fleet hooks use this file to recognise a fleet worker and to report its activity to the dashboard. If the brief gave no marker values (the terminal-mode router passes none), skip this step.
 
 # Status Heartbeat (`job/status.json`)
-Maintain a status file at `job/status.json` inside your worktree (create the `job/` directory if needed, and add `job/` to `.git/info/exclude` so it doesn't pollute commits). Update `job/status.json` whenever your phase changes so the `watchdog`, `router`, and Fleet Control Dashboard know you are alive:
+Maintain a status file at `job/status.json` inside your worktree (create the `job/` directory if needed, and keep it out of commits with `git rev-parse --git-path info/exclude` if needed). Update `job/status.json` whenever your phase changes so the `watchdog`, `router`, and Fleet Control Dashboard know you are alive:
 ```json
 {
   "ticket": "NNN-slug",
@@ -43,7 +43,7 @@ Maintain a status file at `job/status.json` inside your worktree (create the `jo
 }
 ```
 
-**`updatedAt` comes from the clock.** Run `date -u +%Y-%m-%dT%H:%M:%SZ` and put its output in `updatedAt` on every heartbeat write; never type, estimate or copy it. The dashboard, `watchdog-check.sh` and the router all age heartbeats by the heartbeat file's `modification time`, so a wrong `updatedAt` never decides a stall or a reap; writing the file on every phase change is what keeps you fresh.
+**`updatedAt` comes from the clock.** Run `date -u +%Y-%m-%dT%H:%M:%SZ` and put its output in `updatedAt` on every heartbeat write; never type, estimate or copy it. Write the heartbeat on every phase change. The dashboard and watchdog use its file modification time when there is no active session hook. An active hook supplies its own activity timestamp and gives a running tool four times the normal stall threshold.
 
 The `attempt` field comes verbatim from your prompt (`Attempt: N`; default `1` on a first dispatch). Keep it accurate on every heartbeat update — the router pairs it with the ledger's `attempt`/`retriesUsed` fields (Step 1 contract) to run the retry policy, and a stale attempt value can double-build a ticket.
 
@@ -113,4 +113,4 @@ If you are not already in your own worktree and creating it fails, or committing
      ```bash
      python3 -c "import json,sys; d=json.load(open('specs/tickets/NNN-slug/results.json')); S={'PASS','FAIL','SKIP'}; assert all(k in d for k in ('ticket','branch','finishedAt','automated','checks','reviewer','budget')); assert set(d['automated'])=={'build','lint','test','typecheck'} and set(d['automated'].values())<=S; assert d['checks'] and all(set(c)>={'id','title','status','evidence','exitCode'} and c['status'] in S for c in d['checks']); assert d['reviewer'] in ('APPROVED','CHANGES_REQUIRED'); assert set(d['budget'])>={'turnsUsed','estCostUsd'}; print('results.json OK')"
      ```
-7. **Stop Dev Server & Commit**: Stop your background dev server on `$PORT`, stage your feature changes plus `specs/tickets/NNN-slug/results.md`, `results.json` and `evidence/`, commit on your worktree branch (`feat(NNN): <title>`), update `job/status.json` to `"done"`, and return your branch name and summary to the router.
+7. **Stop Dev Server & Commit**: Stop your background dev server on `$PORT`, stage your feature changes plus `specs/tickets/NNN-slug/results.md`, `results.json` and `evidence/`, commit on your worktree branch (`feat(NNN): <title>`), update `job/status.json` to `"done"`, and return your branch name, full commit SHA (`git rev-parse HEAD`) and summary to the router.

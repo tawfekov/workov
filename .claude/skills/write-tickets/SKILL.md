@@ -31,7 +31,7 @@ Who writes each state:
 
 How a verified ticket lands is configurable, and a ticket can override the global setting:
 
-- **Global default**: the `landing` key in `specs/workov.config.json` — `"direct"` (merge straight to `main`, full autopilot; the default) or `"pr"` (the merger pushes the branch and opens a GitHub PR; the ticket waits `in-review` for human review, and the router polls the PR state until it is merged). `"approve"` (app mode: the merge is the same as `direct`, but the ticket waits `awaiting-merge` until the owner approves it from the dashboard). Set it with `python3 .claude/scripts/apply-setup.py --landing direct|pr|approve`.
+- `landing` in `specs/workov.config.json` selects the default. `direct` merges into local `main`, `pr` pushes the branch and opens a GitHub pull request, and `approve` waits for the owner's dashboard approval before merging the verified commit locally. Configure it with `python3 -I .claude/scripts/apply-setup.py --landing direct|pr|approve`.
 - **Per-ticket override**: an optional `## Landing` section in the ticket's `rd.md`:
 
   ```markdown
@@ -39,7 +39,7 @@ How a verified ticket lands is configurable, and a ticket can override the globa
   - Mode: pr
   ```
 
-  `- Mode: pr` wins over the global config for that ticket; `- Mode: direct` (or omitting the section) keeps the global value. Only add the section when the ticket genuinely needs to differ from the config default — most tickets omit it.
+  Use exactly one mode. `pr`, `approve` and `direct` each override the project setting. Only add an override when the owner requests that behavior for the ticket. Omit the section to inherit the default. Check the effective mode with `python3 -I .claude/scripts/landing.py mode NNN`.
 
 PR mode requires the `gh` CLI and an `origin` remote; when either is missing, `apply-setup.py` and the `/setup` skill print a non-fatal warning, and the merger aborts PR creation cleanly (ticket stays `ready`, nothing pushed).
 

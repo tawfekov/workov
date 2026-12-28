@@ -2741,7 +2741,11 @@ table.stackable { }
     }
 
     // The status element of a card: a lamp, a symbol on the three states that need the user, and the word.
-    function buildCardStatus(status) {
+    function mergeLabel(state) {
+      return state === 'merging' ? 'Merging' : 'Merge approved';
+    }
+    function buildCardStatus(status, mergeState) {
+      if (mergeState) return h('span', { class: 'card-status run', text: mergeLabel(mergeState) });
       const key = status === '' ? 'draft' : status;
       const known = !!(STATUS_LAMP[key] && CARD_STATUS_WORD[key]);
       const lamp = known ? STATUS_LAMP[key].lamp : 'off';
@@ -2756,7 +2760,7 @@ table.stackable { }
 
     function buildCard(d) {
       const ids = [h('span', { class: 'ticket-id', text: d.id })];
-      if (d.status !== 'done') ids.push(buildCardStatus(d.status));
+      if (d.status !== 'done') ids.push(buildCardStatus(d.status, d.mergeState));
       if (d.prio === 'P0') ids.push(h('span', { class: 'plate fill-stop', title: 'Priority P0', text: 'P0' }));
       if (d.prio === 'P2') ids.push(h('span', { class: 'plate quiet', title: 'Priority P2', text: 'P2' }));
       if (d.team) ids.push(h('span', { class: 'plate quiet', text: 'team' }));
@@ -3509,7 +3513,7 @@ table.stackable { }
       const tickets = (stateData.tickets || []).map((t, i) => {
         let st = String(t.status || '').toLowerCase();
         if (!STATUS_LAMP[st]) st = 'draft';
-        return { id: String(t.id), num: pipelineNum(t.id), title: t.title || '', status: st, rank: t.prio === 'P0' ? 0 : (t.prio === 'P2' ? 2 : 1), idx: i };
+        return { id: String(t.id), num: pipelineNum(t.id), title: t.title || '', status: st, mergeState: t.mergeState, rank: t.prio === 'P0' ? 0 : (t.prio === 'P2' ? 2 : 1), idx: i };
       });
       const byNum = new Map();
       tickets.forEach(t => { if (t.num && !byNum.has(t.num)) byNum.set(t.num, t); });
@@ -3585,7 +3589,7 @@ table.stackable { }
         counts, lists, needRows, summary };
     }
 
-    function ringWords(t, kind) { return RING_LOOK[t.status].word + (kind ? (RING_NEED_WORDS[kind] || ', needs you') : ''); }
+    function ringWords(t, kind) { return (t.mergeState ? mergeLabel(t.mergeState) : RING_LOOK[t.status].word) + (kind ? (RING_NEED_WORDS[kind] || ', needs you') : ''); }
 
     // A node (waiting ring) or a lit segment (core): one <button>, outline and symbol per state (FR-8).
     function ringBuildMark(t, kind, slot) {
@@ -3593,13 +3597,13 @@ table.stackable { }
       const words = ringWords(t, kind);
       const el = h('button', {
         type: 'button', 'data-ring': slot ? 'slot' : 'node', 'data-ticket': t.id, 'data-status': t.status,
-        'data-lamp': STATUS_LAMP[t.status].lamp, 'data-look': lk.look,
+        'data-lamp': t.mergeState ? 'run' : STATUS_LAMP[t.status].lamp, 'data-look': lk.look,
         'aria-label': (slot ? 'Slot ' + slot + ', ticket ' + t.id : 'Ticket ' + t.id) + ', ' + words,
         'data-tip': t.id + ' · ' + t.title + ' · ' + words, 'data-fkey': 'ring:' + (slot ? 'slot:' : 'node:') + t.id,
       });
       if (slot) el.setAttribute('data-slot', String(slot));
       if (kind) { el.setAttribute('data-needs', '1'); el.append(h('span', { class: 'ring-halo', 'aria-hidden': 'true' })); }
-      if (lk.sym) el.append(icon(lk.sym));
+      if (lk.sym && !t.mergeState) el.append(icon(lk.sym));
       return el;
     }
 
@@ -3751,8 +3755,8 @@ table.stackable { }
       const m = ringModel(ringUi.rows);
       ringUi.m = m;
       const sig = JSON.stringify([m.phone, m.M, m.fleet, m.n,
-        m.slots.map(t => t && [t.id, t.status, t.title, m.kind.get(t.id)]),
-        m.singles.map(t => [t.id, t.status, t.title, m.kind.get(t.id)]), m.groups,
+        m.slots.map(t => t && [t.id, t.status, t.title, t.mergeState, m.kind.get(t.id)]),
+        m.singles.map(t => [t.id, t.status, t.title, t.mergeState, m.kind.get(t.id)]), m.groups,
         m.done.slice(0, RING_TICK_MAX).map(t => [t.id, t.title]), m.done.length]);
       if (changed('ring-fig', sig)) ringDrawFigure(m);
       else setText($('#ring-summary'), m.summary);
@@ -4599,7 +4603,7 @@ table.stackable { }
       if (t) {
         setText($('#drawer-title'), t.title || currentTicket);
         const st = String(t.status || '').toLowerCase();
-        const sl = STATUS_LAMP[st] || STATUS_LAMP['draft'];
+        const sl = t.mergeState ? { label: mergeLabel(t.mergeState), lamp: 'run' } : STATUS_LAMP[st] || STATUS_LAMP['draft'];
         setText($('#drawer-status'), sl.label);
         setClass($('#drawer-status'), 'plate ' + (sl.lamp === 'off' || sl.lamp === 'ready' ? 'quiet' : sl.lamp));
       }
@@ -5195,7 +5199,7 @@ table.stackable { }
 
     function buildMergeSummary(merge) {
       if (!merge || typeof merge !== 'object' || merge.resultsMissing) {
-        const note = "Results unavailable. Open the ticket's results.md before approving.";
+        const note = 'Verified results unavailable. Ask the router to verify this ticket again.';
         const stat = merge && typeof merge === 'object' && merge.diffStat ? [h('div', null, String(merge.diffStat))] : [];
         return h('div', { class: 'merge-summary note-s' }, [h('div', null, note)].concat(stat));
       }
@@ -5205,13 +5209,18 @@ table.stackable { }
       lines.push(h('div', null, 'Checks ' + (merge.checksPassed || 0) + '/' + (merge.checksTotal || 0)));
       lines.push(h('div', null, 'Reviewer ' + String(merge.reviewer || '')));
       if (merge.diffStat) lines.push(h('div', null, String(merge.diffStat)));
+      const target = merge.target;
+      lines.push(h('div', null, target
+        ? target.branch + ' · ' + target.commit.slice(0, 12) + ' · attempt ' + target.attempt
+        : 'No verified local merge target. Ask the router to verify again.'));
       return h('div', { class: 'merge-summary note-s' }, lines);
     }
 
-    async function approveMerge(ticketId) {
-      const ok = await confirmDialog('Merge ticket ' + ticketId + ' into main? Nothing is pushed.', { confirmLabel: 'Approve merge' });
+    async function approveMerge(ticketId, target) {
+      if (!target) return;
+      const ok = await confirmDialog('Merge ticket ' + ticketId + ' at ' + target.commit.slice(0, 12) + ' into main? Nothing is pushed.', { confirmLabel: 'Approve merge' });
       if (!ok) return;
-      await postControlAction(ticketId, 'approve_merge');
+      await postControlAction(ticketId, 'approve_merge', target);
     }
 
     function renderActionRow(ticketId) {
@@ -5240,7 +5249,8 @@ table.stackable { }
         box.append(h('button', { type: 'button', class: 'btn primary', disabled: !authed, onclick: () => setTicketStatus(ticketId, 'ready') }, 'Approve & mark ready'));
       } else if (st === 'awaiting-merge') {
         const mergeLabel = ms === 'approved' ? 'Merge approved, waiting for the router' : (ms === 'merging' ? 'Merging…' : 'Approve merge');
-        box.append(buildMergeSummary(t && t.merge), h('button', { type: 'button', class: 'btn primary', disabled: !authed || !!ms, onclick: () => approveMerge(ticketId) }, mergeLabel));
+        const target = t.merge && t.merge.target;
+        box.append(buildMergeSummary(t.merge), h('button', { type: 'button', class: 'btn primary', disabled: !authed || !target || !!ms, onclick: () => approveMerge(ticketId, target) }, mergeLabel));
       } else if (st === 'specifying') {
         box.append(h('span', { class: 'note-s', text: 'Being written by a ticket writer. Approve it once it is a draft.' }));
       } else if (decision) {
@@ -5314,14 +5324,14 @@ table.stackable { }
       box.append(stopBtn);
     }
 
-    async function postControlAction(ticketId, action) {
+    async function postControlAction(ticketId, action, target) {
       const labels = { pause_ticket: 'pause', resume_ticket: 'resume', stop_worker: 'stop', rerun_checker: 're-run checker' };
       try {
-        const res = await fetch('/api/action', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ action: action, ticket: ticketId }) });
+        const res = await fetch('/api/action', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ action, ticket: ticketId, target }) });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
           const msg = action === 'approve_merge'
-            ? 'Merge approved. The router will land it.'
+            ? 'Approval queued. Resume the router if it is not running.'
             : `Queued ${labels[action] || action} for ${ticketId}. The router runs it on its next cycle.`;
           showToast(msg);
           announce(msg);
