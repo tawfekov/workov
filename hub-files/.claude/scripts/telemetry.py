@@ -35,9 +35,10 @@ Attribution
 -----------
 Claude Code : the record's own `attributionAgent` / `subagent_type`, else the
               sub-agent sidecar `agent-*.meta.json` `agentType`, else the main
-              session's `agent-setting` record. Only when none exists does
-              filename / entrypoint guessing apply (last resort), and unknown
-              roles land in "other". Records are de-duplicated on
+              session's `agent-setting` record. When none names a fleet role,
+              the first prompt, the ticket folder and the entrypoint decide
+              (a session the app started that is no fleet run is "chat"), and
+              the rest lands in "other". Records are de-duplicated on
               (message id, request id) because one API response is logged once
               per content block.
 OpenCode    : `message` joined to `session` on the real session id; role is the
@@ -116,7 +117,7 @@ CACHE_WRITE_1H_MULTIPLIER = 2.0  # a 1-hour one costs 2x
 
 ROLES = (
     "router", "worker", "teammate", "reviewer", "reproducer", "tester",
-    "merger", "checker", "watchdog", "planner", "designer", "delegate", "other",
+    "merger", "checker", "watchdog", "planner", "designer", "delegate", "chat", "other",
 )
 WINDOWS = ("run", "today", "all")
 
@@ -325,8 +326,52 @@ def _parse_meta(path: Path):
     }
 
 
+# How the first message of a session the fleet started begins (app/chat-engine.js FLEET_PROMPT knows the same sentences). Any other session the
+# Workov app started (its entrypoint is "sdk-...") is a chat.
+_FLEET_PROMPTS = ((re.compile(r"\s*Build ticket \d{3}\b"), "worker"), (re.compile(r"\s*Review ticket\b"), "reviewer"),
+                  (re.compile(r"\s*Write the ticket\b"), "planner"), (re.compile(r"\s*Design the\b[^\n]*\bticket\b"), "designer"))
+_TICKET_FOLDER = re.compile(r"(?<!specs/tickets)[-/]\d{3}-[a-z][\w-]*(?:/|$)")
+
+
+def _first_prompt(lines) -> str:
+    for line in lines[:400]:
+        if '"user"' not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if rec.get("type") != "user" or rec.get("isMeta"):
+            continue
+        content = (rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else ""
+        if isinstance(content, list):
+            content = " ".join(str(c.get("text") or "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+        return str(content or "")[:600]
+    return ""
+
+
+def _guess_claude_role(rec, path: Path, prompt: str) -> str:
+    """The role of a session, or of a general helper inside it, that carries no fleet role of its own."""
+    hint = f"{rec.get('entrypoint', '')} {path.name}".lower()
+    if "router" in hint:
+        return "router"
+    if "watchdog" in hint:
+        return "watchdog"
+    for pattern, role in _FLEET_PROMPTS:
+        if pattern.match(prompt):
+            return role
+    # a headless Claude worker has no agent marker, but it always runs in its ticket's own worktree folder (<project>-NNN-slug or
+    # <project>-tickets/NNN-slug): that folder is the proof, also when a command or a helper moved elsewhere
+    parts = path.parts
+    log_folder = parts[parts.index(".claude") + 2] if ".claude" in parts[:-3] else path.parent.name
+    if re.search(r"-\d{3}-[a-z]", log_folder) or _TICKET_FOLDER.search(str(rec.get("cwd") or "").replace("\\", "/")):
+        return "worker"
+    return "chat" if str(rec.get("entrypoint") or "").startswith("sdk") else "other"
+
+
 def _parse_claude_file(path: Path):
     lines, truncated = _tail_lines(path)
+    prompt = _first_prompt(lines)
     meta = {}
     if path.name.startswith("agent-"):
         meta = _cached(path.with_suffix(".meta.json"), _parse_meta) or {}
@@ -364,14 +409,9 @@ def _parse_claude_file(path: Path):
 
         role = (rec.get("attributionAgent") or rec.get("subagent_type")
                 or rec.get("agent_type") or meta.get("agentType") or session_role)
-        if not role:
-            # Last resort only: guess from the entrypoint / file name.
-            hint = f"{rec.get('entrypoint', '')} {path.name}".lower()
-            role = "router" if "router" in hint else ("watchdog" if "watchdog" in hint else "other")
-            # a headless Claude worker has no agent marker, but it always runs in its ticket's own worktree folder
-            # (<project>-NNN-slug): that folder is the proof, so its spend is the worker's, not "other"
-            if role == "other" and re.search(r"[-/]\d{3}-[a-z][\w-]*$", str(rec.get("cwd") or "").replace("\\", "/").rstrip("/")):
-                role = "worker"
+        role = _norm_role(role)
+        if role == "other":
+            role = _guess_claude_role(rec, path, prompt)
 
         ticket = (_ticket_from_branch(rec.get("gitBranch")) or meta.get("ticket")
                   or _ticket_from_dir(rec.get("cwd")))

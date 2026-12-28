@@ -150,5 +150,27 @@ class MovedData(Base):
         self.assertEqual(got["byTicket"]["EJA-018"]["tokens"], 100)
 
 
+class Roles(Base):
+    def roles(self):
+        return {r: v["tokens"] for r, v in self.get()["byRole"].items() if v["tokens"]}
+
+    def test_chats_have_their_own_role(self):
+        self.claude(self.hub, first="can you check the router?", entrypoint="sdk-ts", i=1)
+        self.claude(self.hub, sub="a1", meta={"agentType": "general-purpose"}, first="look at x", entrypoint="sdk-ts", attributionAgent="general-purpose", i=10)
+        self.claude(self.hub / "job", session="s2", entrypoint="sdk-cli", first="hello", i=100)
+        self.claude(self.hub, session="s3", entrypoint="cli", first="hello", i=1000)
+        self.assertEqual(self.roles(), {"chat": 111, "other": 1000})
+
+    def test_a_fleet_run_is_not_a_chat(self):
+        ticket = self.project.parent / "ejad-hr-tickets" / "028-dashboard-home"
+        self.claude(ticket, first="Build ticket 028 solo.", entrypoint="sdk-cli", i=1)
+        self.claude(ticket, session="s2", entrypoint="sdk-cli", i=10)
+        self.claude(ticket, session="s2", sub="a1", meta={"agentType": "general-purpose"}, entrypoint="sdk-cli", i=100)
+        self.claude(self.project, session="s3", first="Write the ticket `specs/tickets/030-x`.", entrypoint="sdk-ts", i=1000)
+        self.claude(self.project, session="s4", first="Design the mockup of the ticket `x`.", entrypoint="sdk-cli", i=10_000)
+        self.claude(ticket, session="s5", sub="a2", meta={"agentType": "tester"}, entrypoint="sdk-cli", i=100_000)
+        self.assertEqual(self.roles(), {"worker": 111, "planner": 1000, "designer": 10_000, "tester": 100_000})
+
+
 if __name__ == "__main__":
     unittest.main()
