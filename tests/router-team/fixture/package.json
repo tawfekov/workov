@@ -1,0 +1,11 @@
+{
+  "name": "stock-count",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "node --check dist/stock.js && node --check dist/cli.js && git diff --check",
+    "test": "node --test test/*.test.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

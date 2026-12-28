@@ -41,6 +41,8 @@ If the user passes `install_into=<path>` (or asks to install / share this workfl
 bash .claude/scripts/install.sh <path>
 ```
 
+When the user requests Codex sandbox permissions, use `install.sh --codex <path>`. This enables Git writes and outbound networking for trusted Codex sessions by creating `.codex/config.toml` only if absent. An existing Codex configuration stays in place.
+
 The installer is **idempotent and non-destructive**:
 - The target must exist and be a git repo (otherwise it exits 1 with a clear error). It refuses (exit 1) if a directory it would write into (`.claude`, `.claude/agents`, `.workov-backup`, `specs`, ...) is a symlink in the target, so nothing is ever written outside the repo. A symlinked (or dangling) `specs/workov.config.json` or `specs/tickets/BOARD.md` in the target is refused the same way (exit 1, nothing written through it). The check covers every destination up front, so a refused run copies nothing. `bash .claude/scripts/install.sh --help` prints usage.
 - It copies `.claude/agents/`, `.claude/skills/`, `.claude/scripts/`, `.claude/dashboard/`, `.claude/settings.json`, `.opencode/agents/`, `opencode.json`, and `.agents/skills/`, and creates the `specs/` skeleton (`specs/workov.config.json` with defaults, `specs/tickets/BOARD.md` with the empty header) only if absent.

@@ -64,6 +64,9 @@ When `models.worker.delegateCli` in `specs/workov.config.json` is `"codex"` or `
 
 If the delegate CLI is unavailable or fails (e.g. network-blocked), fall back to implementing the subtask yourself and note the failure in your results — a clean delegation-failure path never blocks the ticket.
 
+# When Git Is Blocked
+If you are not already in your own worktree and creating it fails, or committing on your branch is refused (a sandbox, a permission error, or instructions that forbid git writes), stop. Never build in the main checkout and never leave the work uncommitted for someone else. Set your heartbeat `phase` to `blocked` with the exact error in `note`, report that error to the router, and end.
+
 # Execution Steps
 
 1. **Read Spec**: Read `specs/tickets/NNN-slug/rd.md` and `specs/tickets/NNN-slug/eval.md` completely (and `specs/tickets/NNN-slug/user-decision.md` if present).

@@ -6,6 +6,8 @@ Quick reference:
 
 | Symptom | Section |
 | --- | --- |
+| Codex cannot create a worktree, commit or start the dashboard | [Codex project permissions](#codex-worktree-commit-or-dashboard-fails) |
+| Node tests fail with `EPERM` inside Codex | [Child process output](#codex-runs-the-cli-but-node-tests-fail-with-eperm) |
 | `Address already in use`, a worker cannot start its dev server | [Port conflicts](#port-conflicts) |
 | `.claude/worktrees/` is full of old directories, `git worktree list` shows dead entries | [Stale worktrees](#stale-worktrees) |
 | Dashboard rejects your token, or you leaked it | [Token rotation](#token-rotation) |
@@ -18,6 +20,7 @@ Quick reference:
 | The dashboard on this computer shows Sign in or answers 401 | [The dashboard asks for a token on this computer](#the-dashboard-asks-for-a-token-on-this-computer) |
 | HTTP 429 "locked out" on the dashboard | [Dashboard lockout](#dashboard-lockout) |
 | A dashboard action returns 401, 403 or 415 | [Dashboard actions return 401, 403 or 415](#dashboard-actions-return-401-403-or-415) |
+| A worker or the merger will not commit or merge | [Worker or merger refuses to commit](#worker-or-merger-refuses-to-commit) |
 | `selftest.py` reports a FAIL | [Selftest failures](#selftest-failures) |
 | The router bounces a finished ticket back to its worker | [Missing or corrupt results.json](#missing-or-corrupt-resultsjson) |
 | Dispatch is paused after a provider-limit death | [Swarm degraded: continue / Resume Swarm](#swarm-degraded-continue--resume-swarm) |
@@ -25,6 +28,42 @@ Quick reference:
 | `apply-setup.py` no longer prints my token | [Token rotation](#token-rotation) |
 
 ---
+
+## Codex: worktree, commit or dashboard fails
+
+**Symptom.** Running the router in Codex, a worker reports `fatal: cannot lock ref 'refs/heads/feat/NNN-...'`, commits or merges fail, a dev server fails with `PermissionError: [Errno 1] Operation not permitted`, or `start-dashboard.sh` says `this session may not open network ports`.
+
+**Cause.** The active sandbox may restrict Git writes or sockets. Codex loads project settings only after you trust the project. A lock error can also come from another Git process.
+
+**Fix.** Preserve the worker's checkout and check the exact error in its heartbeat. Review your Git rules, the project settings and the trust prompt in interactive Codex. The optional `bash workov/.claude/scripts/install.sh --codex /path/to/your-repo` creates `.codex/config.toml` if missing. It permits Git writes and outbound networking in trusted workspace-write sessions. Review an existing file manually. Restart Codex after any changes. For the dashboard alone, run `bash .claude/scripts/start-dashboard.sh` in a separate terminal.
+
+## Codex runs the CLI but Node tests fail with EPERM
+
+**Symptom.** The CLI works by itself, but tests using `child_process.spawnSync` receive empty output or report `EPERM`. Even a blocked router run can exit 0.
+
+**Check.** Run this small local probe in the same execution environment as the tester.
+
+```bash
+node -e 'const r = require("node:child_process").spawnSync(process.execPath, ["-e", "console.log(42)"], {encoding:"utf8"}); console.log(r.error?.message, r.stdout)'
+```
+
+**Fix.** If the probe fails only inside the network-disabled sandbox, review the [Codex project permissions](#codex-worktree-commit-or-dashboard-fails). On the tested Linux host, enabling `sandbox_workspace_write.network_access` restored child output capture. This setting also allows outbound connections. If your policy prohibits that access, keep the ticket blocked until the tester can run in a permitted environment. Check the board and `results.json` before considering the ticket complete.
+
+## Worker or merger refuses to commit
+
+**Symptom.** A ticket is built and its checks pass, but it stays `blocked` because the worker or the merger will not commit or merge. Answering "commit" in chat or on the dashboard changes nothing. Or the router dispatches nothing and names a rule in your instructions.
+
+**Cause.** Your own instructions forbid commits, for example a "never commit unless I ask in the current conversation" rule in `~/.claude/CLAUDE.md`. Every agent loads that file, and a sub-agent cannot see what you typed in the router's chat.
+
+**Fix, Claude Code and the desktop app.** Add this below the rule, then start a new session:
+
+```markdown
+- **Exception: workov projects.** In a repository that contains `specs/workov.config.json`, the workov agents (router, worker, teammate, merger, reproducer) may create branches and worktrees, commit to ticket or fix branches, and merge into the local `main` while building tickets I approved. This counts as my explicit request, including for sub-agents. Never push unless I ask in the current conversation.
+```
+
+With `landing: "pr"`, also allow pushing ticket branches there. To finish a ticket that is already blocked, commit in its worktree yourself and tell the router `committed`.
+
+**Fix, Codex.** If the rule accepts a per-request exception, `bash .claude/scripts/workov-run.sh codex --allow-commits` authorizes local branches, worktrees, commits and merges for that run. It leaves sandbox settings alone. If the rule forbids exceptions, resolve that restriction before dispatch. Approving a ticket on the dashboard grants no Git permissions.
 
 ## Port conflicts
 

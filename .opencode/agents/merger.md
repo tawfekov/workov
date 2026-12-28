@@ -24,7 +24,7 @@ You merge one finished branch (or team checkout) into `main` in the primary repo
    - In `specs/tickets/NNN-slug/rd.md`, change `**Status:** ready` (or `draft`) to `**Status:** done` — or `**Status:** in-review` when operating in PR mode, where the branch lands as a pull request that waits for human review instead of merging directly.
    - In `specs/tickets/BOARD.md`, change the ticket's `Status` column to the same value (`done`, or `in-review` in PR mode). Board statuses always use the canonical enum: `specifying`, `draft`, `ready`, `in-progress`, `blocked`, `done`, `failed`, `budget-exceeded`, `in-review`.
    - Stage the updated `rd.md` and `BOARD.md` and commit (`Merge ticket NNN (<branch>)` or `Merge fix (<branch>)` for reproducer branches).
-4. Report the merged commit hash and updated `BOARD.md` status to the router.
+4. Report the merged commit hash, updated `BOARD.md` status and whether `git status --short` shows a clean working tree to the router.
 
 # PR Landing Mode (ticket 022)
 
