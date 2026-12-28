@@ -1,0 +1,3 @@
+# Stock count
+Local CLI only. Node, npm and the TypeScript compiler are already on PATH. Use npm run build before npm run lint and npm test. npm run typecheck checks types. No dependencies, downloads, browser, server or deployment.
+The Workov team has explicit permission to create local worktrees and branches, commit and merge within this disposable Git repo. Never push, use other projects, change global settings, access a network service or install dependencies. Work only on the approved ticket using its contract, tester, reviewer, merger and post-merge CLI checker. Keep Workov assets unchanged.

@@ -97,3 +97,9 @@ This is the repo's curated smoke list of critical flows. The `checker` agent's *
   4. `curl -s -o /dev/null -D specs/regression-evidence/R-8-headers.txt http://127.0.0.1:<dashboard.port>/`
   5. `grep -c -i -E "^content-security-policy: .*script-src 'nonce-[0-9a-f]{32}'.*frame-ancestors 'none'" specs/regression-evidence/R-8-headers.txt`
 - **Pass criteria**: step 1 prints `401` (a DNS-rebinding `Host` is remote). Step 2 prints `200` (plain loopback reads stay open). Step 3 prints `401 text/html; charset=utf-8` (the sign-in page). Step 5 prints `1`.
+
+### R-9: Router launch and team status
+- Type: CLI
+- **Steps**
+  1. In the Workov source checkout, run `python3 .claude/scripts/selftest.py --filter router`.
+- **Pass criteria** — Exit code 0 with `PASS router_skill_reachable`, `PASS router_install`, `PASS router_launch` and `PASS router_team_state`. The tests use temporary repositories, local CLI stand-ins and a temporary dashboard. Both owners appear in the dashboard and the blocked ticket awaits a decision.
