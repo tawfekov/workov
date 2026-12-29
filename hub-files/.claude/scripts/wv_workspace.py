@@ -1,4 +1,4 @@
-"""Workspace API for the dashboard (installed as .claude/scripts/wv_workspace.py by patches/tmzm-workspace.cjs).
+"""Workspace API for the dashboard.
 
 Routes (all under /api/ws/, hooked into dashboard-server.py by two anchored lines):
   GET  projects | wtinfo | tree | file | status | diff | blob | blame | log | show | search | delinfo | branches | settings | app/<asset> | pty/stream | pty/read | pty/list
@@ -38,7 +38,7 @@ import urllib.parse
 from pathlib import Path
 
 try:
-    import wv_pty  # ConPTY terminal (installed next to this file by tmzm-workspace)
+    import wv_pty  # ConPTY terminal
 except ImportError:  # pragma: no cover
     wv_pty = None
 

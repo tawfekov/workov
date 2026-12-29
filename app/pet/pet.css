@@ -21,7 +21,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-l
 
 /* what it says */
 #bubble{position:absolute;left:0;top:0;z-index:8;width:max-content;max-width:300px;background:var(--surface);border:1px solid var(--line2);border-radius:14px;box-shadow:var(--shadow);--tail:50%}
-[data-theme=tmzm] #bubble{border-radius:5px}[data-theme=cyberpunk] #bubble{border-radius:0}
+[data-theme=workov] #bubble{border-radius:5px}[data-theme=cyberpunk] #bubble{border-radius:0}
 #bubble::after{content:"";position:absolute;left:var(--tail);width:13px;height:13px;background:inherit;border:solid var(--line2);border-width:0 1px 1px 0;transform:translateX(-50%) rotate(45deg);bottom:-7px}
 #bubble.below::after{bottom:auto;top:-7px;transform:translateX(-50%) rotate(225deg)}
 #bubble>div{padding:10px 14px}#bubble p{margin:0;text-wrap:pretty}

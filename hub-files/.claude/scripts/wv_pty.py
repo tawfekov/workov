@@ -1,5 +1,5 @@
 """wv_pty: a real Windows pseudo console (ConPTY) driven with ctypes only. No third-party package, no native build.
-Installed as .claude/scripts/wv_pty.py next to wv_workspace.py by patches/tmzm-workspace.cjs.
+Installed as .claude/scripts/wv_pty.py next to wv_workspace.py.
 
 What it gives the Workspace terminal: the child process (Git Bash, else PowerShell/cmd) sees a real TTY, so Ctrl+C interrupts,
 Tab completes, history and line editing are done by the shell itself, colours work, and full-screen programs (vim, less, top,

@@ -420,7 +420,8 @@ function setupChat() {
     if (!fromDashboard(e) || !s || typeof s !== 'object') return;
     const tokens = {}; // only plain design values are passed on
     for (const [k, v] of Object.entries(s.tokens || {})) if (/^[a-z0-9-]{1,30}$/.test(k) && typeof v === 'string' && v.length < 400 && !/[<>;{}]/.test(v)) tokens[k] = v;
-    lastTheme = { style: ['andon', 'cyberpunk', 'tmzm'].includes(s.style) ? s.style : 'andon', mode: s.mode === 'light' ? 'light' : 'dark', tokens };
+    const style = s.style === 'tmzm' ? 'workov' : s.style; // older dashboard
+    lastTheme = { style: ['andon', 'cyberpunk', 'workov'].includes(style) ? style : 'andon', mode: s.mode === 'light' ? 'light' : 'dark', tokens };
     for (const w of chatContents()) w.send('chat:event', 'theme', lastTheme);
     if (chatView && !chatView.webContents.isDestroyed() && /^#[0-9a-f]{3,8}$/i.test(tokens.bg || '')) chatView.setBackgroundColor(tokens.bg);
   });

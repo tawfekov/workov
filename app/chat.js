@@ -673,12 +673,13 @@ function meta(d) {
 let themeSig = '';
 function followDashboard(d) {
   const r = document.documentElement; if (r.classList.contains('pending')) r.classList.remove('pending');
-  const sig = JSON.stringify([d.style, d.mode, d.tokens || {}]); if (sig === themeSig) return; themeSig = sig; // the same theme again (it is sent on every load): touch nothing
-  r.dataset.theme = d.style; r.dataset.mode = d.mode;
+  const style = chatThemeId(d.style) || 'andon';
+  const sig = JSON.stringify([style, d.mode, d.tokens || {}]); if (sig === themeSig) return; themeSig = sig; // the same theme again (it is sent on every load): touch nothing
+  r.dataset.theme = style; r.dataset.mode = d.mode;
   for (const [k, v] of Object.entries(d.tokens || {})) if (r.style.getPropertyValue('--' + k) !== v) r.style.setProperty('--' + k, v);
   const rc = parseFloat((d.tokens || {})['r-control']); r.style.setProperty('--rk', Number.isFinite(rc) ? String(Math.min(1.6, rc / 6)) : '1');
   r.style.setProperty('--rpill', Number.isFinite(rc) && rc < 3 ? rc + 'px' : '999px');
-  if ($('theme')) $('theme').value = d.style;
+  if ($('theme')) $('theme').value = style;
 }
 // Events from the engine arrive one by one (a resumed chat or a reload sends its whole history as hundreds of them). They are queued and
 // rendered per frame; a burst longer than BULK_AT is rendered while the thread is hidden behind a skeleton, with ONE scroll to the end after it,

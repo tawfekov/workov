@@ -21,18 +21,20 @@ Each tool ran separately on fresh copies of both a neutral hub and a managed pro
 | Result on each target | Scripts | Finding |
 | --- | ---: | --- |
 | No change | 21 | The shipped files already contain the behavior or a newer implementation. The inventory lists the corresponding source location for each tool. |
-| Moved existing CSS | 1 | `tmzm-nav` changes the position of the navigation stylesheet. Its contents and the rest of the document match. |
-| Removed features | 2 | `tmzm-boardops` removes the nested ticket checkbox. `tmzm-rebuild2` removes delivery grouping and parts of nested ticket rendering. |
-| Regressed privacy checks | 1 | `tmzm-workspace` overwrites the current Workspace API with an older template. Three privacy tests failed on each patched copy. |
-| Exited with an error | 2 | `tmzm-fast-state` expects old process lookup decorators. `tmzm-review-branch` expects inline branch resolution that now lives in the stage engine. Neither wrote changes. |
+| Moved existing CSS | 1 | `dashboard-topbar` changes the position of the navigation stylesheet. Its contents and the rest of the document match. |
+| Removed features | 2 | `board-operations` removes the nested ticket checkbox. `dashboard-views` removes delivery grouping and parts of nested ticket rendering. |
+| Regressed privacy checks | 1 | `workspace` overwrites the current Workspace API with an older template. Three privacy tests failed on each patched copy. |
+| Exited with an error | 2 | `fast-state` expects old process lookup decorators. `review-branch` expects inline branch resolution that now lives in the stage engine. Neither wrote changes. |
 
-On both targets, the dashboard smoke test passed after each of the four tools that changed files. It missed all three regressions. Comparing the [board controls](../hub-files/.claude/dashboard/index.html#L4943), [delivery grouping](../hub-files/.claude/dashboard/index.html#L7872-L7885) and [nesting logic](../hub-files/.claude/dashboard/index.html#L8263-L8264) exposed the UI changes. The [Workspace tests](../tests/test_workspace_secrets.py) passed on both unmodified targets with one Windows-only skip. The [manual Workspace patch](../patches/tmzm-workspace.cjs#L40-L49) replaced the module containing the [current filters](../hub-files/.claude/scripts/wv_workspace.py#L1000-L1032).
+On both targets, the dashboard smoke test passed after each of the four tools that changed files. It missed all three regressions. Comparing the [board controls](../hub-files/.claude/dashboard/index.html#L4945), [delivery grouping](../hub-files/.claude/dashboard/index.html#L7874-L7887) and [nesting logic](../hub-files/.claude/dashboard/index.html#L8265-L8266) exposed the UI changes. The [Workspace tests](../tests/test_workspace_secrets.py) passed on both unmodified targets with one Windows-only skip. The [manual Workspace patch](../patches/workspace.cjs#L40-L49) replaced the module containing the [current filters](../hub-files/.claude/scripts/wv_workspace.py#L1000-L1032).
 
-No code in the current repository calls these 27 tools. A search of GitHub issues, pull request descriptions and comments in the upstream repository and contributing fork found no exact filename mentions. The old installer listed 26 of them. It supplied no arguments, so `tmzm-review-branch` had no target. `tmzm-land-skip-push` was never listed. Both were tested with explicit targets here. Older deployments and private automation may still call these tools.
+No code in the current repository calls these 27 tools. The original audit found no exact mentions of their former filenames in GitHub issues, pull request descriptions or comments in the upstream repository and contributing fork. The old installer listed 26 of them. It supplied no arguments, so `review-branch` had no target. `land-skip-push` was never listed. Both were tested with explicit targets here. Older deployments and private automation may still call these tools.
+
+The names here and in the inventory reflect the Workov theme rename. To map an older manual command to its current filename, run `git diff --name-status -M40% e1acafc HEAD -- patches/` and look for the file in the rename list.
 
 ## Why the number fell
 
-The [previous installer](https://github.com/tawfekov/workov/blob/a88453fcedb16353a3ce6edf5553949b80b5345e/install.sh) listed 136 names. [Commit bb27442](https://github.com/tawfekov/workov/commit/bb27442f43412a38c26fcd4e2e59bc68d1c44830) switched to shipping the finished hub. The current loop retains 13 old names and adds two extracted agent rules, `agent-implementer` and `agent-stages`. Of the 123 names dropped from the loop, six still have migration or test callers. Only `tmzm-land-skip-push.cjs` appears in neither installer list.
+The [previous installer](https://github.com/tawfekov/workov/blob/a88453fcedb16353a3ce6edf5553949b80b5345e/install.sh) listed 136 names. [Commit bb27442](https://github.com/tawfekov/workov/commit/bb27442f43412a38c26fcd4e2e59bc68d1c44830) switched to shipping the finished hub. The current loop retains 13 old names and adds two extracted agent rules, `agent-implementer` and `agent-stages`. Of the 123 names dropped from the loop, six still have migration or test callers. Only `land-skip-push.cjs` appears in neither installer list.
 
 The [desktop launcher](../app/add-project.js#L23-L50) calls the same [installer](../install.sh#L158-L169) for the hub and projects. It copies `overlay/` and `hub-files/` before applying the 15 patches to the generated agent instructions. [Electron packaging](../app/package.json#L92-L107) still selects the entire patches directory. [Syntax checking](../scripts/check-syntax.sh) also enumerates the scripts. Neither proves that an installed workflow executes a patch.
 
@@ -69,11 +71,11 @@ Two sections can be reviewed separately if these rules are consolidated. The [de
 | `claude-runtime.cjs` | [Claude runtime fixture](../tests/test_claude_runtime.py#L199) |
 | `gemini-runtime.cjs` | [Gemini runtime fixture](../tests/test_gemini_runtime.py#L342) |
 | `stages-v2.cjs` | [Dashboard stage test](../tests/e2e_stages.py#L60-L65) applies it twice. |
-| `tmzm-quick.cjs` | [Dashboard smoke test](../tests/smoke_dashboard.cjs#L48) runs through [the headless test](../tests/headless.cjs). |
+| `quick-actions.cjs` | [Dashboard smoke test](../tests/smoke_dashboard.cjs#L48) runs through [the headless test](../tests/headless.cjs). |
 
-The [evidence test](../tests/test_evidence.py#L65) also calls `evidence-sheets.cjs`, already counted in the 15. Keep the 12 companion fragments and stylesheets listed in the inventory for the five test scripts. Preserve `patches/install-files.py`, `patches/office/` and `patches/tmzm-workspace.vendor/`. Installation uses them directly.
+The [evidence test](../tests/test_evidence.py#L65) also calls `evidence-sheets.cjs`, already counted in the 15. Keep the 12 companion fragments and stylesheets listed in the inventory for the five test scripts. Preserve `patches/install-files.py`, `patches/office/` and `patches/workspace.vendor/`. Installation uses them directly.
 
-## Verification of the cleanup
+## Verification of the cleanup before the theme rename
 
 The checks ran in disposable Linux environments using Python 3.12 and Node 22. The 27 manual tools were tested only on throwaway copies. The following results are for the unmodified installation after cleanup.
 

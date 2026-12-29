@@ -61,8 +61,8 @@ async function check() {
 }
 // theme and light/dark: the same saved choice the chat uses (chat-boot.js reads it before the first paint)
 (function () {
-  const root = document.documentElement, btn = $('theme'), themes = ['tmzm', 'andon', 'cyberpunk'], names = { tmzm: 'Tmzm', andon: 'Andon', cyberpunk: 'Cyberpunk' };
-  const label = () => { btn.textContent = 'Theme: ' + (names[root.dataset.theme] || 'Tmzm'); $('mode').textContent = root.dataset.mode === 'light' ? 'Dark mode' : 'Light mode'; };
+  const root = document.documentElement, btn = $('theme'), themes = ['workov', 'andon', 'cyberpunk'], names = { workov: 'Workov', andon: 'Andon', cyberpunk: 'Cyberpunk' };
+  const label = () => { btn.textContent = 'Theme: ' + (names[root.dataset.theme] || 'Workov'); $('mode').textContent = root.dataset.mode === 'light' ? 'Dark mode' : 'Light mode'; };
   const save = () => { try { localStorage.setItem('chat.theme', root.dataset.theme); localStorage.setItem('chat.mode', root.dataset.mode); } catch { /* not saved */ } };
   btn.onclick = () => { root.dataset.theme = themes[(themes.indexOf(root.dataset.theme) + 1) % themes.length]; save(); label(); };
   $('mode').onclick = () => { root.dataset.mode = root.dataset.mode === 'light' ? 'dark' : 'light'; save(); label(); };

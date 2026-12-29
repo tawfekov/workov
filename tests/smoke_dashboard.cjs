@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Smoke test of a hub's dashboard: every inline script and the workspace script parse, both Python modules compile, the import resolver
-// works on a throwaway project, and tmzm-quick is idempotent on a copy of the dashboard. No server is started and the hub is not changed.
+// works on a throwaway project, and quick-actions is idempotent on a copy of the dashboard. No server is started and the hub is not changed.
 // usage: node tests/smoke_dashboard.cjs [hub dir]   (default: ~/Workov/hub)
 const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm');
 const { spawnSync } = require('child_process');
@@ -41,11 +41,11 @@ check('import resolver finds files and refuses to leave the project', () => {
   if (c !== false) throw new Error('a path outside the project resolved');
   if (files.length !== 3) throw new Error('file list has ' + files.length + ' entries, expected 3');
 });
-check('tmzm-quick is idempotent', () => {
+check('quick-actions is idempotent', () => {
   const t = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-smoke-'));
   fs.mkdirSync(path.join(t, '.claude', 'dashboard'), { recursive: true });
   fs.copyFileSync(path.join(dash, 'index.html'), path.join(t, '.claude', 'dashboard', 'index.html'));
-  const run = () => spawnSync(process.execPath, [path.join(patches, 'tmzm-quick.cjs'), t], { encoding: 'utf8' });
+  const run = () => spawnSync(process.execPath, [path.join(patches, 'quick-actions.cjs'), t], { encoding: 'utf8' });
   run(); const one = fs.readFileSync(path.join(t, '.claude', 'dashboard', 'index.html'));
   const r2 = run(); const two = fs.readFileSync(path.join(t, '.claude', 'dashboard', 'index.html'));
   fs.rmSync(t, { recursive: true, force: true });

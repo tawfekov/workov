@@ -6,13 +6,15 @@
     <meta name="color-scheme" content="dark light" />
     <title>Dashboard (:3080)</title>
     <script>
-      /* Apply a stored theme (Andon Dark or Light, or Cyberpunk) before first paint (the System panel stores it). */
+      /* Restore the saved theme before first paint, even if storage is read-only. */
       try {
         (function () {
           var mm = localStorage.getItem('mc.mode') || 'auto'; document.documentElement.setAttribute('data-mode', mm === 'auto' ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : (mm === 'light' ? 'light' : 'dark'));
-          var t = localStorage.getItem('mc.theme');
-          if (t === 'dark' || t === 'light' || t === 'cyberpunk' || t === 'tmzm')
+          var saved = localStorage.getItem('mc.theme');
+          var t = saved === 'tmzm' ? 'workov' : saved;
+          if (t === 'dark' || t === 'light' || t === 'cyberpunk' || t === 'workov')
             document.documentElement.setAttribute('data-theme', t);
+          if (t !== saved) localStorage.setItem('mc.theme', t);
         })();
       } catch (e) {
         /* storage blocked */
@@ -3778,8 +3780,8 @@
         --cp-text-glow: 0 0 10px rgb(0 229 255 / 0.35);
         --cp-glitch-dur: 280ms;
       }
-      /* Tmzm: gold on ink (dark) or vellum (light), after the portfolio. One accent voice: gold. */
-      :root[data-theme='tmzm'] {
+      /* Workov uses gold on ink in dark mode and gold on vellum in light mode. */
+      :root[data-theme='workov'] {
         color-scheme: dark;
         --bg: #0f0e0b;
         --surface-1: #1a1813;
@@ -3815,7 +3817,7 @@
         --shadow-float: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(201 161 74 / 0.18);
       }
       @media (prefers-color-scheme: light) {
-        :root[data-theme='tmzm'] {
+        :root[data-theme='workov'] {
           color-scheme: light;
           --bg: #f4f3ef;
           --surface-1: #fbfaf7;
@@ -3843,23 +3845,23 @@
           --shadow-float: 0 12px 32px -10px rgb(22 20 15 / 0.28), 0 2px 6px rgb(22 20 15 / 0.12);
         }
       }
-      :root[data-theme='tmzm'] h2.sec {
+      :root[data-theme='workov'] h2.sec {
         font-family: var(--font-display);
         text-transform: uppercase;
         letter-spacing: 0.04em;
         font-weight: 700;
       }
-      :root[data-theme='tmzm'] h2.sec::before {
+      :root[data-theme='workov'] h2.sec::before {
         content: '{ ';
         color: var(--btn-primary-bg);
         font-family: var(--font-mono);
       }
-      :root[data-theme='tmzm'] h2.sec::after {
+      :root[data-theme='workov'] h2.sec::after {
         content: ' }';
         color: var(--btn-primary-bg);
         font-family: var(--font-mono);
       }
-      :root[data-theme='tmzm'] .stat-value {
+      :root[data-theme='workov'] .stat-value {
         font-family: var(--font-display);
       }
       /* texture and type */
@@ -4290,7 +4292,7 @@
       ::selection {
         background: color-mix(in srgb, var(--btn-primary-bg) 45%, transparent);
       }
-      /* scrollbars: see tmzm-rb-css (one style everywhere) */
+      /* scrollbars: see wv-layout-css (one style everywhere) */
       @media (prefers-reduced-motion: no-preference) {
         html {
           scroll-behavior: smooth;
@@ -4464,8 +4466,8 @@
 .worker-models .wm-old { color: var(--text-3); }
 </style>
 <style id="wv-themes2-css">
-/* ---- Tmzm: both palettes follow the Mode (these beat the older system-setting media query by specificity) ---- */
-:root[data-theme="tmzm"][data-mode="dark"] {
+/* ---- Workov: both palettes follow the Mode (these beat the older system-setting media query by specificity) ---- */
+:root[data-theme="workov"][data-mode="dark"] {
   color-scheme: dark;
   --bg: #0f0e0b; --surface-1: #1a1813; --surface-2: #25221b; --surface-3: #2e2a22;
   --line: #3a352b; --line-strong: #6b6456;
@@ -4475,7 +4477,7 @@
   --btn-primary-bg: #c9a14a; --btn-primary-text: #0f0e0b; --focus: #d2ab57; --scrim: rgb(8 7 5 / 0.7); --purple: #c8b6e8;
   --shadow-float: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(201 161 74 / 0.18);
 }
-:root[data-theme="tmzm"][data-mode="light"] {
+:root[data-theme="workov"][data-mode="light"] {
   color-scheme: light;
   --bg: #f4f3ef; --surface-1: #fbfaf7; --surface-2: #efece4; --surface-3: #e6e1d4;
   --line: #dcd6c8; --line-strong: #8f8672;
@@ -4501,39 +4503,39 @@
   --cp-marker-glow: 0 0 6px rgb(196 0 159 / 0.45);
   --cp-text-glow: none;
 }
-/* ---- Tmzm motion (the portfolio's feel) ---- */
-:root[data-theme="tmzm"] { --tm-ease: cubic-bezier(0.16, 1, 0.3, 1); }
-@keyframes tm-rise { from { opacity: 0; transform: translateY(22px); } }
-@keyframes tm-drop { from { opacity: 0; transform: translateY(-14px); } }
-@keyframes tm-bracket-l { from { opacity: 0; transform: translateX(-16px); } }
-@keyframes tm-bracket-r { from { opacity: 0; transform: translateX(16px); } }
-@keyframes tm-grow { from { transform: scaleX(0); } }
-@keyframes tm-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lamp-run) 50%, transparent); } 55% { box-shadow: 0 0 0 7px transparent; } }
+/* ---- Workov motion ---- */
+:root[data-theme="workov"] { --wv-theme-ease: cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes wv-theme-rise { from { opacity: 0; transform: translateY(22px); } }
+@keyframes wv-theme-drop { from { opacity: 0; transform: translateY(-14px); } }
+@keyframes wv-theme-bracket-l { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes wv-theme-bracket-r { from { opacity: 0; transform: translateX(16px); } }
+@keyframes wv-theme-grow { from { transform: scaleX(0); } }
+@keyframes wv-theme-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lamp-run) 50%, transparent); } 55% { box-shadow: 0 0 0 7px transparent; } }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts) { animation: tm-rise 800ms var(--tm-ease) backwards; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(2) { animation-delay: 60ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(3) { animation-delay: 120ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(4) { animation-delay: 180ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(5) { animation-delay: 240ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(6) { animation-delay: 300ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(7) { animation-delay: 360ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(8) { animation-delay: 420ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(9) { animation-delay: 480ms; }
-:root[data-theme="tmzm"] .tm-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(10) { animation-delay: 540ms; }
-  :root[data-theme="tmzm"] .tm-enter h2.sec { animation: tm-rise 700ms var(--tm-ease) backwards; }
-  :root[data-theme="tmzm"] .tm-enter h2.sec::before { animation: tm-bracket-l 800ms var(--tm-ease) 140ms backwards; }
-  :root[data-theme="tmzm"] .tm-enter h2.sec::after { animation: tm-bracket-r 800ms var(--tm-ease) 140ms backwards; }
-  :root[data-theme="tmzm"].tm-boot .tier1 { animation: tm-drop 800ms var(--tm-ease) backwards; }
-  :root[data-theme="tmzm"] .tab-btn.active::after { transform-origin: center; animation: tm-grow 600ms var(--tm-ease) backwards; }
-  :root[data-theme="tmzm"] .lamp.run.lit { animation: tm-breathe 2.8s ease-in-out infinite; }
-  :root[data-theme="tmzm"] :is(.ticket-card, .pvp-card, .worker-card, .attention-row) { transition: transform 450ms var(--tm-ease), border-color 300ms var(--tm-ease), box-shadow 450ms var(--tm-ease); }
-  :root[data-theme="tmzm"] :is(.ticket-card, .pvp-card, .worker-card, .attention-row):hover { transform: translateY(-3px); border-color: var(--btn-primary-bg); box-shadow: 0 14px 28px -16px color-mix(in srgb, var(--btn-primary-bg) 55%, transparent); }
-  :root[data-theme="tmzm"] .btn.primary:hover, :root[data-theme="tmzm"] .btn-primary:hover { box-shadow: 0 0 0 1px var(--btn-primary-bg), 0 10px 24px -12px var(--btn-primary-bg); }
+  :root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts) { animation: wv-theme-rise 800ms var(--wv-theme-ease) backwards; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(2) { animation-delay: 60ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(3) { animation-delay: 120ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(4) { animation-delay: 180ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(5) { animation-delay: 240ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(6) { animation-delay: 300ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(7) { animation-delay: 360ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(8) { animation-delay: 420ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(9) { animation-delay: 480ms; }
+:root[data-theme="workov"] .wv-theme-enter :is(.station, .kanban-column, .attention-row, .pvp-card, .worker-card, .callout, .readouts):nth-child(10) { animation-delay: 540ms; }
+  :root[data-theme="workov"] .wv-theme-enter h2.sec { animation: wv-theme-rise 700ms var(--wv-theme-ease) backwards; }
+  :root[data-theme="workov"] .wv-theme-enter h2.sec::before { animation: wv-theme-bracket-l 800ms var(--wv-theme-ease) 140ms backwards; }
+  :root[data-theme="workov"] .wv-theme-enter h2.sec::after { animation: wv-theme-bracket-r 800ms var(--wv-theme-ease) 140ms backwards; }
+  :root[data-theme="workov"].wv-theme-boot .tier1 { animation: wv-theme-drop 800ms var(--wv-theme-ease) backwards; }
+  :root[data-theme="workov"] .tab-btn.active::after { transform-origin: center; animation: wv-theme-grow 600ms var(--wv-theme-ease) backwards; }
+  :root[data-theme="workov"] .lamp.run.lit { animation: wv-theme-breathe 2.8s ease-in-out infinite; }
+  :root[data-theme="workov"] :is(.ticket-card, .pvp-card, .worker-card, .attention-row) { transition: transform 450ms var(--wv-theme-ease), border-color 300ms var(--wv-theme-ease), box-shadow 450ms var(--wv-theme-ease); }
+  :root[data-theme="workov"] :is(.ticket-card, .pvp-card, .worker-card, .attention-row):hover { transform: translateY(-3px); border-color: var(--btn-primary-bg); box-shadow: 0 14px 28px -16px color-mix(in srgb, var(--btn-primary-bg) 55%, transparent); }
+  :root[data-theme="workov"] .btn.primary:hover, :root[data-theme="workov"] .btn-primary:hover { box-shadow: 0 0 0 1px var(--btn-primary-bg), 0 10px 24px -12px var(--btn-primary-bg); }
 }
 /* sections of the long Board page reveal as they scroll in (scroll-driven, no JS) */
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
-    :root[data-theme="tmzm"] #tab-kanban .wv-panel { animation: tm-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
+    :root[data-theme="workov"] #tab-kanban .wv-panel { animation: wv-theme-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
   }
 }
 </style>
@@ -4686,9 +4688,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
 <script>
   function wvSkel(tall) { var d = document.createElement('div'); d.className = 'sk-lines' + (tall ? ' sk-tall' : ''); d.setAttribute('role', 'status'); d.setAttribute('aria-label', 'Loading'); return d; }
 </script>
-<style id="tmzm-gate">html.z-pre body{visibility:hidden}html.z-pre{background:var(--bg,#121314)}</style>
-<script id="tmzm-gate-js">document.documentElement.classList.add("z-pre");setTimeout(function(){document.documentElement.classList.remove("z-pre")},15000);</script>
-<style id="tmzm-nosystheme">#system-panel .sys-theme{display:none!important}</style>
+<style id="wv-paint-gate">html.z-pre body{visibility:hidden}html.z-pre{background:var(--bg,#121314)}</style>
+<script id="wv-paint-gate-js">document.documentElement.classList.add("z-pre");setTimeout(function(){document.documentElement.classList.remove("z-pre")},15000);</script>
+<style id="wv-hide-system-theme">#system-panel .sys-theme{display:none!important}</style>
 </head>
   <body>
     <!--
@@ -4876,7 +4878,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               <div class="zn-mh" role="presentation">Style</div>
               <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="andon"><svg class="zn-i" aria-hidden="true"><use href="#i-andon"/></svg><span class="lbl">Andon</span></button>
               <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="cyberpunk"><svg class="zn-i" aria-hidden="true"><use href="#i-neon"/></svg><span class="lbl">Cyberpunk</span></button>
-              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="tmzm"><svg class="zn-i" aria-hidden="true"><use href="#i-andon"/></svg><span class="lbl">Tmzm</span></button>
+              <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-style="workov"><svg class="zn-i" aria-hidden="true"><use href="#i-andon"/></svg><span class="lbl">Workov</span></button>
               <div class="zn-sep" role="separator"></div>
               <div class="zn-mh" role="presentation">Mode</div>
               <button type="button" class="zn-mi" role="menuitemradio" aria-checked="false" data-zn-mode="auto"><svg class="zn-i" aria-hidden="true"><use href="#i-auto"/></svg><span class="lbl">Auto</span></button>
@@ -4915,7 +4917,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
     <main id="main" tabindex="-1">
       <!-- Board -->
       <section id="tab-kanban" class="tab-content active" aria-labelledby="h-board">
-        <!-- tmzm-rebuild: the old select id="board-project" is replaced by the project picker (#bd-pm); this note keeps board-projects.cjs idempotent -->
+        <!-- dashboard-layout: the old select id="board-project" is replaced by the project picker (#bd-pm); this note keeps board-projects.cjs idempotent -->
         <div class="z-pg"><div class="z-pg-in">
           <div class="z-pg-h"><h1 id="h-board">Board</h1><p>Tickets from the projects you choose, in one place.</p><span class="z-sp"></span>
             <button type="button" id="dispatch-now-btn" class="z-btn z-pri" disabled><svg class="z-i" aria-hidden="true"><use href="#zi-send"/></svg><span class="lbl">Dispatch now</span><span id="dispatch-now-count" class="n"></span></button>
@@ -5198,7 +5200,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           <div id="projects-board"></div>
         </div></div>
       </section>
-      <!-- Workspace (tmzm-workspace): editor, git and terminal in an iframe, chat column beside it -->
+      <!-- Workspace page: editor, git and terminal in an iframe, chat column beside it -->
       <section id="tab-workspace" class="tab-content" aria-labelledby="h-workspace">
         <h1 id="h-workspace" class="sr-only">Workspace</h1>
         <div class="wsx" id="wsx">
@@ -5364,8 +5366,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             <button type="button" class="btn" data-theme-style="cyberpunk" aria-pressed="false">
               <svg class="i" aria-hidden="true"><use href="#i-neon" /></svg>Cyberpunk
             </button>
-            <button type="button" class="btn" data-theme-style="tmzm" aria-pressed="false">
-              <svg class="i" aria-hidden="true"><use href="#i-andon" /></svg>Tmzm
+            <button type="button" class="btn" data-theme-style="workov" aria-pressed="false">
+              <svg class="i" aria-hidden="true"><use href="#i-andon" /></svg>Workov
             </button>
           </div>
           <span class="theme-sub" id="theme-mode-label">Andon mode</span>
@@ -6073,18 +6075,18 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       });
 
       // ===== theme =====
-      // Ticket 078: two styles. Andon keeps Auto/Dark/Light; Cyberpunk is one dark-native choice.
+      // Andon stores its mode as the theme. Workov and Cyberpunk use mc.mode.
       const THEME_NOW = {
         auto: 'Andon · Auto',
         dark: 'Andon · Dark',
         light: 'Andon · Light',
         cyberpunk: 'Cyberpunk',
-        tmzm: 'Tmzm',
+        workov: 'Workov',
       };
       function applyTheme(mode, persist) {
         const root = document.documentElement;
         $$('.cp-glitch').forEach((el) => el.classList.remove('cp-glitch')); // ticket 088: a theme switch never replays a glitch
-        if (mode === 'dark' || mode === 'light' || mode === 'cyberpunk' || mode === 'tmzm')
+        if (mode === 'dark' || mode === 'light' || mode === 'cyberpunk' || mode === 'workov')
           root.setAttribute('data-theme', mode);
         else {
           root.removeAttribute('data-theme');
@@ -6110,9 +6112,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           b.setAttribute(
             'aria-pressed',
             (
-              st === 'cyberpunk' || st === 'tmzm'
+              st === 'cyberpunk' || st === 'workov'
                 ? st === mode
-                : mode !== 'cyberpunk' && mode !== 'tmzm'
+                : mode !== 'cyberpunk' && mode !== 'workov'
             )
               ? 'true'
               : 'false',
@@ -6120,17 +6122,17 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         });
         setText($('#theme-now'), THEME_NOW[mode]);
       }
-      // Andon -> Cyberpunk remembers the Andon mode in mc.theme.andon; Cyberpunk -> Andon restores it (else Auto).
+      // Remember the Andon mode while Workov or Cyberpunk is selected.
       function chooseThemeStyle(style) {
         const cur = document.documentElement.getAttribute('data-theme') || 'auto';
-        if (style === 'cyberpunk' || style === 'tmzm') {
+        if (style === 'cyberpunk' || style === 'workov') {
           if (cur !== style) {
-            if (cur !== 'cyberpunk' && cur !== 'tmzm') safeStorageSet('mc.theme.andon', cur);
+            if (cur !== 'cyberpunk' && cur !== 'workov') safeStorageSet('mc.theme.andon', cur);
             applyTheme(style, true);
           }
           return;
         }
-        if (cur !== 'cyberpunk' && cur !== 'tmzm') return;
+        if (cur !== 'cyberpunk' && cur !== 'workov') return;
         const prev = safeStorageGet('mc.theme.andon');
         applyTheme(prev === 'dark' || prev === 'light' ? prev : 'auto', 'style');
       }
@@ -6427,7 +6429,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       // ===== System panel: one DOM, the status items move between strip, popover and sheet =====
       function placeSystemItems() {
         const wide = WIDE_MQ.matches;
-        document.documentElement.classList.remove('sys-wide'); // tmzm-rebuild: status lives in the System panel; only auth + live stay in the bar
+        document.documentElement.classList.remove('sys-wide'); // dashboard-layout: status lives in the System panel; only auth + live stay in the bar
         const move = (id, parent, before) => {
           const el = document.getElementById(id);
           if (!el) return;
@@ -7803,7 +7805,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
       let lastCardStatus = null; // ticket 078: id -> status at the previous renderLanes (null before the first)
-      // ===== tmzm-rebuild: the board (replaces renderLanes, the stage columns, the list view and the andon strip) =====
+      // ===== dashboard-layout: the board (replaces renderLanes, the stage columns, the list view and the andon strip) =====
       const ZB = (function () {
         const ls = (k, d) => {
           try {
@@ -8173,7 +8175,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         return Z_GROUPS.map((g) => ({ g, items: list.filter((d) => (g.pick ? g.pick(d) : g.of.includes(d.zs))).sort(zSort) })).filter((x) => x.items.length);
       }
 /*<rb2:board>*/
-      // ===== tmzm-rebuild2: the board (every project by default, grouped + collapsible columns, permission state, per-day spend) =====
+      // ===== dashboard-views: the board (every project by default, grouped + collapsible columns, permission state, per-day spend) =====
       // the board counts as loaded only once the ticket state arrived (the project list answers first and would show "No tickets yet.")
       (function () { let cur = ZB.infos || []; Object.defineProperty(ZB, 'infos', { configurable: true, get() { return cur; }, set(v) { cur = v; window.wvBoardState = true; } }); })();
       setTimeout(function () { if (!window.wvBoardState && typeof zPaint === 'function') zPaint(); }, 0);
@@ -8950,7 +8952,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
 /*<bo:js>*/
-      // ===== tmzm-boardops: the Board's Filters popover and the Fleet & operations section =====
+      // ===== board-operations: the Board's Filters popover and the Fleet & operations section =====
       // Redefines (later declaration wins) the filter popover, the project picker, the applied-filter chips, the layout / group controls and the
       // status cards. Saved choices are unchanged (wv_board_projects / _layout / _group / _cgroup / _fold in localStorage); facets stay in memory.
       const BO_STATUSES = ['draft', 'specifying', 'designing', 'todo', 'ready', 'in-progress', 'in-review', 'delivering', 'blocked', 'failed', 'budget-exceeded', 'done'];
@@ -10469,7 +10471,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
 /*<rb2:ring>*/
-      // ===== tmzm-rebuild2: the ring (SVG figure, stat tiles, needs-you rows); same model as before =====
+      // ===== dashboard-views: the ring (SVG figure, stat tiles, needs-you rows); same model as before =====
       function ringDrawFigure(m) {
         const fig = $('#ring-figure');
         const NS = 'http://www.w3.org/2000/svg';
@@ -11125,7 +11127,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       }
 
 /*<rb2:graph>*/
-      // ===== tmzm-rebuild2: the dependency graph as SVG (rect nodes with id + title, status borders, edges) =====
+      // ===== dashboard-views: the dependency graph as SVG (rect nodes with id + title, status borders, edges) =====
       const GRAPH_W = 200;
       const GRAPH_H = 46;
       const GRAPH_GX = 70;
@@ -11888,7 +11890,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         zDrawerSync();
       }
 
-      // ===== tmzm-rebuild: ticket drawer head (state chip, 6-step rail, state banner) =====
+      // ===== dashboard-layout: ticket drawer head (state chip, 6-step rail, state banner) =====
       const Z_STEPS = ['Draft', 'Planning', 'Ready', 'Building', 'Review', 'Done'];
       const Z_BANNER = {
         att: ['Needs you', 'The worker is waiting for your answer.'],
@@ -13378,7 +13380,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
 
       // Startup
       window.addEventListener('DOMContentLoaded', () => {
-        applyTheme(safeStorageGet('mc.theme') || 'auto', false);
+        applyTheme(document.documentElement.getAttribute('data-theme') || 'auto', false);
         buildGraphLegend();
         wireUi();
         placeSystemItems();
@@ -15477,7 +15479,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         }
 
 /*<rb2:prov-load>*/
-        // tmzm-rebuild2: explicit loading, empty and error states; the three requests run together with a time limit
+        // dashboard-views: explicit loading, empty and error states; the three requests run together with a time limit
         function statusLine(kind, text) {
           var s = $('pvp-status');
           if (!s) return;
@@ -15992,7 +15994,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           return act;
         }
 /*<rb2:prov-card>*/
-        // tmzm-rebuild2: a provider card in the mockup's shape (mark, status chip, text, model chips, footer actions)
+        // dashboard-views: a provider card in the mockup's shape (mark, status chip, text, model chips, footer actions)
         function card(p) {
           var on = state.connected.indexOf(p.id) >= 0;
           var m = p.method || 'key';
@@ -16864,10 +16866,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
 </script>
 <script id="wv-themes2-js">
 (function () {
-  var NAMES = { cyberpunk: 'Cyberpunk', tmzm: 'Tmzm' };
+  var NAMES = { cyberpunk: 'Cyberpunk', workov: 'Workov' };
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
   function store(k, v) { try { if (v == null) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } return null; }
-  function styled() { var t = document.documentElement.getAttribute('data-theme'); return t === 'cyberpunk' || t === 'tmzm'; }
+  function styled() { var t = document.documentElement.getAttribute('data-theme'); return t === 'cyberpunk' || t === 'workov'; }
   function mode() { var m = store('mc.mode'); return m === 'dark' || m === 'light' ? m : 'auto'; }
   function effective(m) { return m === 'auto' ? (mq && mq.matches ? 'light' : 'dark') : m; }
   function sync() {
@@ -16891,13 +16893,13 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
   // entrance motion plays when a tab opens, never on the 3 s data refresh
   function enter(id, ms) {
     var el = document.getElementById('tab-' + id); if (!el) return;
-    el.classList.remove('tm-enter'); void el.offsetWidth; el.classList.add('tm-enter');
-    setTimeout(function () { el.classList.remove('tm-enter'); }, ms || 2500);
+    el.classList.remove('wv-theme-enter'); void el.offsetWidth; el.classList.add('wv-theme-enter');
+    setTimeout(function () { el.classList.remove('wv-theme-enter'); }, ms || 2500);
   }
   var origSwitch = window.switchMainTab;
   if (typeof origSwitch === 'function') window.switchMainTab = function (id) { var r = origSwitch.apply(this, arguments); enter(id, id === 'providers' ? 4000 : 2500); return r; };
-  document.documentElement.classList.add('tm-boot');
-  setTimeout(function () { document.documentElement.classList.remove('tm-boot'); }, 1500);
+  document.documentElement.classList.add('wv-theme-boot');
+  setTimeout(function () { document.documentElement.classList.remove('wv-theme-boot'); }, 1500);
   var active = document.querySelector('.tab-content.active'); if (active) enter(active.id.replace(/^tab-/, ''), 3500);
   sync();
 })();
@@ -17052,7 +17054,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
   function snapshot() {
     var cs = getComputedStyle(root), v = {}, t = root.getAttribute('data-theme') || '';
     TOKENS.forEach(function (k) { var x = cs.getPropertyValue('--' + k).trim(); if (x) v[k] = x; });
-    var style = t === 'cyberpunk' || t === 'tmzm' ? t : 'andon';
+    var style = t === 'cyberpunk' || t === 'workov' ? t : 'andon';
     var mode = root.getAttribute('data-mode') || (t === 'light' ? 'light' : t === 'dark' ? 'dark' : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
     // the accent: the theme's brand colour (gold, magenta); Andon's primary button is plain, so its info blue leads there
     v.accent = style === 'andon' ? (v['lamp-info'] || '#6cb1ff') : (v['btn-primary-bg'] || '#c9a14a');
@@ -17077,7 +17079,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
   function snapshot() {
     var root = document.documentElement, cs = getComputedStyle(root), v = {}, t = root.getAttribute('data-theme') || '';
     TOKENS.forEach(function (k) { var x = cs.getPropertyValue('--' + k).trim(); if (x) v[k] = x; });
-    var style = t === 'cyberpunk' || t === 'tmzm' ? t : 'andon';
+    var style = t === 'cyberpunk' || t === 'workov' ? t : 'andon';
     var mode = root.getAttribute('data-mode') || (t === 'light' ? 'light' : t === 'dark' ? 'dark' : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
     v.accent = style === 'andon' ? (v['lamp-info'] || '#6cb1ff') : (v['btn-primary-bg'] || '#c9a14a');
     v['accent-text'] = style === 'andon' ? (v['text-on-lamp'] || '#0b1624') : (v['btn-primary-text'] || '#0f0e0b');
@@ -17857,7 +17859,7 @@ window.wvMarkdown = function (text, into) {
   @media (max-width: 767px) { .wvg-split { grid-template-columns: minmax(0, 1fr); } .wvg-scroll { max-height: 50dvh; } }
 </style>
 <script id="wvg-js">
-/* tmzm-nogit: the Git page and drawer tab are gone; the Workspace page covers git */
+/* remove-git-tab: the Git page and drawer tab are gone; the Workspace page covers git */
 window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.wvWorkspace.open(name); else if (window.switchMainTab) switchMainTab('workspace'); }, drawer: function () {} };
 </script>
 
@@ -18118,14 +18120,14 @@ window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.w
   #kanban-grid .ticket-card .waits-chip { display: none; } /* the card already says 'after X' and 'Waits for X' */
 </style>
 
-<style id="tmzm-rb-css">
-/* ===== tmzm-rebuild: zero-specificity base for the rebuilt surfaces (the old global button/input/select rules lose to it) ===== */
+<style id="wv-layout-css">
+/* ===== dashboard-layout: zero-specificity base for the rebuilt surfaces (the old global button/input/select rules lose to it) ===== */
 :where(.z-top,.z-pg,.z-dr,.z-pm-menu,.z-pg-in) :is(button){background:none;border:0;cursor:pointer;padding:0;font:inherit;color:inherit;min-width:0;min-height:0;border-radius:0}
 :where(.z-top,.z-pg,.z-dr,.z-pm-menu) :is(input,select,textarea){min-height:0;width:auto;padding:0 8px;font:inherit;line-height:1.4;border-radius:var(--z-r)}
 :where(.z-top,.z-pg,.z-dr,.z-pm-menu) textarea{padding:7px 9px;min-height:52px}
 :where(.z-top,.z-pg,.z-dr,.z-pm-menu) label{font-size:inherit;font-weight:inherit;color:inherit}
 :where(.z-top,.z-pg,.z-dr,.z-pm-menu) :is(input[type=checkbox],input[type=radio]){padding:0}
-/* tmzm-rebuild: design system ported from workov-mockups (classes prefixed z-) */
+/* dashboard-layout: design system ported from workov-mockups (classes prefixed z-) */
 :root{--z-gold:var(--btn-primary-bg);--z-gold-hi:var(--focus);--z-r:2px;
 --z-add-bg:color-mix(in srgb,var(--lamp-run) 11%,transparent);--z-add-hi:color-mix(in srgb,var(--lamp-run) 26%,transparent);
 --z-del-bg:color-mix(in srgb,var(--lamp-stop) 11%,transparent);--z-del-hi:color-mix(in srgb,var(--lamp-stop) 26%,transparent)}
@@ -18702,7 +18704,7 @@ select.z-sel2{height:26px;background:var(--bg);color:var(--text);border:1px soli
 @media (max-width:1100px){.z-dr-stage2{grid-template-columns:1fr}
 .z-gal{display:none}}
 
-/* ===== tmzm-rebuild: hand-written parts (shell, board, drawer, pages) ===== */
+/* ===== dashboard-layout: hand-written parts (shell, board, drawer, pages) ===== */
 .z-top{position:sticky;top:0;z-index:30}
 .z-nav{display:flex;gap:2px;height:100%;min-width:0;position:relative}
 .z-nav>.tab-btn,.z-more-menu>.tab-btn{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:4px;padding:0 12px;color:var(--text-3);font:500 13px/1 var(--font-ui);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
@@ -18897,8 +18899,8 @@ body{padding-bottom:0}
 .z-rw{align-items:center}
 
 </style>
-<style id="tmzm-ws-css">
-/* tmzm-workspace: the Workspace tab (iframe + chat column) and the "Open workspace / Open in editor" menus. Colours: theme tokens only. */
+<style id="wv-workspace-css">
+/* workspace: the Workspace tab (iframe + chat column) and the "Open workspace / Open in editor" menus. Colours: theme tokens only. */
 #tab-workspace.active{display:block;padding:0}
 #tab-workspace .wsx{display:flex;width:100%;height:calc(100dvh - 40px);min-height:360px;background:var(--bg)}
 #tab-workspace .wsx-frame{flex:1;min-width:0;border:0;background:var(--bg);display:block}
@@ -18963,7 +18965,7 @@ html.wvws-tab,html.wvws-tab body{background:var(--bg)}
 html.wvws-drag,html.wvws-drag *{user-select:none!important;-webkit-user-select:none!important;cursor:col-resize!important}
 @media (max-width:1100px){.wsx-grip,.wsx-shield{display:none}}
 </style>
-<script id="tmzm-ws-js">
+<script id="wv-workspace-js">
 (function () {
   'use strict';
   var tab = document.getElementById('tab-workspace'), frame = document.getElementById('wsx-frame'), wsx = document.getElementById('wsx');
@@ -19249,9 +19251,9 @@ html.wvws-drag,html.wvws-drag *{user-select:none!important;-webkit-user-select:n
   window.addEventListener('beforeunload', function (e) { /* the frame warns about unsaved files itself */ });
 })();
 </script>
-<style id="tmzm-rb2-css">
-/* ===== tmzm-rebuild2: bigger scale + spacing everywhere, grouped columns, ring, graph, providers, chat shell, office. Colours come only from theme variables. ===== */
-:root:not([data-theme="tmzm"]){--font-display:var(--font-ui);--purple:var(--lamp-info)}
+<style id="wv-views-css">
+/* ===== dashboard-views: bigger scale + spacing everywhere, grouped columns, ring, graph, providers, chat shell, office. Colours come only from theme variables. ===== */
+:root:not([data-theme="workov"]){--font-display:var(--font-ui);--purple:var(--lamp-info)}
 /* --- 1. scale: 14px base, 1.5 line height, 4/8/12/16/24/32 spacing, 44px rows, 48px bar, 34px controls, 24px chips, 18px icons --- */
 html body{font-size:14px;line-height:1.5}
 .z-top{height:48px;gap:16px;padding:0 16px}
@@ -19542,7 +19544,7 @@ main#main:not(:has(.tab-content.active)){display:none}
 .z-cgh2{min-height:28px}.z-cgh2 .z-cgn{font-weight:500;font-size:12px;color:var(--text-3)}
 .z-gb-nest{padding-left:12px}
 
-/* qa: text on a gold/primary fill always uses the theme's primary-text colour (light Tmzm had pale text on gold); code colours follow the theme */
+/* qa: text on a gold/primary fill always uses the theme's primary-text colour (light Workov had pale text on gold); code colours follow the theme */
 .z-rail .z-badge,.z-status,.z-ref.z-h,.z-seg button[aria-pressed=true],.z-agent,#pvp .pvp-tab[aria-selected=true]{color:var(--btn-primary-text)}
 .z-s{color:var(--lamp-run)}.z-f{color:var(--lamp-attn)}
 @media (max-width:700px){#tab-chat #z-chat-why{display:none}}
@@ -19737,8 +19739,8 @@ dialog.wv-models-dialog .wv-md-body{padding:0;flex:1;min-height:0;overflow:hidde
 .sys-credit #project-name-2{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
 
 </style>
-<style id="tmzm-bo-css">
-/* tmzm-boardops: the Board's Filters popover, applied-filter chips and the Fleet & operations cards. Theme variables only; 14px base, 8px grid, 36px controls. */
+<style id="wv-board-operations-css">
+/* board-operations: the Board's Filters popover, applied-filter chips and the Fleet & operations cards. Theme variables only; 14px base, 8px grid, 36px controls. */
 .bo-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--line-strong);border-radius:var(--z-r);background:transparent;color:var(--text);font:inherit;font-weight:500;white-space:nowrap;cursor:pointer}
 .bo-btn:hover{background:var(--surface-2)}
 .bo-btn.bo-pri{background:var(--btn-primary-bg);border-color:var(--btn-primary-bg);color:var(--btn-primary-text);font-weight:600}
@@ -19884,8 +19886,8 @@ dialog.wv-models-dialog .wv-md-body{padding:0;flex:1;min-height:0;overflow:hidde
 html.bo-lock{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.bo-ch{transition:none}}
 </style>
-<script id="tmzm-rb2-chat">
-// tmzm-rebuild2: the Chat page shell. The chat engine itself (the thread and composer inside #chat-host) is untouched; this
+<script id="wv-views-chat">
+// dashboard-views: the Chat page shell. The chat engine itself (the thread and composer inside #chat-host) is untouched; this
 // adds the conversations list and the quick project picker, both through the same audited chat calls the engine page uses.
 (function () {
   var host = document.getElementById('chat-host');
@@ -20235,8 +20237,8 @@ html.bo-lock{overflow:hidden}
   window.wvChatShell = { reload: loadAll };
 })();
 </script>
-<script id="tmzm-rb2-ui">
-// tmzm-rebuild2 ui: (1) window.zSelect, one custom select / popover used wherever a native select looked off (project card group, models dialog);
+<script id="wv-views-ui">
+// dashboard-views ui: (1) window.zSelect, one custom select / popover used wherever a native select looked off (project card group, models dialog);
 // (2) the Models dialog and the drawer's Models tab, rebuilt on the same /api/wv/settings and wv_settings_layer calls as before.
 (function () {
   if (window.zSelect) return;
@@ -20609,8 +20611,8 @@ html.bo-lock{overflow:hidden}
   };
 })();
 </script>
-<script id="tmzm-rb2-office">
-// tmzm-rebuild2: the Office floor plan, drawn from the real board and worker state. The old 3D office stays reachable.
+<script id="wv-views-office">
+// dashboard-views: the Office floor plan, drawn from the real board and worker state. The old 3D office stays reachable.
 (function () {
   var tab = document.getElementById('tab-office');
   var floor = document.getElementById('z-floor');
@@ -20756,8 +20758,8 @@ html.bo-lock{overflow:hidden}
   apply();
 })();
 </script>
-<style id="tmzm-nav-css">
-/* tmzm-nav: the main top bar. 48px, 8px grid, 36px controls, theme variables only. Two ids in every selector so it wins over the older bar rules. */
+<style id="wv-topbar-css">
+/* dashboard-topbar: the main top bar. 48px, 8px grid, 36px controls, theme variables only. Two ids in every selector so it wins over the older bar rules. */
 #z-top.zn-top{--zn-h:48px;box-sizing:border-box;height:var(--zn-h);display:flex;align-items:center;flex-wrap:nowrap;gap:8px;padding:0 16px;background:var(--surface-1);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30;font-family:var(--font-ui)}
 #z-top .zn-vh,#z-top .zn-vh-l .lbl,#z-top .zn-vh-l .zn-t{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 /* brand */
@@ -20870,7 +20872,7 @@ html.bo-lock{overflow:hidden}
 }
 </style>
 <style id="wv-drawer-head-css">
-/* tmzm-drawer-head: a wide drawer; one row of actions, the rest under More */
+/* drawer-header: a wide drawer; one row of actions, the rest under More */
 #ticket-drawer .drawer-panel.z-dr{width:min(1040px,94vw);max-width:none}
 #ticket-drawer .z-dr .z-ds-top,#ticket-drawer .drawer-panel.z-dr .z-ds-top{padding:20px 28px 16px}
 #ticket-drawer .z-dr-title{font-size:22px;line-height:1.3;margin:12px 0 12px;text-wrap:balance}
@@ -20926,7 +20928,7 @@ html.bo-lock{overflow:hidden}
   box.append(b, n); sheet.append(box);
 })();
 </script>
-<script id="tmzm-nav-js">
+<script id="wv-topbar-js">
 (function () {
   var top = document.getElementById('z-top');
   if (!top || top.__zn) return; top.__zn = 1;
@@ -21021,6 +21023,6 @@ html.bo-lock{overflow:hidden}
   reveal();
 })();
 </script>
-<script id="tmzm-gate-end">document.documentElement.classList.remove("z-pre");</script>
+<script id="wv-paint-gate-end">document.documentElement.classList.remove("z-pre");</script>
 </body>
 </html>

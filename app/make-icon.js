@@ -1,4 +1,4 @@
-// Draws the app icon (gold bracket mark on ink, like the Tmzm theme) with no dependencies: icon.png (tray, 64 px) and
+// Draws the app icon (gold bracket mark on ink, like the Workov theme) with no dependencies: icon.png (tray, 64 px) and
 // icon.ico (the same image as a PNG-in-ICO, which Windows has supported since Vista).
 'use strict';
 const fs = require('node:fs');

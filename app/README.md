@@ -31,6 +31,8 @@ window. It also hosts the chat, first-run setup, notifications, the Background p
 
 ## Chat and setup
 
+- **Theme** — Workov is the gold theme in the dashboard, setup and chat. Existing theme selections and light or dark mode
+  carry over on upgrade. Embedded chat follows the dashboard. Setup and standalone chat share a separate preference.
 - **Chat tab:** inside this app the dashboard gets a Chat tab. It runs Claude on your Claude plan through the bundled Agent SDK:
   streamed replies, thinking rows, one row per tool call (diffs for edits), a live plan, Allow/Deny cards, slash commands and
   skills, MCP servers, plugins, attachments and past chats. It follows the dashboard's theme and talks to the app over local IPC

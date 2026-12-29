@@ -84,7 +84,7 @@ import urllib.parse
 # telemetry.py sits next to this script (ticket 014).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import telemetry as telemetry_mod  # noqa: E402
-import wv_workspace as wsm  # noqa: E402  # tmzm-workspace: files, git, terminal API of the Workspace page
+import wv_workspace as wsm  # noqa: E402  # wv-workspace: files, git, terminal API of the Workspace page
 import landing
 from worker_activity import hook_age_seconds, read_hook, stall_window
 
@@ -7526,7 +7526,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
-        if path.startswith("/api/ws/"):  # tmzm-workspace
+        if path.startswith("/api/ws/"):  # wv-workspace
             wsm.route(self, parsed, "GET")
             return
 
@@ -7821,7 +7821,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(403, {"error": "This is a read-only link: it can look but not change anything."})
             return
 
-        if path.startswith("/api/ws/"):  # tmzm-workspace
+        if path.startswith("/api/ws/"):  # wv-workspace
             wsm.route(self, parsed, "POST")
             return
 
@@ -8174,7 +8174,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                     else:
                         if action == "chat_call":
                             req = dict(req)
-                            req["_desktop"] = bool(self._is_local())  # tmzm-chat-desktop: set here, never taken from the browser
+                            req["_desktop"] = bool(self._is_local())  # chat-desktop: set here, never taken from the browser
                         code, payload = wv_run_action(action, req, ticket_id)
                     if code == 200 and action in WV_CLEARS_ISSUE:
                         wv_clear_issue()

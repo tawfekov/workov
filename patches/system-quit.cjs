@@ -8,7 +8,7 @@ const file = path.join(hub, '.claude', 'dashboard', 'index.html');
 if (!fs.existsSync(file)) { console.error('system-quit: no dashboard in ' + hub); process.exit(2); }
 let h = fs.readFileSync(file, 'utf8'); const crlf = h.includes('\r\n'); if (crlf) h = h.replace(/\r\n/g, '\n');
 if (h.includes('id="wv-system-quit-js"')) { console.log('system-quit: already applied'); process.exit(0); }
-const at = '<script id="tmzm-nav-js">';
+const at = '<script id="wv-topbar-js">';
 if (h.split(at).length !== 2) { console.error('system-quit: anchor not found/unique'); process.exit(3); }
 h = h.replace(at, () => `<script id="wv-system-quit-js">
 (function () {

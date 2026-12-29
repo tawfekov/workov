@@ -165,7 +165,7 @@ for p in agents worker agent-implementer resource-rules ask-before-skip never-di
 done
 mkdir -p "$TARGET/.claude/dashboard/office" "$TARGET/.claude/dashboard/workspace"
 cp -R "$HERE/patches/office/." "$TARGET/.claude/dashboard/office/"
-cp -R "$HERE/patches/tmzm-workspace.vendor/." "$TARGET/.claude/dashboard/workspace/"
+cp -R "$HERE/patches/workspace.vendor/." "$TARGET/.claude/dashboard/workspace/"
 chmod +x "$TARGET"/.claude/scripts/*.sh
 
 # Publish only new or previously installer-owned, unmodified files.
