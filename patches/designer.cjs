@@ -1,4 +1,4 @@
-// Workov: a studied mockup for every ticket that changes what a user sees (apply after dashboard-providers-page.cjs).
+// Apply after worker.cjs and agent-implementer.cjs. The installer has already copied hub-files/.
 // Before: the worker (a cheap model) built the mockup itself from one paragraph, with no design system and no UI/UX
 // rules, and then was told only to "build the feature". Now:
 //  - agent wv-designer (Claude) studies the ticket, DESIGN.md, the real screens and the ui-ux-pro-max rules, builds

@@ -1,4 +1,4 @@
-// The agent part of dashboard-insight.cjs: the only part a fresh install needs, the dashboard itself is shipped in hub-files/.
+// Apply after worker.cjs creates the default implementer rule.
 const fs = require('fs');
 // the worker hands build steps to the configured default implementer when the ticket names none
 for (const f of ['.claude/agents/worker.md', '.opencode/agents/worker.md']) {

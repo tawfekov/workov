@@ -1,17 +1,34 @@
 # Which Workov patches still run?
 
-**Keep 21 of the 139 CommonJS patch scripts for current repository workflows.** Fresh installations require 15. Migration needs one more, and five support tests. The other 118 have no execution caller identified in this checkout. This audit leaves all of them in place.
+**48 scripts remain after removing 91 historical patches.** The current repository uses 21 of them. The other 27 are manual tools kept for legacy users pending confirmation of external use. None is needed for a fresh installation of this revision.
 
-Audited [PR #24 at da94410](https://github.com/tawfekov/workov/pull/24/commits/da94410bf4ed2abc80bf10d73249dd4f445cbc3a). The [per-script inventory](patch-inventory.csv) records the consumer, old and current installation order, omission result, and behavior on a fresh hub for every file.
+The [inventory](patch-inventory.csv) has one row per remaining script. The pre-cleanup audit in commit `bece9ab` recorded all 139 scripts. The cleanup removed only its `Historical` entries, totaling 8,081 lines and 514,444 bytes.
 
-| Use | Files | Recommendation |
+| Use | Files | Current role |
 | --- | ---: | --- |
-| Install | 15 | Keep in order. All 15 affect the final output or a later step. |
-| Migration | 1 | Keep `neutral-hub.cjs` while upgrades from project-hosted hubs are supported. |
-| Test | 5 | Keep in the repository until the tests are changed to exercise shipped files directly. |
-| CLI | 21 | Check external usage. Each script documents a standalone Node command. |
-| Folder | 6 | Check external usage. Each script describes running from a fleet or hub folder. |
-| Historical | 91 | First archive candidates. The old installer listed these files. I found no current caller or explicit command or working-directory instructions. |
+| Install | 15 | Required in order to generate the agent instructions |
+| Migration | 1 | Supports older project-hosted hubs |
+| Test | 5 | Required by tests that still apply patches to fixtures |
+| CLI | 21 | Manual commands taking an installation folder or a specific file |
+| Folder | 6 | Manual commands that run from a fleet or hub folder |
+
+## Verification of the 27 manual tools
+
+**Avoid applying these tools as a batch.** On a current installation three of them restore older code that removes features or privacy protections. Use the [installer](../install.sh) for an upgrade.
+
+Each tool ran separately on fresh copies of both a neutral hub and a managed project. I supplied the documented working directory or explicit path, including file arguments for HTML and delivery scripts. I compared file contents, permissions and symlink targets before and after each run. Both installations produced the same results across all 54 trials. A second run of each of the 25 successful commands on each target produced no further changes.
+
+| Result on each target | Scripts | Finding |
+| --- | ---: | --- |
+| No change | 21 | The shipped files already contain the behavior or a newer implementation. The inventory lists the corresponding source location for each tool. |
+| Moved existing CSS | 1 | `tmzm-nav` changes the position of the navigation stylesheet. Its contents and the rest of the document match. |
+| Removed features | 2 | `tmzm-boardops` removes the nested ticket checkbox. `tmzm-rebuild2` removes delivery grouping and parts of nested ticket rendering. |
+| Regressed privacy checks | 1 | `tmzm-workspace` overwrites the current Workspace API with an older template. Three privacy tests failed on each patched copy. |
+| Exited with an error | 2 | `tmzm-fast-state` expects old process lookup decorators. `tmzm-review-branch` expects inline branch resolution that now lives in the stage engine. Neither wrote changes. |
+
+On both targets, the dashboard smoke test passed after each of the four tools that changed files. It missed all three regressions. Comparing the [board controls](../hub-files/.claude/dashboard/index.html#L4943), [delivery grouping](../hub-files/.claude/dashboard/index.html#L7872-L7885) and [nesting logic](../hub-files/.claude/dashboard/index.html#L8263-L8264) exposed the UI changes. The [Workspace tests](../tests/test_workspace_secrets.py) passed on both unmodified targets with one Windows-only skip. The [manual Workspace patch](../patches/tmzm-workspace.cjs#L40-L49) replaced the module containing the [current filters](../hub-files/.claude/scripts/wv_workspace.py#L1000-L1032).
+
+No code in the current repository calls these 27 tools. A search of GitHub issues, pull request descriptions and comments in the upstream repository and contributing fork found no exact filename mentions. The old installer listed 26 of them. It supplied no arguments, so `tmzm-review-branch` had no target. `tmzm-land-skip-push` was never listed. Both were tested with explicit targets here. Older deployments and private automation may still call these tools.
 
 ## Why the number fell
 
@@ -56,19 +73,21 @@ Two sections can be reviewed separately if these rules are consolidated. The [de
 
 The [evidence test](../tests/test_evidence.py#L65) also calls `evidence-sheets.cjs`, already counted in the 15. Keep the 12 companion fragments and stylesheets listed in the inventory for the five test scripts. Preserve `patches/install-files.py`, `patches/office/` and `patches/tmzm-workspace.vendor/`. Installation uses them directly.
 
-## What the tests established
+## Verification of the cleanup
 
-I used disposable Linux checkouts, isolated home directories, local Git repositories, Python 3.12 and Node 22. All omissions and individual patch runs happened on copies.
+The checks ran in disposable Linux environments using Python 3.12 and Node 22. The 27 manual tools were tested only on throwaway copies. The following results are for the unmodified installation after cleanup.
 
-- **Installer comparison.** I captured the staging tree immediately before and after the patch loop. Replaying the complete loop reproduced the output. I then ran 15 single omissions in each of two modes, default and `--no-setup`. In each mode 13 omissions changed final agent files and two caused the later failures shown above.
-- **Fresh installs with only 15 scripts.** I installed a hub and a managed project with optional global commands, then repeated the installs at the same paths with the other 124 scripts absent. All 475 non-Git files and links matched in path, mode, content or link target after normalizing two generated dashboard tokens and one migration timestamp. This comparison included the shared tools and configuration.
-- **Regression tests with 21 scripts.** With the other 118 files absent, 175 Python tests passed and one Windows-only test skipped. All five Node test scripts passed with app dependencies installed. The installed hub reported 82 passes and two skips for the LAN and source-only checks. The dashboard passed all 66 stage checks and the headless smoke test.
-- **Individual replay.** I ran each patch against its own copy of an already installed hub. For the 118 without repository callers, 110 exited successfully without changing file contents, four wrote changes and four failed. An unchanged result can mean a feature was already present or a script skipped its target. The need for a patch during installation is determined by the omission tests.
+| Check | Result |
+| --- | --- |
+| Fresh hub and managed project with optional global commands | All 475 non-Git files and links matched the pre-cleanup installation after normalizing two generated dashboard tokens, a migration timestamp and key order in the runtime manifest. The same comparison passed with the 27 manual tools omitted. |
+| Python tests | 175 passed, 1 Windows-only test skipped |
+| Node test scripts | 5 of 5 passed |
+| Vendored hooks | 30 passed |
+| Vendored workflow self-test | 83 passed, 1 LAN check skipped |
+| Installed hub self-test | 82 passed, 2 skipped for LAN and the source-only install check |
+| Dashboard | 66 stage checks passed with simulated agents and publishing. Headless startup, smoke checks and shutdown passed. |
+| Syntax | 274 files passed |
 
-### Risks before cleanup
+The original installer audit also tested the ordered sequence with each step omitted in turn. In both default and `--no-setup` modes, 13 omissions changed the final agent instructions and two failed in later steps. The [installation table](#the-15-installation-steps) records the results. Those transformations are the scope to consider for a Python port.
 
-**Do not replay the historical scripts as a batch on a live hub.** [The old Workspace installer](../patches/tmzm-workspace.cjs#L40-L49) overwrote `wv_workspace.py` with its older template during replay. That template lacks the [filtering added to the shipped module](../hub-files/.claude/scripts/wv_workspace.py#L1000-L1032). Three more scripts rewrote the current dashboard HTML, `tmzm-boardops`, `tmzm-nav` and `tmzm-rebuild2`. Four could no longer find expected source text, `dashboard-connect`, `delegate`, `tmzm-fast-state` and `tmzm-review-branch`.
-
-Start any cleanup with the 91 historical candidates. Check the 27 documented manual tools against team runbooks and automation before retiring them. If reducing the desktop package is the goal, test a package containing the 15 install scripts and the migration script alongside the required assets. Keep the five test dependencies in the source checkout. A future Python migration can focus on the 15 ordered transformations and compare generated agent files against the existing output.
-
-This audit did not exercise a real pre-neutral hub migration, external scripts, alternate worker-fleet sources, desktop packaging, Windows or macOS. No repository search can establish whether a team still runs a patch manually.
+The checks did not cover a real pre-neutral hub migration, alternative worker-fleet sources, desktop packaging, Windows or macOS.

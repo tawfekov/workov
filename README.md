@@ -101,7 +101,8 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 app/                the Electron app (main.js, add-project.js, processes.js, chat…)
 commands/           the /task command and its modes
 overlay/            agents, scripts and the permission plugin copied into every fleet
-patches/            idempotent edits to the vendored worker-fleet (GitLab landing, one board, drafts, locks…)
+hub-files/          finished dashboard and fleet scripts copied into each installation
+patches/            installer rules, migration and test fixtures, manual tools and dashboard assets
 wv-bin/             the pnpm/ng shims, the heavy-run lock and wv-turn.py / wv-busy.py (installed to ~/.wv-bin)
 vendor/worker-fleet the upstream fleet this builds on (see below)
 install.sh          creates or upgrades a project's fleet
@@ -110,9 +111,9 @@ uninstall.sh        removes an in-place install
 
 ## worker-fleet
 
-The multi-agent build line (router, worker, tester, reviewer…, the Fleet Control dashboard) comes from worker-fleet, kept as a
-local copy in `vendor/worker-fleet` because it has no package registry. The patches anchor on its text and stop with
-"anchor missing" if a newer version changed it. It is under the same MIT License.
+The installer uses the MIT-licensed copy of worker-fleet in `vendor/worker-fleet` and runs 15 agent patches in order.
+Use `install.sh` to install or upgrade. Some older manual patches can overwrite newer dashboard features and
+Workspace privacy checks. See the [patch audit](docs/patch-audit.md) before running a patch directly.
 
 ## License
 
