@@ -14840,7 +14840,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             </div>
             <p class="sr-only" id="pvp-live" aria-live="polite"></p>
             <div id="pvp-status" class="z-pvstatus" role="status" aria-live="polite" hidden></div>
-            <p class="z-pvstatus" id="pvp-oc-note"><b>Providers connected with an API key work only through OpenCode.</b> They run the roles whose runtime is OpenCode, and the pet when its runtime is OpenCode. To use a Claude, ChatGPT or Google plan instead, sign in under <button type="button" class="btn btn-sm" id="pvp-oc-go">Agents &amp; planner</button></p>
+            <p class="z-pvstatus" id="pvp-oc-note"><b>Providers connected with an API key work only through OpenCode.</b> They run the roles whose runtime is OpenCode, and the pet when its runtime is OpenCode. To use a Claude, ChatGPT or Google plan instead, sign in with its card here, then choose it for a role under <button type="button" class="btn btn-sm" id="pvp-oc-go">Agents &amp; planner</button></p>
+            <section id="pvp-accounts" aria-labelledby="pvp-accounts-h" hidden>
+              <h2 class="z-sec" id="pvp-accounts-h">Use your own plan</h2>
+              <div class="pvp-grid" id="pvp-accounts-grid"></div>
+            </section>
             <div class="pvp-grid" id="pvp-grid"></div>
             <button type="button" class="btn btn-sm" id="pvp-more" hidden>Show more</button>
             <h2 class="z-sec z-gap" id="pvp-roles-h">Roles</h2>
@@ -14973,8 +14977,26 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           return b;
         }
 
+        /* The card of a plan you sign in to (ChatGPT, Google), first on the Providers tab. */
+        function planCard(name, info) {
+          var card = el('article', 'pvp-card z-pcard' + (info.loggedIn ? ' z-on on' : ''));
+          card.setAttribute('aria-label', name);
+          var hd = el('div', 'z-hd');
+          var mark = el('span', 'z-mark', name.charAt(0));
+          mark.setAttribute('aria-hidden', 'true');
+          var chip = el('span', 'z-chip ' + (info.loggedIn ? 'z-run' : info.installed ? 'z-attn' : 'z-gold'), info.loggedIn ? 'signed in' : info.installed ? 'sign in' : 'not installed');
+          chip.style.marginLeft = 'auto';
+          hd.append(mark, el('h3', '', name), chip);
+          var text = el('div', 'z-bd'), row = el('footer');
+          card.append(hd, text, row);
+          document.getElementById('pvp-accounts-grid').append(card);
+          return { text: text, row: row };
+        }
+
         function render(d) {
           body.textContent = '';
+          document.getElementById('pvp-accounts-grid').textContent = '';
+          document.getElementById('pvp-accounts').hidden = false;
           var models = d.models || [],
             connected = d.connected || [];
           var byProv = {};
@@ -15079,8 +15101,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           /* wv-gemini-runtime: Antigravity CLI (Gemini on your Google plan): status, weekly quota and its actions */
           (function () {
             var gi = d.geminiInfo || {};
-            var card = el('div', 'pvp-gemini');
-            card.style.cssText = 'margin:var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:8px';
+            var plan = planCard('Google (Antigravity)', gi),
+              card = plan.text,
+              row = plan.row;
             var state = !gi.installed
               ? 'Antigravity CLI (agy) is not installed on this computer: see antigravity.google/docs/cli/install.'
               : gi.loggedIn
@@ -15097,10 +15120,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               card.append(el('small', '', q.name + ': ' + q.left + '% of the weekly limit left' + when));
               card.append(document.createElement('br'));
             });
-            var row = el('div', 'pvp-row');
-            row.style.marginTop = 'var(--s2)';
             function btn(label, id, fn) {
-              var b = el('button', 'btn btn-sm', label);
+              var b = el('button', 'z-btn z-sm', label);
               b.type = 'button';
               b.id = id;
               b.onclick = async function () {
@@ -15124,7 +15145,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
                 var x = await wvPost({ action: 'wv_gemini_login' });
                 toast(x.ok ? x.j.note || 'Sign in with Google in the window that opened' : x.j.error || 'Could not open Antigravity CLI', !x.ok);
                 if (x.ok) watch();
-              }).classList.add('btn-primary');
+              }).classList.add('z-pri');
             }
             if (gi.installed && gi.loggedIn && gi.method !== 'api key') {
               btn('Switch account', 'pvp-gemini-switch', async function () {
@@ -15141,15 +15162,14 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             btn('Refresh', 'pvp-gemini-refresh', async function () {
               load();
             });
-            card.append(row);
-            body.append(card);
           })();
 
           /* wv-codex-runtime: Codex CLI (your ChatGPT plan): status and its actions */
           (function () {
             var ci = d.codexInfo || {};
-            var card = el('div', 'pvp-codex');
-            card.style.cssText = 'margin:var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:8px';
+            var plan = planCard('ChatGPT (Codex)', ci),
+              card = plan.text,
+              row = plan.row;
             var line = el(
               'p',
               'pvp-note' + (ci.loggedIn ? '' : ' pvp-claude-warn'),
@@ -15164,9 +15184,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             line.id = 'pvp-codex-state';
             line.style.margin = '0 0 var(--s2)';
             card.append(line);
-            var row = el('div', 'pvp-row');
             function btn(label, id, fn) {
-              var b = el('button', 'btn btn-sm', label);
+              var b = el('button', 'z-btn z-sm', label);
               b.type = 'button';
               b.id = id;
               b.onclick = async function () {
@@ -15196,7 +15215,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             } else if (!ci.loggedIn) {
               btn('Connect to ChatGPT', 'pvp-codex-login', function () {
                 return go({ action: 'wv_codex_login' });
-              }).classList.add('btn-primary');
+              }).classList.add('z-pri');
             } else {
               btn('Switch account', 'pvp-codex-switch', function () {
                 return go({ action: 'wv_codex_login', switch: true });
@@ -15208,8 +15227,6 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             btn('Refresh', 'pvp-codex-refresh', async function () {
               load();
             });
-            card.append(row);
-            body.append(card);
           })();
 
 
@@ -19643,7 +19660,8 @@ main#main:not(:has(.tab-content.active)){display:none}
 #tab-office .z-desk .z-tbl{height:64px}
 #tab-office .z-desk .z-tbl::after{top:7px}
 #tab-office .z-desk .z-tbl .z-agent{position:absolute;bottom:5px;left:50%;transform:translateX(-50%)}
-#pvp-grid{margin-bottom:24px}
+#pvp-grid,#pvp-accounts-grid{margin-bottom:24px}
+#pvp #pvp-accounts-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr))}
 #drawer-question{display:block;max-height:4.2em;overflow:auto;overflow-wrap:anywhere}
 .z-dr .drawer-tabs{flex-wrap:wrap;overflow-x:visible}
 /* board loading skeleton and the loading chip (colours from theme variables only) */
