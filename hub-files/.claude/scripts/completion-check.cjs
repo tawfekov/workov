@@ -5,6 +5,21 @@
 const fs = require('fs');
 const path = require('path');
 
+// Only a nonempty regular file in this ticket's evidence directory counts as proof.
+function hasEvidence(dir, relative) {
+  if (typeof relative !== 'string' || !relative.startsWith('evidence/')) return false;
+  try {
+    let stat;
+    for (const part of relative.split('/')) {
+      if (!part || part.startsWith('.') || /[\\:\r\n\t]|^user-decision\.md$|credential|secret|token|password|\.env/i.test(part)) return false;
+      dir = path.join(dir, part);
+      stat = fs.lstatSync(dir);
+      if (stat.isSymbolicLink()) return false;
+    }
+    return stat.isFile() && stat.size > 0;
+  } catch { return false; }
+}
+
 function check(ticketDir) {
   const rj = path.join(ticketDir, 'results.json');
   const ev = path.join(ticketDir, 'eval.md');
@@ -13,23 +28,30 @@ function check(ticketDir) {
   try { d = JSON.parse(fs.readFileSync(rj, 'utf8')); } catch (e) { return { ok: false, pct: 0, bad: ['results.json is not valid JSON'] }; }
   const evalText = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : '';
   const ids = [...new Set([...evalText.matchAll(/^###\s+(E-\d+)\b/gm)].map((m) => m[1]))];
-  const skippable = (k) => new RegExp('\\b' + k + '\\b[^\\n]*SKIP\\s*\\(', 'i').test(evalText);
+  // Every template requires all four results, even for repos without a corresponding script.
+  const required = ['build', 'lint', 'test', 'typecheck'];
+  const skippable = (k) => required.includes(k) && new RegExp(
+    '^[ \\t]*(?:[-*+]\\s*)?[*`]*' + k + '[*`]*\\s*[:|–-]\\s*[*`]*SKIP\\s*\\([^()\\r\\n]*\\w[^()\\r\\n]*\\)', 'im'
+  ).test(evalText);
   const total = [];
   const bad = [];
-  for (const [k, v] of Object.entries(d.automated || {})) {
+  const automated = d?.automated || {};
+  for (const k of new Set([...required, ...Object.keys(automated)])) {
+    const v = automated[k];
     total.push(k);
-    if (v !== 'PASS' && !(v === 'SKIP' && skippable(k))) bad.push(`automated ${k} is ${v}`);
+    if (v !== 'PASS' && !(v === 'SKIP' && skippable(k))) bad.push(`automated ${k} is ${v ?? 'missing'}`);
   }
-  const byId = new Map((d.checks || []).map((c) => [c.id, c]));
+  const byId = new Map();
+  for (const c of Array.isArray(d?.checks) ? d.checks : []) {
+    if (!c?.id || byId.has(c.id)) bad.push('missing or duplicate check ID');
+    else byId.set(c.id, c);
+  }
   for (const id of ids) {
     total.push(id);
     const c = byId.get(id);
     if (!c) bad.push(`${id} has no entry`);
     else if (c.status !== 'PASS') bad.push(`${id} is ${c.status}`);
-    else if (c.evidence) {
-      const f = path.join(ticketDir, c.evidence);
-      if (!fs.existsSync(f) || fs.statSync(f).size === 0) bad.push(`${id} has no evidence file`);
-    }
+    else if (!hasEvidence(ticketDir, c.evidence)) bad.push(`${id} has no evidence file`);
   }
   if (!ids.length) bad.push('eval.md lists no E-N checks to count');
   const pct = total.length ? Math.floor(((total.length - bad.length) * 100) / total.length) : 0;

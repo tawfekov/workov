@@ -2,26 +2,27 @@
 # wv-fleet installer: worker-fleet + the Workov layer (GitLab MR / Plane / Workov HR landing, OpenCode Go models,
 # permission approvals, mockup tab, Copilot/Kilo/Antigravity implementers) + the /task ejad command.
 #
-#   bash install.sh <target-repo> [--worker-fleet <path-or-git-url>] [--no-command] [--no-setup]
+#   bash install.sh <target-repo> [--worker-fleet <path-or-git-url>] [--install-commands|--no-command] [--no-setup]
 #   bash install.sh --hub [dir]      the neutral hub (default <data folder>/hub): dashboard + router, no tickets, not a project
 #
 # --worker-fleet defaults to vendor/worker-fleet next to this script (a local checkout kept for exactly this,
 # since worker-fleet has no package registry or public git URL of its own); pass a path or git URL to use another.
 #
-# Everything installed into the target repo stays out of git (written to .git/info/exclude); tracked files the
-# worker-fleet installer would replace are restored. Requires: git, bash, node, a real python 3; opencode for the fleet.
+# --install-commands also installs the global Claude command and OpenCode plugin.
+# --no-command skips even the shared runtime. Existing project and personal files are kept. Requires: git, bash, node, a real python 3; opencode for the fleet.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TARGET=""; WF=""; DO_COMMAND=1; DO_SETUP=1; IN_PLACE=0; HUB_MODE=0
+TARGET=""; WF=""; DO_RUNTIME=1; DO_COMMAND=0; DO_SETUP=1; IN_PLACE=0; HUB_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --worker-fleet) WF="$2"; shift 2 ;;
-    --no-command) DO_COMMAND=0; shift ;;
+    --install-commands) DO_COMMAND=1; DO_RUNTIME=1; shift ;;
+    --no-command) DO_COMMAND=0; DO_RUNTIME=0; shift ;;
     --no-setup) DO_SETUP=0; shift ;;
     --in-place) IN_PLACE=1; shift ;;
     --hub) HUB_MODE=1; IN_PLACE=1; shift ;;
-    -h|--help) sed -n 2,10p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,13p "$0"; exit 0 ;;
     *) TARGET="$1"; shift ;;
   esac
 done
@@ -35,12 +36,25 @@ wv_loc() {
   [ "$k" = root ] && { printf '%s' "$r"; return; }
   printf '%s' "${v:-${r%/}/$k}"
 }
+for bin in git node; do command -v "$bin" >/dev/null || { echo "missing $bin" >&2; exit 2; }; done
+# Windows ships a python3.exe/python.exe "app execution alias" stub under WindowsApps that sits on PATH ahead of a
+# real install and does nothing but redirect to the Store, so `command -v python3` alone proves nothing here; a real
+# interpreter must actually run code. Prefer python3, fall back to python, and use this resolved name everywhere below.
+PY3=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && [ "$("$cand" -c 'print(1)' 2>/dev/null)" = "1" ]; then PY3="$cand"; break; fi
+done
+[ -n "$PY3" ] || { echo "missing a working python 3 (python3/python on PATH resolve to Windows's App Store stub, not a real interpreter — install Python and make sure it comes first on PATH)" >&2; exit 2; }
+
+files() { "$PY3" -I "$HERE/patches/install-files.py" "$@"; }
+if [ "$HUB_MODE" = 0 ]; then files check "${TARGET:-.}"; fi
 # --hub: the NEUTRAL hub (default <data folder>/hub, ~/Workov/hub unless set): the dashboard, the router loop, the shared config and the auth token live in a folder
 # that belongs to no project and has no tickets. It is a git root (dashboard-server.py needs one) but is never listed in fleets.json.
 if [ "$HUB_MODE" = 1 ]; then
   [ -n "$TARGET" ] || TARGET="${WV_HUB_DIR:-$(wv_loc hub)}"
   mkdir -p "$TARGET"
   if [ ! -e "$TARGET/.git" ]; then
+    [ -z "$(ls -A "$TARGET")" ] || { echo "choose an empty directory for a new hub" >&2; exit 1; }
     git -C "$TARGET" init -q
     mkdir -p "$TARGET/specs/tickets"
     printf '# Ticket Board
@@ -87,39 +101,38 @@ if [ "$IN_PLACE" = 0 ] && { [ ! -f "$TARGET/specs/worker-fleet.config.json" ] ||
     [ -n "$ORIGIN_URL" ] && git -C "$HOME_DIR" remote set-url origin "$ORIGIN_URL"
   fi
   if [ -n "$ORIGIN_URL" ]; then
-    git -C "$HOME_DIR" fetch --quiet origin || echo "warning: could not fetch origin; the fleet home keeps the commits it has" >&2
-    BR="$(git -C "$HOME_DIR" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"
-    [ -n "$BR" ] || BR="$(git -C "$TARGET" symbolic-ref --quiet --short HEAD 2>/dev/null || echo main)"
-    git -C "$HOME_DIR" checkout --quiet -B "$BR" "origin/$BR" 2>/dev/null || true
+    # Keep the branch and local history of an existing fleet. Never reset
+    # to stale tracking refs after a fetch failure.
+    BR="$(git -C "$HOME_DIR" symbolic-ref --quiet --short HEAD || true)"
+    if ! git -C "$HOME_DIR" fetch --quiet origin; then
+      echo "warning: could not fetch origin; keeping the fleet checkout" >&2
+    elif [ -n "$BR" ] && git -C "$HOME_DIR" show-ref --verify --quiet "refs/remotes/origin/$BR"; then
+      if git -C "$HOME_DIR" diff --quiet && git -C "$HOME_DIR" diff --cached --quiet; then
+        git -C "$HOME_DIR" merge --ff-only --no-overwrite-ignore "refs/remotes/origin/$BR"
+      else
+        echo "keeping local changes in $HOME_DIR; skipping branch update"
+      fi
+    fi
   fi
   TARGET="$(cd "$HOME_DIR" && pwd)"
 fi
-for bin in git node; do command -v "$bin" >/dev/null || { echo "missing $bin" >&2; exit 2; }; done
-# Windows ships a python3.exe/python.exe "app execution alias" stub under WindowsApps that sits on PATH ahead of a
-# real install and does nothing but redirect to the Store, so `command -v python3` alone proves nothing here; a real
-# interpreter must actually run code. Prefer python3, fall back to python, and use this resolved name everywhere below.
-PY3=""
-for cand in python3 python; do
-  if command -v "$cand" >/dev/null 2>&1 && [ "$("$cand" -c 'print(1)' 2>/dev/null)" = "1" ]; then PY3="$cand"; break; fi
-done
-[ -n "$PY3" ] || { echo "missing a working python 3 (python3/python on PATH resolve to Windows's App Store stub, not a real interpreter — install Python and make sure it comes first on PATH)" >&2; exit 2; }
-
+BUILD="$(mktemp -d)"
+trap 'rm -rf -- "$BUILD"' EXIT
 # 1. worker-fleet source (a local folder or a git URL)
 if [ -d "$WF" ]; then
   WF_DIR="$(cd "$WF" && pwd)"
   [ -f "$WF_DIR/.claude/scripts/install.sh" ] || WF_DIR="$WF_DIR/worker-fleet"
 else
-  WF_DIR="$(mktemp -d)/worker-fleet"; git clone --depth 1 "$WF" "$WF_DIR"
+  WF_DIR="$BUILD/worker-fleet"; git clone --depth 1 "$WF" "$WF_DIR"
 fi
 [ -f "$WF_DIR/.claude/scripts/install.sh" ] || { echo "not a worker-fleet checkout: $WF_DIR" >&2; exit 2; }
 
-# 2. install worker-fleet, then restore any tracked file it replaced (the team's files win)
+# 2. Assemble the entire install in an empty repository. Setup and the patch
+# scripts can rewrite files freely here, without touching user data or Git state.
+DEST="$TARGET"
+TARGET="$BUILD/fleet"
+git init -q "$TARGET"
 bash "$WF_DIR/.claude/scripts/install.sh" "$TARGET"
-CHANGED="$(git -C "$TARGET" diff --name-only)"
-if [ -n "$CHANGED" ]; then
-  echo "restoring tracked files the installer replaced:"; echo "$CHANGED" | sed 's/^/  /'
-  echo "$CHANGED" | while read -r f; do git -C "$TARGET" checkout -- "$f"; done
-fi
 
 # 3. models and landing (OpenCode Go by default; edit specs/worker-fleet.config.json afterwards to change)
 if [ "$DO_SETUP" = 1 ]; then
@@ -138,86 +151,53 @@ if [ "$DO_SETUP" = 1 ]; then
     c.models.router.claude = { model: "sonnet", effort: "medium" };
     c.models.reviewer.delegateCli = "none"; c.models.worker.delegateCli = "none";
     fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' \
-    && "$PY3" .claude/scripts/apply-setup.py --preset custom --harness opencode --landing pr --max-workers 4 \
+    && HOME="$BUILD" USERPROFILE="$BUILD" "$PY3" -I .claude/scripts/apply-setup.py --preset custom --harness opencode --landing pr --max-workers 4 \
          --main-port 4200 --dashboard on --tunnel local --budget-usd 3 | tail -5 )
 fi
 
 # 4. the Workov layer: overlay files, then patches (after setup, which regenerates agent files)
 cp -R "$HERE/overlay/." "$TARGET/"
+# Patches such as designer.cjs need the finished hub scripts already in place.
 cp -R "$HERE/hub-files/." "$TARGET/"
 # The agent files are written by the setup above for the chosen models, so these steps edit them in place.
 for p in agents worker agent-implementer resource-rules ask-before-skip never-discard router-no-heavy designer worker-worktree router-drafts-wait router-projects router-gate-skips agent-stages worker-no-agents evidence-sheets; do
   ( cd "$TARGET" && node "$HERE/patches/$p.cjs" )
 done
-# The dashboard and the fleet scripts are shipped finished (hub-files/). They used to be rebuilt here by 130 text edits in a row, which stopped
-# working on a fresh copy as soon as one of them changed.
-cp -R "$HERE/hub-files/." "$TARGET/"
 mkdir -p "$TARGET/.claude/dashboard/office" "$TARGET/.claude/dashboard/workspace"
 cp -R "$HERE/patches/office/." "$TARGET/.claude/dashboard/office/"
 cp -R "$HERE/patches/tmzm-workspace.vendor/." "$TARGET/.claude/dashboard/workspace/"
 chmod +x "$TARGET"/.claude/scripts/*.sh
 
-# Register this project in the machine-wide fleet list: the one dashboard shows every project's tickets, and only one
-# worker runs at a time across them. WV_PROJECT_NAME overrides the display name (default: the folder name).
+# Publish only new or previously installer-owned, unmodified files.
+if [ "$DO_RUNTIME" = 1 ]; then
+  files runtime "$DEST" "$DO_COMMAND"
+  if [ "$HUB_MODE" = 0 ] && [ ! -e "$DEST/specs/tickets/BOARD.md" ]; then
+    "$PY3" -I "$HERE/wv-bin/wv-migrate-stages.py" "$TARGET"
+    rm -f "$TARGET"/specs/tickets/BOARD.md.bak-stages-*
+  fi
+fi
+files install "$DEST" "$TARGET"
+TARGET="$DEST"
+
 mkdir -p "$HOME/.workov"
 if [ "$HUB_MODE" = 1 ]; then
-  # the hub is recorded in hub.json only (never in fleets.json); a hub that is already recorded is left alone
-  [ -f "$HOME/.workov/hub.json" ] || printf '{"root": "%s", "port": 3080}' "$(cygpath -m "$TARGET" 2>/dev/null || printf %s "$TARGET")" > "$HOME/.workov/hub.json"
-else
-"$PY3" - "$TARGET" "${WV_PROJECT_NAME:-}" <<'PYREG'
-import json, os, sys
-root = sys.argv[1].replace("\\", "/").rstrip("/")
-name = sys.argv[2] or os.path.basename(root)
-path = os.path.join(os.path.expanduser("~"), ".workov", "fleets.json")
-try:
-    items = json.load(open(path, encoding="utf-8"))
-except Exception:
-    items = []
-if not any(str(i.get("root", "")).replace("\\", "/").rstrip("/").lower() == root.lower() for i in items if isinstance(i, dict)):
-    items.append({"name": name, "root": root})
-    json.dump(items, open(path, "w", encoding="utf-8"), indent=2)
-    print("registered " + name + " in ~/.workov/fleets.json")
+  # The hub has its own pointer and never belongs to the project registry.
+  [ -f "$HOME/.workov/hub.json" ] || "$PY3" -I - "$TARGET" <<'PYREG'
+import json, sys
+from pathlib import Path
+with (Path.home() / ".workov/hub.json").open("x", encoding="utf-8") as f:
+    json.dump({"root": Path(sys.argv[1]).as_posix(), "port": 3080}, f)
 PYREG
+else
+  files add "$TARGET" "${WV_PROJECT_NAME:-}"
 fi
 
-# A running OpenCode background server keeps the agent list it loaded at start: without a reload, new agents such
-# as `worker` fail with "Agent not found" when the router dispatches them.
 if command -v opencode >/dev/null; then ( cd "$TARGET" && opencode reload >/dev/null 2>&1 ) || true; fi
-
-# setup regenerates agent files: restore any tracked file again, so the team's files always win
-CHANGED="$(git -C "$TARGET" diff --name-only)"
-[ -z "$CHANGED" ] || echo "$CHANGED" | while read -r f; do git -C "$TARGET" checkout -- "$f"; done
-
-# 5. keep it all out of git
-EXCLUDE="$(git -C "$TARGET" rev-parse --git-common-dir)/info/exclude"
-case "$EXCLUDE" in /*|?:*) ;; *) EXCLUDE="$TARGET/$EXCLUDE" ;; esac
-grep -q "# wv-fleet" "$EXCLUDE" 2>/dev/null || cat "$HERE/exclude.txt" >> "$EXCLUDE"
-# projects set up before the license notice existed have the block without this line
-grep -q "^\.claude/worker-fleet\.LICENSE" "$EXCLUDE" || echo ".claude/worker-fleet.LICENSE" >> "$EXCLUDE"
-
-# 6. the /task ejad command and the personal profile
-if [ "$DO_COMMAND" = 1 ]; then
-  mkdir -p "$HOME/.claude/commands"
-  mkdir -p "$HOME/.claude/task-modes"; cp "$HERE/commands/task-modes/ejad.md" "$HOME/.claude/task-modes/ejad.md"; rm -f "$HOME/.claude/commands/ejadtask.md"
-  cp "$HERE/commands/task.md" "$HOME/.claude/commands/task.md"; mkdir -p "$HOME/.claude/task-profiles"
-  [ -f "$HOME/.claude/ejadtask.json" ] || { cp "$HERE/profile.example.json" "$HOME/.claude/ejadtask.json"; NEED_PROFILE=1; }
-  # The approvals plugin, for /task ejad's headless runs in any repo. Inactive unless EJAD_APPROVALS is set (or the
-  # repo has worker-fleet), so ordinary OpenCode sessions are untouched.
-  mkdir -p "$HOME/.config/opencode/plugins"
-  cp "$HERE/overlay/.opencode/plugins/approvals.js" "$HOME/.config/opencode/plugins/approvals.js"
-  # Headless runs in repos without worker-fleet use land.cjs from here.
-  mkdir -p "$HOME/.claude/wv-fleet"
-  cp "$HERE/hub-files/.claude/scripts/land.cjs" "$HOME/.claude/wv-fleet/land.cjs"
-  # pnpm/npm wrappers: heavy commands (test, lint, build, install) wait their turn machine-wide. router-loop.sh puts this
-  # folder first on PATH for the agents it starts.
-  mkdir -p "$HOME/.wv-bin" && cp "$HERE"/wv-bin/* "$HOME/.wv-bin/" && chmod +x "$HOME/.wv-bin/"*
-  # stage pipeline: existing tickets go to Draft once (idempotent, backs up BOARD.md, deletes nothing); --dry shows it first
-  [ "$HUB_MODE" = 1 ] || "$PY3" "$HOME/.wv-bin/wv-migrate-stages.py" "$TARGET" || echo "warning: stage migration did not run; run: python ~/.wv-bin/wv-migrate-stages.py <project> --dry" >&2
-fi
 
 echo
 echo "wv-fleet installed into $TARGET"
-[ "${NEED_PROFILE:-0}" = 1 ] && echo "  -> fill in ~/.claude/ejadtask.json (your Plane / GitLab / Ejad HR ids and reviewers)"
-echo "  -> set Windows user env vars HR_EMAIL, HR_PASS, PLANE_API_KEY; log in with glab for your GitLab host"
+if [ "$DO_COMMAND" = 1 ]; then
+  echo "  -> configure your profile in ~/.claude/ejadtask.json; set HR_EMAIL, HR_PASS and PLANE_API_KEY"
+fi
 echo "  -> run: $PY3 .claude/scripts/selftest.py   (inside the target repo)"
 echo "  -> read README.md in wv-fleet for the daily workflow"

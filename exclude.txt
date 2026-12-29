@@ -9,9 +9,11 @@ __pycache__/
 .claude/settings.json
 .claude/worker-fleet.version
 .claude/worker-fleet.LICENSE
+.claude/hooks/fleet-hook.py
 .opencode/agents/checker.md
 .opencode/agents/merger.md
 .opencode/agents/reproducer.md
+.opencode/agents/reviewer.md
 .opencode/agents/router.md
 .opencode/agents/teammate.md
 .opencode/agents/tester.md

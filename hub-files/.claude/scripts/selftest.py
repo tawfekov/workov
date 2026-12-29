@@ -436,12 +436,20 @@ def start_fixture_server(fixture: Path, port: int):
     is stopped before it returns ok=False.
     """
     log_path = fixture / "server.log"
+    # A fixture must never register itself in the user's live hub.
+    home = fixture / ".fixture-home"
+    home.mkdir(exist_ok=True)
+    stage = Path.home() / ".wv-bin" / "wv-stage.py"
+    if stage.is_file():
+        (home / ".wv-bin").mkdir(exist_ok=True)
+        shutil.copyfile(stage, home / ".wv-bin" / stage.name)
     log_fh = open(log_path, "wb")
     try:
         proc = subprocess.Popen(
             [sys.executable, str(fixture / ".claude" / "scripts" / "dashboard-server.py"),
              "--port", str(port)],
             cwd=str(fixture), stdout=log_fh, stderr=subprocess.STDOUT,
+            env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)),
         )
     finally:
         log_fh.close()
@@ -549,6 +557,22 @@ def committed_config_token():
     return tok.strip()
 
 
+def _known_vendor_revision(path, text, match):
+    """Only exempt the published revision at its exact metadata position."""
+    if path.startswith(".claude/dashboard/workspace/monaco/vs/") and path.endswith((".js", ".css")):
+        prefix = " * Version: 0.52.2("
+        value = "404545bded1df6ff" "a41ea0af4e8ddb219018c6c1"
+        suffix = ")"
+    elif path == ".claude/dashboard/office/addons/loaders/GLTFLoader.js":
+        prefix = "https://github.com/KhronosGroup/glTF/blob/"
+        value = "5768b3ce0ef32bc3" "9cdf1bef10b948586635ead3"
+        suffix = "/extensions/"
+    else:
+        return False
+    return (match.group() == value and text.endswith(prefix, 0, match.start())
+            and text.startswith(suffix, match.end()))
+
+
 def scan_repo_for_secrets():
     """Walk the real repo's working tree looking for secret-shaped values.
 
@@ -587,6 +611,8 @@ def scan_repo_for_secrets():
             scanned += 1
             for pname, rx in SECRET_PATTERNS:
                 for m in rx.finditer(text):
+                    if pname == "hex40" and _known_vendor_revision(relposix, text, m):
+                        continue
                     line_no = text.count("\n", 0, m.start()) + 1
                     hits.append((relposix, line_no, pname, m.group(0)[:6] + "..."))
     return scanned, hits
@@ -1116,12 +1142,11 @@ def check_dashboard_status_maps_complete(ctx: Ctx):
     html = (REPO_ROOT / ".claude" / "dashboard" / "index.html").read_text(encoding="utf-8", errors="ignore")
 
     def literal(name, opener):
-        m = re.search(r"const " + name + r"\s*=\s*" + re.escape(opener), html)
+        m = re.search(r"(?m)^([ \t]*)const " + name + r"\s*=\s*" + re.escape(opener), html)
         if not m:
             return None
         close = {"[": "]", "{": "}"}[opener]
-        end = html.find("\n    " + close + (";" if opener == "{" else ""), m.end())
-        end = html.find(close + ";", m.end()) if opener == "[" else end
+        end = html.find(("\n" + m.group(1) if opener == "{" else "") + close + ";", m.end())
         return html[m.end():end] if end > 0 else None
 
     order_src = literal("STATUS_ORDER", "[")
@@ -1134,7 +1159,7 @@ def check_dashboard_status_maps_complete(ctx: Ctx):
         if src is None:
             problems.append(name + " literal not found")
             continue
-        keys = set(re.findall(r"'([a-z-]+)'\s*:", src))
+        keys = {key for _, key in re.findall(r"""(?:^|,)\s*(['"]?)([a-z-]+)\1\s*:""", src)}
         # done tickets never take a ring slot, so RING_LOOK has no look for them
         missing = [s for s in order if s not in keys and not (name == "RING_LOOK" and s == "done")]
         if missing:
@@ -2500,7 +2525,7 @@ def check_dashboard_refuses_inside_codex(ctx: Ctx):
     with tempfile.TemporaryDirectory() as tmp:
         repo = _fixture_copy(ctx, Path(tmp))
         port = pick_ephemeral_port()
-        env = dict(os.environ, CODEX_THREAD_ID="selftest")
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, CODEX_THREAD_ID="selftest")
         proc = subprocess.run(["bash", str(repo / ".claude" / "scripts" / "start-dashboard.sh"),
                                "--port", str(port), "--tunnel", "local"], cwd=str(repo),
                               env=env, capture_output=True, text=True, timeout=60)

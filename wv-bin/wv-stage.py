@@ -13,10 +13,14 @@ This file is the ONE place that writes a ticket's status (board row + rd.md head
   python wv-stage.py tick <root>                          move tickets whose work finished (planner, worker, review, deliver)
   python wv-stage.py show <root>                          per ticket: status, stage, flag, buttons
 
-Ops: dispatch design skip_design review skip_review fix skip_findings missing(choice) note retry
+Ops: dispatch design skip_design review skip_review fix skip_findings approve_delivery(choice) decline_delivery(choice) missing(choice) note retry
 Events (what finished work reports; tick() derives them from files): plan_done design_done worker_done review_result deliver_result
 Side effects that start a process (designer, reviewer, PR) are hooks the caller passes in; without one the transition is still made."""
+import hashlib
 import json
+import secrets
+import stat
+import subprocess
 import shutil
 import os
 import re
@@ -43,7 +47,7 @@ def now():
 
 def read_json(p):
     try:
-        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        d = json.loads(Path(p).read_text(encoding="utf-8-sig"))
         return d if isinstance(d, dict) else {}
     except Exception:
         return {}
@@ -86,24 +90,23 @@ def row(root, tid):
 _INCOMPLETE_CACHE = {}
 
 
-def incomplete_note(root, tid):
-    """Review is refused below 100% (completion-check): the text of why, or '' when the ticket is complete or cannot be judged.
+def incomplete_note(root, tid, fresh=False):
+    """Review is refused below 100% (completion-check): the text of why, or '' only when the checker succeeds.
     The board asks on every refresh, so the answer is kept until the ticket's results.json or eval.md changes (a node process per ticket per poll froze the dashboard)."""
-    import subprocess
     try:
         td = tdir(root, tid); cc = Path(root) / ".claude" / "scripts" / "completion-check.cjs"
         if not td or not cc.is_file():
-            return ""
+            return "Missing ticket or completion checker. Restore it and retry."
         sig = tuple((p.stat().st_mtime_ns if p.is_file() else 0) for p in (td / "results.json", td / "eval.md", cc))
         hit = _INCOMPLETE_CACHE.get((str(root), tid))
-        if hit and hit[0] == sig:
+        if not fresh and hit and hit[0] == sig:
             return hit[1]
         r = subprocess.run(["node", str(cc), str(td)], capture_output=True, text=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
-        out = r.stdout.strip()[:300] if r.returncode == 1 else ""
+        out = "" if r.returncode == 0 else (r.stdout.strip()[:300] or "Completion check failed.")
         _INCOMPLETE_CACHE[(str(root), tid)] = (sig, out)
         return out
-    except Exception:
-        return ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "Cannot run the completion checker. Restore it and retry."
 
 
 def tdir(root, tid):
@@ -118,8 +121,19 @@ def sf_path(root, tid):
     return Path(root) / "job" / "stage" / (tid + ".json")
 
 
-def load_sf(root, tid):
-    return read_json(sf_path(root, tid))
+def load_sf(root, tid, *, for_edit=False):
+    path = sf_path(root, tid)
+    if not for_edit:
+        return read_json(path)
+    try:
+        sf = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(sf, dict) or not isinstance(sf.get("history", []), list):
+            raise ValueError("expected a stage object with an optional history list")
+        return sf
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise ValueError(f"Cannot edit job/stage/{tid}.json. Fix the file and retry ({e}).") from e
 
 
 def save_sf(root, tid, sf):
@@ -141,6 +155,7 @@ def stage_of(status, sf=None):
 def set_status(root, tid, status, stage=None, **extra):
     """The one write path of a ticket's status. Updates the board row, the rd.md header and job/stage/<NNN>.json."""
     with _LOCK:
+        sf = load_sf(root, tid, for_edit=True)
         bp = board_path(root)
         text = bp.read_text(encoding="utf-8")
         new = re.sub(r"(^\|\s*" + re.escape(tid) + r"\s*\|[^|]*\|\s*)([a-z-]+)(\s*)\|",
@@ -154,7 +169,6 @@ def set_status(root, tid, status, stage=None, **extra):
             h2 = re.sub(r"^(\*\*Status:\*\*\s*)[a-z-]+", lambda m: m.group(1) + status, head, count=1, flags=re.M)
             if h2 != head:
                 write_atomic(d / "rd.md", h2 + sep + rest)
-        sf = load_sf(root, tid)
         old_stage = sf.get("stage")
         if stage is None:
             if status in NEED:
@@ -165,6 +179,8 @@ def set_status(root, tid, status, stage=None, **extra):
                 stage = OF_STATUS.get(status, "draft")
         keep_ask = extra.pop("keep_ask", False)
         sf.update({"status": status, "stage": stage, "at": now()})
+        if status != "delivering":
+            sf.pop("approvedDelivery", None)
         if not keep_ask:
             sf.pop("ask", None)
         for k, v in extra.items():
@@ -278,6 +294,36 @@ def screenshots_needed(root, tid):
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 
 
+def _plain_path(root, path):
+    """Reject links and Windows junctions, including directories above the delivery pack."""
+    base = Path(root).absolute().parent  # sibling worktrees live directly below this directory
+    current = path.absolute()
+    if base not in current.parents:
+        return False
+    while current != base:
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            pass  # the output directory may not exist yet
+        except OSError:
+            return False
+        else:
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return False
+        current = current.parent
+    return True
+
+
+def _plain_image(path):
+    if path.suffix.lower() not in IMAGE_SUFFIXES:
+        return False
+    try:
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    except OSError:
+        return False
+
+
 def _ticket_dirs(root, tid):
     """The ticket's folder in the project plus the same folder in each of its worktrees (a worker's files stay there until delivery)."""
     d = tdir(root, tid)
@@ -287,42 +333,54 @@ def _ticket_dirs(root, tid):
     out = [d]
     out += list((base / ".claude" / "worktrees").glob("*/specs/tickets/" + d.name))
     out += [p / "specs" / "tickets" / d.name for p in base.parent.glob(base.name + "-*")]
-    return [x for x in out if x.is_dir()]
+    return [x for x in out if _plain_path(root, x) and x.is_dir()]
 
 
 def screens_present(root, tid):
-    return any(
-        (c / "delivery" / "screens").is_dir() and any(f.suffix.lower() in IMAGE_SUFFIXES for f in (c / "delivery" / "screens").iterdir())
-        for c in _ticket_dirs(root, tid)
-    )
+    for folder in _ticket_dirs(root, tid):
+        screens = folder / "delivery" / "screens"
+        if _plain_path(root, screens) and screens.is_dir() and any(_plain_image(f) for f in screens.iterdir()):
+            return True
+    return False
 
 
 def ensure_delivery_screens(root, tid, limit=12):
     """A worker keeps its screenshots in `evidence/` (project or worktree), but delivery wants them in `delivery/screens/`. When the ticket
     needs screenshots and none are there, copy the evidence images over so delivery is not held for something that already exists."""
     d = tdir(root, tid)
-    if not d or not screenshots_needed(root, tid) or screens_present(root, tid):
+    if not d or not _plain_path(root, d) or not screenshots_needed(root, tid) or screens_present(root, tid):
         return []
     images = []
     for c in _ticket_dirs(root, tid):
         ev = c / "evidence"
-        if ev.is_dir():
-            images += sorted(f for f in ev.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_SUFFIXES)
+        if _plain_path(root, ev) and ev.is_dir():
+            images += sorted(f for f in ev.iterdir() if _plain_image(f))
     seen, picked = set(), []
     for f in images:
         if f.name not in seen:
             seen.add(f.name)
             picked.append(f)
     out = d / "delivery" / "screens"
+    if not picked or not _plain_path(root, out):
+        return []
     copied = []
     try:
         out.mkdir(parents=True, exist_ok=True)
-        for i, f in enumerate(picked[:limit], 1):
-            dest = out / ("%02d-%s" % (i, f.name))
-            shutil.copy2(f, dest)
-            copied.append(dest.name)
     except OSError:
-        pass
+        return []
+    for i, f in enumerate(picked[:limit], 1):
+        dest = out / ("%02d-%s" % (i, f.name))
+        try:
+            # Never follow a replaced input or overwrite a pre-existing destination.
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(f, flags), "rb") as src:
+                if not os.path.samestat(os.fstat(src.fileno()), f.lstat()):
+                    continue
+                with dest.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+            copied.append(dest.name)
+        except OSError:
+            continue
     return copied
 
 
@@ -480,9 +538,74 @@ def _to_building(root, tid, why):
     reset_ledger(root, tid)
 
 
+def ticket_branch(root, tid):
+    """Match review.cjs, including a retry whose branch has left the ledger."""
+    branch = ""
+    for entries in read_json(Path(root) / "job" / "router-state.json").values():
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and str(entry.get("ticket", "")).startswith(tid + "-") and entry.get("branch"):
+                    branch = str(entry["branch"])
+    td = tdir(root, tid)
+    if not branch and td:
+        branch = "feat/" + td.name
+    return branch if re.fullmatch(r"[A-Za-z0-9._/-]+", branch) else ""
+
+
+def delivery_target(root, tid, review):
+    """Pin the exact branch, revision and persisted review behind the owner's choice."""
+    branch = ticket_branch(root, tid)
+    if not branch:
+        return None
+    try:
+        rev = subprocess.run(["git", "-C", str(root), "show-ref", "--verify", "--hash", "refs/heads/" + branch],
+                             capture_output=True, text=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if rev.returncode or not rev.stdout.strip():
+            return None
+        commit = rev.stdout.strip()
+        path = Path(root) / "job" / ("review-" + tid + ".json")
+        raw = path.read_bytes() if path.is_file() else b""
+        if review.get("state") in ("clean", "findings", "skipped-findings"):
+            result = json.loads(raw.decode("utf-8-sig")) if raw else {}
+            state = "clean" if review["state"] == "clean" else "findings"
+            if (not isinstance(result, dict) or result.get("state") != state or result.get("branch") != branch
+                    or result.get("commit") != commit or _ts(result.get("finishedAt")) < _ts(review.get("startedAt"))):
+                return None
+        report = tdir(root, tid)
+        report = report / "review.md" if report else None
+        return {"branch": branch, "commit": commit, "reviewHash": hashlib.sha256(raw).hexdigest(),
+                "reportHash": hashlib.sha256(report.read_bytes()).hexdigest() if report and report.is_file() else None}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _review_again(root, tid):
+    msg = "The branch, revision or review is missing or changed. Review the current work before delivery."
+    set_status(root, tid, "in-review", review=None, deliver=None, waived=None)
+    return 409, {"error": msg}
+
+
+def _request_delivery(root, tid, review):
+    target = delivery_target(root, tid, review)
+    if not target:
+        return _review_again(root, tid)
+    token = secrets.token_hex(16)  # a stale card must never approve a newer request
+    prefix = {"clean": "Review passed.", "skipped": "Review skipped.", "skipped-findings": "Findings skipped."}
+    text = f"{prefix[review['state']]} Deliver {target['branch']} at {target['commit'][:12]}?"
+    _ask(root, tid, "delivery", text, [
+        {"op": "approve_delivery", "choice": token, "label": "Approve delivery", "primary": True},
+        {"op": "decline_delivery", "choice": token, "label": "Finish without delivery"}],
+        review=dict(review, target=target, decision=token), deliver=None, waived=None)
+    return 200, {"ok": True, "status": "in-review", "asked": True}
+
+
 def _start_deliver(root, tid, hooks):
+    sf = load_sf(root, tid, for_edit=True)
+    target = sf.get("approvedDelivery")
+    review = sf.get("review") or {}
+    if not target or target != review.get("target") or target != delivery_target(root, tid, review):
+        return _review_again(root, tid)
     ensure_delivery_screens(root, tid)
-    sf = load_sf(root, tid)
     miss = missing_items(root, tid, sf)
     if miss:
         if all(i.startswith("a check was skipped") for i in miss):
@@ -490,28 +613,31 @@ def _start_deliver(root, tid, hooks):
             _ask(root, tid, "missing", "Delivery needs " + "; ".join(miss) + ". A worker cannot run it: it waits for you.", [
                 {"op": "missing", "choice": "self", "label": "Accept the skipped check", "hint": "Open the PR with the check still skipped"},
                 {"op": "missing", "choice": "done", "label": "Skip to Done", "hint": "No PR is opened"}], missingItems=miss)
-            return {"asked": True}
+            return 200, {"ok": True, "status": "delivering", "asked": True}
         _ask(root, tid, "missing", "Delivery needs " + "; ".join(miss) + ".", [
             {"op": "missing", "choice": "self", "label": "I do it myself", "hint": "Open the PR without it; you add it by hand"},
             {"op": "missing", "choice": "ticket", "label": "Ticket does it", "hint": "Back to Building with this as a task"},
             {"op": "missing", "choice": "done", "label": "Skip to Done", "hint": "No PR is opened"}], missingItems=miss)
-        return {"asked": True}
-    set_status(root, tid, "delivering", stage="deliver", deliver={"state": "running", "at": now()}, ask=None, keep_ask=False)
+        return 200, {"ok": True, "status": "delivering", "asked": True}
     fn = getattr(hooks, "deliver", None) if hooks else None
     if fn:
+        set_status(root, tid, "delivering", stage="deliver", deliver={"state": "running", "at": now()})
         fn(root, tid)
-    return {"started": True}
+    return 200, {"ok": True, "status": "delivering", "started": bool(fn)}
 
 
 def event(root, tid, name, data=None, hooks=None):
     """What finished work reports. Returns (http code, body)."""
     data = data or {}
-    r = row(root, tid)
-    if not r:
-        return 404, {"error": "Ticket " + tid + " is not on the board."}
-    sf = load_sf(root, tid)
-    st = r["status"]
     with _LOCK:
+        r = row(root, tid)
+        if not r:
+            return 404, {"error": "Ticket " + tid + " is not on the board."}
+        try:
+            sf = load_sf(root, tid, for_edit=True)
+        except ValueError as e:
+            return 409, {"error": str(e)}
+        st = r["status"]
         if name == "plan_done" and (st == "specifying" or (st == "draft" and sf.get("status") == "specifying")):
             if mockup_required(root, tid) and not mockup_approved(root, tid):
                 set_status(root, tid, "designing", stage="design", design=None)
@@ -530,24 +656,23 @@ def event(root, tid, name, data=None, hooks=None):
         if name == "worker_done" and st in ("in-progress", "ready", "blocked"):
             set_status(root, tid, "in-review", stage="review", review=None)
             return 200, {"ok": True, "status": "in-review"}
-        if name == "review_result" and st == "in-review":
+        if name == "review_result" and st == "in-review" and (sf.get("review") or {}).get("state") == "running":
             res = str(data.get("state", "")).lower()
-            by = (sf.get("review") or {}).get("by", "")
+            by = sf["review"].get("by", "")
+            started = sf["review"].get("at", "")
             if res == "clean":
-                set_status(root, tid, "delivering", stage="deliver", review={"state": "clean", "by": by, "at": now()}, ask=None)
-                _start_deliver(root, tid, hooks)
-                return 200, {"ok": True, "status": "delivering"}
+                return _request_delivery(root, tid, {"state": "clean", "by": by, "startedAt": started, "at": now()})
             if res == "findings":
                 text = str(data.get("text") or "").strip() or "The review found problems."
                 n = int(data.get("findings") or 0)
                 _ask(root, tid, "findings", ("The review found " + (str(n) + " problem(s)" if n else "problems") + ". Fix them or skip."), [
                     {"op": "fix", "label": "Fix", "primary": True, "hint": "Back to Building with the findings"},
-                    {"op": "skip_findings", "label": "Skip", "hint": "Deliver as it is"}], review={"state": "findings", "by": by, "findings": n, "at": now()}, findingsText=text)
+                    {"op": "skip_findings", "label": "Skip", "hint": "Choose whether to deliver with the findings"}], review={"state": "findings", "by": by, "findings": n, "startedAt": started, "at": now()}, findingsText=text)
                 return 200, {"ok": True, "status": "in-review", "asked": True}
             _ask(root, tid, "review-failed", "The review did not finish" + (": " + str(data.get("text"))[:160] if data.get("text") else "") + ".", [
                 {"op": "review_again", "label": "Review again", "primary": True}, {"op": "skip_review", "label": "Skip review"}], review={"state": "failed", "by": by, "at": now()})
             return 200, {"ok": True, "status": "in-review", "asked": True}
-        if name == "deliver_result" and st == "delivering":
+        if name == "deliver_result" and st == "delivering" and (sf.get("deliver") or {}).get("state") == "running":
             if data.get("ok", True) and not data.get("error"):
                 url = str(data.get("prUrl") or "")
                 extra = {"prUrl": url, "deliver": {"state": "done", "at": now()}} if url else {"deliver": {"state": "done", "at": now()}}
@@ -602,15 +727,20 @@ def set_paused(root, tid, on):
 def act(root, tid, op, args=None, hooks=None):
     """An owner action. Returns (http code, body)."""
     args = args or {}
-    r = row(root, tid)
-    if not r:
-        return 404, {"error": "Ticket " + tid + " is not on the board."}
-    st, sf = r["status"], load_sf(root, tid)
-    ask = sf.get("ask") or {}
-
-    def bad(msg):
-        return 409, {"error": msg}
     with _LOCK:
+        r = row(root, tid)
+        if not r:
+            return 404, {"error": "Ticket " + tid + " is not on the board."}
+        try:
+            sf = load_sf(root, tid, for_edit=True)
+        except ValueError as e:
+            return 409, {"error": str(e)}
+        st = r["status"]
+        ask = sf.get("ask") or {}
+
+        def bad(msg):
+            return 409, {"error": msg}
+
         if op in ("pause", "resume"):
             on = op == "pause"
             if on:
@@ -706,11 +836,22 @@ def act(root, tid, op, args=None, hooks=None):
                 fn(root, tid, by, model)
             return 200, {"ok": True, "status": "in-review", "note": "Review started (" + (model if by == "model" else "Claude") + ")."}
         if op == "skip_review":
-            if st != "in-review":
-                return bad("Ticket " + tid + " is '" + st + "', not in Review.")
-            set_status(root, tid, "delivering", stage="deliver", review={"state": "skipped", "at": now()}, ask=None)
-            _start_deliver(root, tid, hooks)
-            return 200, {"ok": True, "status": row(root, tid)["status"]}
+            if st != "in-review" or (sf.get("review") or {}).get("state") not in (None, "failed"):
+                return bad("This ticket is not awaiting a review choice.")
+            return _request_delivery(root, tid, {"state": "skipped", "at": now()})
+        if op in ("approve_delivery", "decline_delivery"):
+            review = sf.get("review") or {}
+            if (st != "in-review" or ask.get("kind") != "delivery" or not args.get("choice")
+                    or args["choice"] != review.get("decision")):
+                return bad("This delivery choice is no longer available. Refresh the board.")
+            if op == "decline_delivery":
+                set_status(root, tid, "done", note="Owner declined delivery")
+                return 200, {"ok": True, "status": "done"}
+            target = review.get("target")
+            if not target or target != delivery_target(root, tid, review):
+                return _review_again(root, tid)
+            set_status(root, tid, "delivering", approvedDelivery=target)
+            return _start_deliver(root, tid, hooks)
         if op == "fix":
             if st != "in-review" or ask.get("kind") != "findings":
                 return bad("Ticket " + tid + " has no review findings to fix.")
@@ -720,16 +861,14 @@ def act(root, tid, op, args=None, hooks=None):
         if op == "skip_findings":
             if st != "in-review" or ask.get("kind") != "findings":
                 return bad("Ticket " + tid + " has no review findings to skip.")
-            set_status(root, tid, "delivering", stage="deliver", review={"state": "skipped-findings", "at": now()}, ask=None)
-            _start_deliver(root, tid, hooks)
-            return 200, {"ok": True, "status": row(root, tid)["status"]}
+            return _request_delivery(root, tid, dict(sf["review"], state="skipped-findings"))
         if op == "deliver_again":
-            if st != "delivering":
-                return bad("Ticket " + tid + " is '" + st + "', not in Deliver.")
-            return 200, dict({"ok": True}, **_start_deliver(root, tid, hooks), status=row(root, tid)["status"])
+            if st != "delivering" or ask.get("kind") != "deliver-failed":
+                return bad("No failed delivery to retry.")
+            return _start_deliver(root, tid, hooks)
         if op == "missing":
-            if st != "delivering":
-                return bad("Ticket " + tid + " is '" + st + "', not in Deliver.")
+            if st != "delivering" or ask.get("kind") not in ("missing", "deliver-failed"):
+                return bad("No delivery decision is pending.")
             ch = str(args.get("choice") or "")
             if ch == "self":
                 items = sf.get("missingItems") or []
@@ -742,8 +881,7 @@ def act(root, tid, op, args=None, hooks=None):
                     set_status(root, tid, "done", stage="done", ask=None, note="PR opened by the owner")
                     return 200, {"ok": True, "status": "done"}
                 set_status(root, tid, "delivering", stage="deliver", waived=sorted(waived), ask=None)
-                out = _start_deliver(root, tid, hooks)
-                return 200, dict({"ok": True, "status": row(root, tid)["status"]}, **out)
+                return _start_deliver(root, tid, hooks)
             if ch == "ticket":
                 append_rd(root, tid, "Addendum: missing before delivery", "Delivery was held: " + "; ".join(sf.get("missingItems") or ["something required"]) + ".\nDo it on the same branch, then the ticket is reviewed and delivered again.")
                 _to_building(root, tid, "missing")
@@ -866,7 +1004,11 @@ def tick(root, live=None, hooks=None):
     live = live_tickets(root) if live is None else set(live)
     guard(root)
     for r in rows(root):
-        tid, st, sf = r["id"], r["status"], load_sf(root, r["id"])
+        tid, st = r["id"], r["status"]
+        try:
+            sf = load_sf(root, tid, for_edit=True)
+        except ValueError:
+            continue  # preserve this ticket and continue advancing the rest of the board
         d = tdir(root, tid)
         ev = None
         if st == "designing" and (sf.get("design") or {}).get("state") == "queued" and hooks and getattr(hooks, "design", None) and slot_free():
@@ -911,8 +1053,13 @@ def tick(root, live=None, hooks=None):
         elif st == "delivering" and (sf.get("deliver") or {}).get("state") == "running" and time.time() - _ts((sf.get("deliver") or {}).get("at", "")) > DELIVER_MAX:
             ev = ("deliver_result", {"ok": False, "error": "Opening the pull request stopped before it was finished (Workov was closed or restarted)."})
         elif st == "delivering" and not sf.get("ask") and (sf.get("deliver") or {}).get("state") != "running":
-            _start_deliver(root, tid, hooks)
-            moved.append((tid, "deliver started"))
+            with _LOCK:
+                current = load_sf(root, tid)
+                if (current != sf or (row(root, tid) or {}).get("status") != "delivering"):
+                    continue
+                code, body = _start_deliver(root, tid, hooks)
+                if body.get("started") or body.get("asked") or code != 200:
+                    moved.append((tid, body.get("error", "delivery advanced")))
             continue
         if ev:
             code, body = event(root, tid, ev[0], ev[1], hooks)

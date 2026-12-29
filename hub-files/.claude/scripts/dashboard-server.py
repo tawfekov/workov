@@ -864,18 +864,76 @@ def _wv_swr(ttl, max_age):
     return deco
 
 
-@_wv_swr(4, 30)  # wv-fast-state
-def wv_loop_pids():
-    """Windows PIDs of the running router-loop.sh (its pid file holds an MSYS pid, which is not a Windows pid)."""
+def _wv_owned_routers(processes, root, windows):
+    """Match the hub script as Bash's sole argument and only its router children."""
+    def norm(value):
+        return value.replace("\\", "/").casefold() if windows else value
+
+    script = norm(str(root)).rstrip("/") + "/.claude/scripts/router-loop.sh"
+    loops, parents, turns = [], {}, []
+    for pid, parent, command in processes:
+        parents[pid] = parent
+        match = re.match(r'^(?:"([^"]+)"|(\S+))\s+(.+)$', command.strip())
+        if not match:
+            continue
+        name = norm(match[1] or match[2]).split("/")[-1]
+        args = norm(match[3])
+        if name in ("bash", "bash.exe") and args in (script, '"' + script + '"'):
+            loops.append(pid)
+        if re.search(r'(?:^|\s)--agent\s+router(?:\s|$)', args):
+            turns.append(pid)
+
+    def owned(pid):
+        seen = set()
+        while pid in parents and pid not in seen:
+            if pid in loops:
+                return True
+            seen.add(pid)
+            pid = parents[pid]
+        return False
+
+    return loops, [pid for pid in turns if owned(pid)]
+
+
+def _wv_router_processes():
+    """Never use cached PIDs for a stop or restart. MSYS pid files are not Windows PIDs."""
     try:
         if os.name == "nt":
-            ps = "Get-CimInstance Win32_Process -Filter \"Name='bash.exe' and CommandLine like '%router-loop.sh%'\" | ForEach-Object { $_.ProcessId }"
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=20, creationflags=WV_NOWIN).stdout
+            ps = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                                 timeout=20, creationflags=WV_NOWIN, check=True).stdout
+            data = json.loads(out)
+            rows = [(p["ProcessId"], p["ParentProcessId"], p.get("CommandLine") or "")
+                    for p in (data if isinstance(data, list) else [data])]
         else:
-            out = subprocess.run(["pgrep", "-f", "router-loop.sh"], capture_output=True, text=True, timeout=10).stdout
-        return [int(x) for x in out.split() if x.strip().isdigit()]
-    except Exception:
-        return []
+            out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,args="], capture_output=True, text=True,
+                                 errors="replace", timeout=10, check=True).stdout
+            rows = [(int(pid), int(parent), cmd) for pid, parent, cmd in
+                    re.findall(r"(?m)^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(.+)$", out)]
+        return _wv_owned_routers(rows, _WV_BASE_ROOT, os.name == "nt")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return [], None
+
+
+@_wv_swr(4, 30)
+def _wv_router_display():
+    return _wv_router_processes()
+
+
+def wv_loop_pids():
+    return _wv_router_display()[0]
+
+
+def _wv_stop_routers():
+    loops, runs = _wv_router_processes()
+    for pid in (runs or []) + loops:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=WV_NOWIN)
+        else:
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass
 
 
 def wv_git_bash():
@@ -900,7 +958,7 @@ def wv_fleet_start():
         return {"ok": True, "running": True, "note": "already running"}
     (REPO_ROOT / "job").mkdir(exist_ok=True)
     log = open(_WV_BASE_ROOT / "job" / "router-loop.log", "ab")
-    subprocess.Popen([wv_git_bash(), ".claude/scripts/router-loop.sh"], cwd=str(_WV_BASE_ROOT), stdin=subprocess.DEVNULL,
+    subprocess.Popen([wv_git_bash(), str(_WV_BASE_ROOT / ".claude/scripts/router-loop.sh")], cwd=str(_WV_BASE_ROOT), stdin=subprocess.DEVNULL,
                      stdout=log, stderr=log, creationflags=WV_DETACH if os.name == "nt" else 0, start_new_session=(os.name != "nt"))
     return {"ok": True, "running": True, "note": "started"}
 
@@ -918,11 +976,7 @@ def wv_stop_everything():
 
 def wv_fleet_stop():
     WV_FLEET_OFF.write_text(utc_now_iso(), encoding="utf-8")
-    for pid in wv_loop_pids():
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=WV_NOWIN)
-        else:
-            os.kill(pid, 15)
+    _wv_stop_routers()
     (_WV_BASE_ROOT / "job" / "router-loop.pid").unlink(missing_ok=True)
     wv_stop_everything()
     return {"ok": True, "running": False}
@@ -1338,14 +1392,28 @@ def wv_overview():
     return {"issue": wv_provider_issue(), "resuming": wv_resuming(), "working": [r["id"] for r in wv_board() if r["status"] == "in-progress"], "pausing": (REPO_ROOT / "job" / "pausing.json").exists(), "paused": (REPO_ROOT / "job" / "paused.json").exists(), "loopRunning": bool(wv_loop_pids()), "fleetOff": WV_FLEET_OFF.exists(), "hrConfigured": bool(os.environ.get("HR_EMAIL") and os.environ.get("HR_PASS")), "inReview": tickets}
 
 
-def wv_deliver(tid, dry):
-    e = wv_entry(tid)
-    branch = (e or {}).get("branch")
-    if not branch or not re.fullmatch(r"[A-Za-z0-9._/-]+", str(branch)):
-        return 404, {"error": f"No branch recorded for ticket {tid} in job/router-state.json"}
-    cmd = ["node", ".claude/scripts/land.cjs", "deliver", tid, branch] + (["--dry-run"] if dry else [])
+def wv_deliver(tid, dry, approved=None):
+    """The older Run panel also requires a fresh dry run of the exact target being confirmed."""
+    stage = wv_stage_mod()
+    try:
+        sf = stage.load_sf(REPO_ROOT, tid, for_edit=True)
+    except ValueError as exc:
+        return 409, {"error": str(exc)}
+    if (stage.row(REPO_ROOT, tid) or {}).get("status") != "in-review":
+        return 409, {"error": "Only tickets in review can be delivered."}
+    if sf.get("ask") or (sf.get("review") or {}).get("state") in ("running", "queued"):
+        return 409, {"error": "Use the review or delivery decision on the ticket card."}
+    rv = stage.read_json(wv_review_state_file(tid))
+    if rv.get("state") == "running":
+        return 409, {"error": "Wait for the current review to finish."}
+    target = stage.delivery_target(REPO_ROOT, tid, rv)
+    if not target or (not dry and approved != target):
+        return 409, {"error": "The delivery target is missing or changed. Review it and run the check again."}
+    cmd = ["node", ".claude/scripts/land.cjs", "deliver", tid, target["branch"], "--approved-commit", target["commit"]]
+    if dry:
+        cmd.append("--dry-run")
     r = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=300, creationflags=WV_NOWIN)
-    return 200, {"ok": r.returncode == 0, "dry": dry, "output": (r.stdout + r.stderr)[-6000:]}
+    return 200, {"ok": r.returncode == 0, "dry": dry, "target": target, "output": (r.stdout + r.stderr)[-6000:]}
 
 
 def wv_hr_call(path, token=None, body=None):
@@ -1431,6 +1499,9 @@ def wv_review(tid, by):
         return 409, {"error": f"Ticket {tid} is not in-review with a recorded branch."}
     if wv_review_info(tid, branch)["state"] == "running":
         return 409, {"error": f"A Claude review of ticket {tid} is already running."}
+    why = wv_stage_mod().incomplete_note(REPO_ROOT, tid, fresh=True)
+    if why:
+        return 409, {"error": why}
     wv_review_state_file(tid).write_text(json.dumps({"ticket": tid, "branch": branch, "commit": wv_branch_head(branch), "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
     log = open(REPO_ROOT / "job" / f"review-{tid}.out", "ab")
     subprocess.Popen(["node", ".claude/scripts/review.cjs", tid, "--by", by], cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -1439,36 +1510,20 @@ def wv_review(tid, by):
 
 
 def wv_end(tid):
-    board = REPO_ROOT / "specs" / "tickets" / "BOARD.md"
-    text = board.read_text(encoding="utf-8")
-    new, n = re.subn(rf"^(\|\s*{tid}\s*\|[^|]*\|\s*)in-review(\s*\|)", lambda m: m.group(1) + "done     " + m.group(2), text, count=1, flags=re.M)
-    if not n:
+    stage = wv_stage_mod()
+    if (stage.row(REPO_ROOT, tid) or {}).get("status") != "in-review":
         return 409, {"error": f"Ticket {tid} is not in-review."}
-    board.write_text(new, encoding="utf-8")
-    return 200, {"ok": True, "note": "Ticket ended: marked done on the board. Nothing was delivered to Plane or Ejad HR."}
-
-
-@_wv_swr(4, 30)  # wv-fast-state
-def wv_router_runs():
-    """PIDs of running router cycles (opencode run --agent router). None when the lookup itself failed."""
     try:
-        if os.name == "nt":
-            ps = "Get-CimInstance Win32_Process -Filter \"Name='opencode.exe'\" | Where-Object { $_.CommandLine -match 'run .*--agent router' } | ForEach-Object { $_.ProcessId }"
-            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=30, creationflags=WV_NOWIN)
-            if r.returncode != 0:
-                return None
-            out = r.stdout
-        else:
-            out = subprocess.run(["pgrep", "-f", "opencode run .*--agent router"], capture_output=True, text=True, timeout=10).stdout
-        return [int(x) for x in out.split() if x.strip().isdigit()]
-    except Exception:
-        return None
+        stage.set_status(REPO_ROOT, tid, "done", note="Owner declined delivery")
+    except ValueError as exc:
+        return 409, {"error": str(exc)}
+    return 200, {"ok": True, "note": "Ticket ended: marked done on the board. Nothing was delivered to Plane or Ejad HR."}
 
 
 def wv_router_busy():
     """True when a router loop or a router cycle may be running (also when we cannot tell): never start another."""
-    runs = wv_router_runs()
-    return bool(wv_loop_pids()) or runs is None or bool(runs)
+    loops, runs = _wv_router_processes()
+    return bool(loops) or runs is None or bool(runs)
 
 
 def wv_worktree_of(branch):
@@ -1537,11 +1592,7 @@ def wv_hub_sync(path):
 
 def wv_force_stop(tickets):
     """Stop the router runs (their workers end with them), then record the stop for every ticket still in-progress."""
-    for pid in (wv_router_runs() or []) + wv_loop_pids():
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=WV_NOWIN)
-        else:
-            os.kill(pid, 15)
+    _wv_stop_routers()
     now = utc_now_iso()
     still = [t for t in tickets if any(r["id"] == t and r["status"] == "in-progress" for r in wv_board())]
     if not still:
@@ -2474,7 +2525,7 @@ WV_JSONISH_RE = re.compile(r'^\s*[\[\]{},]|^\s*"[^"]+"\s*:|^\s*$')
 def wv_router_status():
     log = _WV_BASE_ROOT / "job" / "router-loop.log"
     now = time.time()
-    loops, runs = wv_loop_pids(), wv_router_runs()
+    loops, runs = _wv_router_display()
     silent, lines = None, []
     try:
         st = log.stat()
@@ -2530,14 +2581,7 @@ def wv_router_status():
 
 
 def wv_router_restart(reason="manual"):
-    for pid in (wv_router_runs() or []) + wv_loop_pids():
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=WV_NOWIN)
-        else:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
+    _wv_stop_routers()
     (_WV_BASE_ROOT / "job" / "router-loop.pid").unlink(missing_ok=True)
     time.sleep(2)
     res = wv_fleet_start()
@@ -3497,27 +3541,6 @@ def _wv_stage_fake():
     return os.environ.get("WV_STAGE_FAKE") == "1"  # tests: no process is started; the test reports the outcome itself
 
 
-def _wv_stage_branch(root, tid):
-    try:
-        st = json.loads((Path(root) / "job" / "router-state.json").read_text(encoding="utf-8"))
-    except Exception:
-        return ""
-    for v in st.values():
-        if isinstance(v, list):
-            for e in v:
-                if isinstance(e, dict) and str(e.get("ticket", "")).startswith(tid + "-") and e.get("branch"):
-                    b = str(e["branch"])
-                    return b if re.fullmatch(r"[A-Za-z0-9._/-]+", b) else ""
-    # wv-review-branch: no router entry (a retried ticket): the branch that follows the ticket folder
-    try:
-        td = next((d for d in sorted((Path(root) / "specs" / "tickets").iterdir()) if d.is_dir() and d.name.startswith(tid + "-")), None)
-        if td and subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "refs/heads/feat/" + td.name], capture_output=True, creationflags=WV_NOWIN).returncode == 0:
-            return "feat/" + td.name
-    except Exception:
-        pass
-    return ""
-
-
 def _wv_stage_run(root, cmd, log_name, on_exit):
     logdir = Path(root) / "job" / "logs"
     logdir.mkdir(parents=True, exist_ok=True)
@@ -3563,19 +3586,12 @@ class _WvStageHooks:
         if _wv_stage_fake():
             return
         M = wv_stage_mod()
-        # 100% rule: a ticket below 100% is not reviewed, it goes back to the builder.
-        try:
-            td = M.tdir(root, tid)
-            cc = Path(root) / ".claude" / "scripts" / "completion-check.cjs"
-            # a project without the script cannot be judged: skip the rule (node exits 1 for a missing module, which is not "incomplete")
-            r = subprocess.run(["node", str(cc), str(td)], capture_output=True, text=True, timeout=30, creationflags=WV_NOWIN) if (td and cc.exists()) else None
-            if r is not None and r.returncode == 1 and os.environ.get("WV_ALLOW_INCOMPLETE") != "1":
-                M.event(root, tid, "review_result", {"state": "failed", "findings": 0, "text": "Sent back to the builder: " + r.stdout.strip()[:380]}, WV_STAGE_HOOKS)
-                return
-        except Exception as e:
-            print(f"[wv] completion check skipped: {e}", file=sys.stderr)
+        why = M.incomplete_note(root, tid, fresh=True)
+        if why:
+            M.event(root, tid, "review_result", {"state": "failed", "text": why}, WV_STAGE_HOOKS)
+            return
         sfile = Path(root) / "job" / ("review-" + tid + ".json")
-        sfile.write_text(json.dumps({"ticket": tid, "branch": _wv_stage_branch(root, tid), "commit": "", "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
+        sfile.write_text(json.dumps({"ticket": tid, "branch": M.ticket_branch(root, tid), "commit": "", "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
         cmd = ["node", ".claude/scripts/review.cjs", tid, "--by", "claude" if by == "claude" else "fleet"] + (["--fleet-model", model] if by == "model" else [])
 
         def done(rc, out):
@@ -3594,9 +3610,10 @@ class _WvStageHooks:
         if _wv_stage_fake():
             return
         M = wv_stage_mod()
-        branch = _wv_stage_branch(root, tid)
-        if not branch:
-            M.event(root, tid, "deliver_result", {"ok": False, "error": "No branch is recorded for this ticket in job/router-state.json."}, WV_STAGE_HOOKS)
+        sf = M.load_sf(root, tid)
+        target = sf.get("approvedDelivery")
+        if not target or target != M.delivery_target(root, tid, sf.get("review") or {}):
+            M.event(root, tid, "deliver_result", {"ok": False, "error": "The approved delivery has changed. Review it again."}, WV_STAGE_HOOKS)
             return
 
         def done(rc, out):
@@ -3609,7 +3626,7 @@ class _WvStageHooks:
                     M.set_pr_url(root, tid, m[-1])
             else:
                 M.event(root, tid, "deliver_result", {"ok": True, "prUrl": m[-1] if m else ""}, WV_STAGE_HOOKS)
-        _wv_stage_run(root, ["node", ".claude/scripts/land.cjs", "deliver", tid, branch], tid + "-deliver-run.log", done)
+        _wv_stage_run(root, ["node", ".claude/scripts/land.cjs", "deliver", tid, target["branch"], "--approved-commit", target["commit"]], tid + "-deliver-run.log", done)
 
 
 WV_STAGE_HOOKS = _WvStageHooks()
@@ -3682,7 +3699,7 @@ def wv_ensure_loop(work):
         if wv_router_busy():
             return
         log = open(_WV_BASE_ROOT / "job" / "router-loop.log", "ab")
-        subprocess.Popen([wv_git_bash(), ".claude/scripts/router-loop.sh"], cwd=str(_WV_BASE_ROOT), stdin=subprocess.DEVNULL,
+        subprocess.Popen([wv_git_bash(), str(_WV_BASE_ROOT / ".claude/scripts/router-loop.sh")], cwd=str(_WV_BASE_ROOT), stdin=subprocess.DEVNULL,
                          stdout=log, stderr=log, creationflags=WV_DETACH if os.name == "nt" else 0, start_new_session=(os.name != "nt"))
         print("[wv] router loop started: a project has work", file=sys.stderr)
     except Exception as e:
@@ -3803,7 +3820,7 @@ def wv_run_action(action, req, tid):
         return wv_end(tid)
     dry = req.get("dry") is not False
     if action == "wv_deliver":
-        return wv_deliver(tid, dry)
+        return wv_deliver(tid, dry, req.get("approved"))
     return wv_hours(tid, req.get("minutes"), str(req.get("description", "")).strip()[:300], dry)
 
 
@@ -6091,7 +6108,9 @@ _wv_worker_statuses_one = get_worker_statuses
 
 def get_worker_statuses():
     """The hub's own heartbeats plus those of every other registered project (ticket ids as PREFIX-NNN-slug)."""
-    if getattr(_WV_CTX, "root", None):
+    # Standalone projects use the same local ticket IDs as the board, merge
+    # ledger and hooks. Only a registered hub aggregates projects.
+    if getattr(_WV_CTX, "root", None) or not WV_FLEETS_FILE.exists():
         return _wv_worker_statuses_one()
     rows = []  # wv-neutral-hub: the hub folder has no workers of its own; every project is read the same way
     prefixes = wv_prefixes()
@@ -6122,7 +6141,7 @@ def get_worker_statuses():
         have = set()
         for w in rows:
             if w.get("role") != "writer":
-                mm = re.search(r"(d{3})", str(w.get("ticket", "")))
+                mm = re.search(r"(\d{3})", str(w.get("ticket", "")))
                 have.add(((w.get("project") or hub_name), mm.group(1) if mm else ""))
         nowms = time.time() * 1000
         for sx in _m.live():
@@ -7877,6 +7896,12 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                 if not is_valid_ticket_id(ticket_id):
                     self._audit_action(req, "error:400")
                     self._send_json(400, {"error": "Invalid ticket parameter: a numeric ticket id of at least 3 digits (e.g. 013) is required."})
+                    return
+                try:
+                    wv_stage_mod().load_sf(str(REPO_ROOT), ticket_id, for_edit=True)
+                except (ValueError, OSError) as exc:
+                    self._audit_action(req, "error:409")
+                    self._send_json(409, {"error": str(exc)})
                     return
                 board_path = REPO_ROOT / "specs" / "tickets" / "BOARD.md"
                 tdir = resolve_ticket_dir(ticket_id)

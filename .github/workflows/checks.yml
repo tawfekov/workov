@@ -33,6 +33,16 @@ jobs:
           exit $fails
       - name: Headless hub (no screen, no desktop app)
         run: node tests/headless.cjs
+      - name: Test worker-fleet and an installed hub
+        if: runner.os == 'Linux'
+        run: |
+          export HOME="$(mktemp -d)" WORKOV_HOME="$RUNNER_TEMP/workov-test"
+          git config --global user.name "Workov CI"
+          git config --global user.email "ci@example.invalid"
+          python -I vendor/worker-fleet/.claude/scripts/selftest.py
+          bash install.sh --hub "$WORKOV_HOME/hub"
+          (cd "$WORKOV_HOME/hub" && python -I .claude/scripts/selftest.py)
+          python tests/e2e_stages.py "$WORKOV_HOME/hub"
       - name: Package the desktop app
         run: |
           cd app && node make-icon.js

@@ -216,7 +216,10 @@ class DeliveryMissing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.project(d, ["E-1", "E-13"])
             self.assertEqual(len(stage.missing_items(d, "002", {})), 1)
+            from tests.test_stages import prepare_branch, decision
+            prepare_branch(Path(d), "002")
             stage.act(d, "002", "skip_review")
+            stage.act(d, "002", "approve_delivery", decision(d, "002"))
             ask = json.loads((Path(d) / "job" / "stage" / "002.json").read_text(encoding="utf-8"))["ask"]
             self.assertEqual(ask["kind"], "missing")
             self.assertNotIn("ticket", [c["choice"] for c in ask["choices"]])

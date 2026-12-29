@@ -10,6 +10,11 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 HOME_DIR="$HOME/.workov"
 HERE="$(cygpath -m "$(pwd)" 2>/dev/null || pwd)"
+# Give manual starts the same unambiguous process identity as dashboard starts.
+case "$0" in
+  /*|[A-Za-z]:[\\/]*) ;;
+  *) exec bash "$HERE/.claude/scripts/router-loop.sh" "$@" ;;
+esac
 HUB="$(python3 -I - "$HOME_DIR/hub.json" <<'PYHUB'
 import json, sys
 try:

@@ -150,6 +150,17 @@ def add_screens(tid):
     (sc / "01-x.png").write_bytes(b"png")
 
 
+def approve(tid):
+    actions = tickets()[tid]["actions"]
+    choice = next((a["choice"] for a in actions if a["op"] == "approve_delivery"), "")
+    return act(tid, "approve_delivery", choice=choice)
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(fx), "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
+                                    "-c", "commit.gpgsign=false", *args], env=env, text=True).strip()
+
+
 proc = None
 try:
     write_board([("001", "draft", "alongside"), ("002", "draft", "waits for 001: needs the first"), ("003", "draft", "alongside"), ("004", "done", "alongside")])
@@ -157,6 +168,10 @@ try:
     mk("002", "draft")
     mk("003", "draft", mockup="**Mockup:** required")
     mk("004", "done")
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "fixture")
+    for tid in ("001", "002", "003", "004"):
+        git("branch", f"feat/{tid}-tst-{tid}")
     log = open(tmp / "server.log", "wb")
     proc = subprocess.Popen([sys.executable, str(fx / ".claude/scripts/dashboard-server.py"), "--port", str(port)], cwd=str(fx), env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(60):
@@ -167,6 +182,14 @@ try:
             time.sleep(0.5)
     st, _ = call("GET", "/api/state")
     check("server answers /api/state", st == 200, st)
+
+    bad = fx / "job/stage/001.json"
+    bad.parent.mkdir(exist_ok=True)
+    bad.write_text("{", encoding="utf-8")
+    code, _ = call("POST", "/api/action", {"action": "set_ticket_status", "ticket": "001", "status": "ready"})
+    check("legacy status path preserves malformed settings, board and specification",
+          code == 409 and bad.read_bytes() == b"{" and board_status("001") == "draft" and "**Status:** draft" in rd("001"))
+    bad.unlink()
 
     # ---- 001: happy path with a mockup
     t = tickets()["001"]
@@ -179,7 +202,9 @@ try:
     t = tickets()["001"]
     check("designing card: Design + Skip design buttons", [a["op"] for a in t["actions"]] == ["design", "skip_design"] and t["stage"] == "design", t["actions"])
     check("Design starts the designer", act("001", "design")[0] == 200 and tickets()["001"]["stageState"].get("design") == "running")
-    check("designer finished -> todo", ev("001", "design_done")[0] == 200 and board_status("001") == "todo")
+    (TK / "001-tst-001/mockup.html").write_text("<p>mockup</p>", encoding="utf-8")
+    check("designer finished -> owner approval", ev("001", "design_done")[0] == 200 and board_status("001") == "designing")
+    check("owner approves design -> todo", act("001", "approve_design")[0] == 200 and board_status("001") == "todo")
     check("todo: Dispatch enabled", tickets()["001"]["actions"][0]["op"] == "dispatch" and not tickets()["001"]["actions"][0]["disabled"])
     check("dispatch todo -> ready (queue)", act("001", "dispatch")[0] == 200 and board_status("001") == "ready")
     worker_starts("001")
@@ -194,7 +219,16 @@ try:
     check("review with a model: running", act("001", "review", by="model", model="opencode-go/deepseek-v4-pro")[0] == 200 and tickets()["001"]["stageState"].get("review") == "running")
     check("second review refused while running", act("001", "review", by="claude")[0] == 409)
     add_screens("001")
-    check("review clean -> delivering", ev("001", "review_result", {"state": "clean"})[0] == 200 and board_status("001") == "delivering")
+    result = {"branch": "feat/001-tst-001", "commit": git("rev-parse", "HEAD"), "state": "clean",
+              "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    (fx / "job/review-001.json").write_text(json.dumps(result), encoding="utf-8")
+    check("clean review -> waits for owner", ev("001", "review_result", {"state": "clean"})[0] == 200
+          and board_status("001") == "in-review" and tickets()["001"]["ask"]["kind"] == "delivery")
+    check("legacy delivery action cannot bypass stage approval",
+          call("POST", "/api/action", {"action": "wv_deliver", "ticket": "001", "dry": False})[0] == 409)
+    tick()
+    check("owner approval required after next tick", board_status("001") == "in-review" and act("001", "approve_delivery")[0] == 409)
+    check("approve reviewed revision -> delivering", approve("001")[0] == 200 and board_status("001") == "delivering")
     check("PR opened -> done with the PR link on the card", ev("001", "deliver_result", {"ok": True, "prUrl": "https://git.example/pr/1"})[0] == 200 and board_status("001") == "done" and tickets()["001"]["prUrl"] == "https://git.example/pr/1")
 
     # ---- 002: depends on 001, no mockup, review skipped
@@ -215,7 +249,7 @@ try:
     worker_starts("002")
     worker_finishes("002")
     tick()
-    check("002 in-review; review skipped -> delivering (screenshots listed, none present -> ask)", act("002", "skip_review")[0] == 200 and board_status("002") == "delivering" and tickets()["002"]["ask"]["kind"] == "missing", tickets()["002"].get("ask"))
+    check("002 in-review; review skipped -> delivering (screenshots listed, none present -> ask)", act("002", "skip_review")[0] == 200 and approve("002")[0] == 200 and board_status("002") == "delivering" and tickets()["002"]["ask"]["kind"] == "missing", tickets()["002"].get("ask"))
     t = tickets()["002"]
     check("missing-item ask offers: I do it myself / Ticket does it / Skip to Done", [a["label"] for a in t["actions"]] == ["I do it myself", "Ticket does it", "Skip to Done"], t["actions"])
     check("'I do it myself' goes on delivering", act("002", "missing", choice="self")[0] == 200 and board_status("002") == "delivering" and not tickets()["002"]["ask"])
@@ -243,12 +277,14 @@ try:
     worker_finishes("003")
     tick()
     act("003", "skip_review")
+    approve("003")
     check("skip review -> delivering with a missing-item ask", board_status("003") == "delivering" and tickets()["003"]["ask"]["kind"] == "missing")
     check("'Ticket does it' -> back to Building with an addendum", act("003", "missing", choice="ticket")[0] == 200 and board_status("003") == "ready" and "missing before delivery" in rd("003"))
     worker_starts("003")
     worker_finishes("003")
     tick()
     act("003", "skip_review")
+    approve("003")
     check("'Skip to Done' -> done, no PR", act("003", "missing", choice="done")[0] == 200 and board_status("003") == "done" and not tickets()["003"]["prUrl"])
     act("003", "note", note="x")
     check("a note re-opens only what is Done; empty note refused", act("003", "note", note="")[0] == 409)
@@ -262,7 +298,8 @@ try:
     check("reopened ticket runs review again", board_status("004") == "in-review")
     add_screens("004")
     act("004", "skip_review")
-    ev("004", "deliver_result", {"ok": True, "prUrl": "https://git.example/pr/4"})
+    choice = next(a["choice"] for a in tickets()["004"]["actions"] if a["op"] == "decline_delivery")
+    check("refuse delivery -> done, no PR", act("004", "decline_delivery", choice=choice)[0] == 200 and not tickets()["004"]["prUrl"])
     check("reopened ticket reaches done again", board_status("004") == "done")
 
     # ---- Needs-you flag in each stage: the card stays in its column
@@ -281,7 +318,10 @@ try:
     # ---- board page
     s, page = call("GET", "/", tok=False)
     html = page.decode("utf-8", "replace") if isinstance(page, bytes) else ""
-    check("page serves the 8 columns", all(('id="stage-%s"' % st) in html for st in ("draft", "plan", "design", "todo", "building", "review", "deliver", "done")))
+    # The dashboard groups the eight stages into responsive columns dynamically.
+    check("page serves the 8 stages and delivery controls", s == 200 and
+          "const STAGES = ['draft', 'plan', 'design', 'todo', 'building', 'review', 'deliver', 'done']" in html and
+          "wvStageAct(d.id, a.op, a.choice ? { choice: a.choice } : {})" in html)
     mig = subprocess.run([sys.executable, str(home / ".wv-bin" / "wv-migrate-stages.py"), "--dry", str(fx)], capture_output=True, text=True, env=env)
     check("migration --dry runs and changes nothing", mig.returncode == 0 and not (fx / "job" / "stages-v2.migrated").exists(), mig.stdout + mig.stderr)
     if SERVE:

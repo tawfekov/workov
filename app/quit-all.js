@@ -7,14 +7,25 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const { WIN, python, killTree } = require('./platform');
-const norm = (s) => String(s || '').replace(/\\/g, '/').toLowerCase();
 // Only this hub's own dashboard and tunnel, and the router loop: never another program that merely looks similar.
 function leftovers(all, hub, port) {
+  const windows = WIN || /^[A-Za-z]:[\\/]/.test(hub);
+  const norm = (s) => {
+    const value = String(s || '').replace(/\\/g, '/');
+    return windows ? value.toLowerCase() : value;
+  };
   const root = norm(hub).replace(/\/+$/, '') + '/';
+  const router = root + '.claude/scripts/router-loop.sh';
   return all.filter((p) => {
-    const c = norm(p.CommandLine), n = String(p.Name || '');
-    if (/^python3?(\.exe)?$/i.test(n)) return c.includes(root + '.claude/scripts/dashboard-server.py');
-    if (/^bash(\.exe)?$/i.test(n)) return /\.claude\/scripts\/router-loop\.sh"?\s*$/.test(c);
+    const c = norm(p.CommandLine).trim(), n = String(p.Name || '');
+    if (/^python3?(\.exe)?$/i.test(n)) {
+      const script = root + '.claude/scripts/dashboard-server.py';
+      return [' ' + script + ' ', ' "' + script + '" '].some((arg) => (c + ' ').includes(arg));
+    }
+    if (/^bash(\.exe)?$/i.test(n)) {
+      const args = c.replace(/^(?:"[^"]+"|\S+)\s+/, '');
+      return args === router || args === '"' + router + '"';
+    }
     if (/^cloudflared(\.exe)?$/i.test(n)) return new RegExp('127\\.0\\.0\\.1:' + port + '(?!\\d)').test(c);
     return false;
   });

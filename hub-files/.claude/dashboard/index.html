@@ -8731,7 +8731,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           );
         });
         boardUi.infos = infos.map((d) => ({ d, st: d.stage }));
-        const sig = JSON.stringify([infos.map((d) => [d.id, d.zs, d.title, d.step, d.attempt, d.pr, d.ask && d.ask.text, d.waits]), !!window.wvProjectsLoaded, boardUi.filter, ZB.layout, ZB.group, ZB.cgroup, ZB.doneAll, infos.map((d) => d.permReq && d.permReq.id)]) + String(ZB.sel() ? Array.from(ZB.sel()) : '*') + facetCount();
+        const sig = JSON.stringify([infos.map((d) => [d.id, d.zs, d.title, d.step, d.attempt, d.pr, d.ask && d.ask.text, d.ask && d.actions, d.waits]), !!window.wvProjectsLoaded, boardUi.filter, ZB.layout, ZB.group, ZB.cgroup, ZB.doneAll, infos.map((d) => d.permReq && d.permReq.id)]) + String(ZB.sel() ? Array.from(ZB.sel()) : '*') + facetCount();
         ZB.infos = infos;
         if (changed('zboard', sig)) withFocusKept(document.getElementById('bd-root'), zPaint);
         zAndon();
@@ -10213,6 +10213,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         'in-review': { look: 'lit', sym: 'eye', word: 'in review' },
         'awaiting-merge': { look: 'lit', sym: 'ask', word: 'awaiting merge' },
         specifying: { look: 'dashed', sym: 'pencil', word: 'being written' },
+        designing: { look: 'dashed', sym: 'pencil', word: 'being designed' },
+        todo: { look: 'solid', sym: '', word: 'to do' },
+        delivering: { look: 'lit', sym: 'play', word: 'delivering' },
         draft: { look: 'dashed', sym: '', word: 'draft' },
         ready: { look: 'solid', sym: '', word: 'ready' },
       };
@@ -10227,6 +10230,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       const RING_CHIPS = [
         ['in-progress', 'In progress', false],
         ['in-review', 'In review', false],
+        ['delivering', 'Delivering', false],
+        ['todo', 'Todo', false],
+        ['designing', 'Designing', false],
         ['ready', 'Ready', true],
         ['draft', 'Draft', true],
         ['specifying', 'Being written', false],
@@ -12551,8 +12557,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           if (disabled) op.disabled = true;
           parent.append(op);
         };
-        add(sel, '', o.incomplete ? 'Review… ⚠ ' + ((/(\d+)%/.exec(o.incomplete) || [])[1] || '') + '%' : 'Review…'); // wv-review-warn
-        if (o.incomplete) { sel.title = 'Below 100%, so Review sends it back to the builder. ' + o.incomplete; sel.style.cssText += ';border-color:#d9a000;color:#b07800'; }
+        add(sel, '', o.incomplete ? 'Review… ⚠ ' + ((/(\d+)%/.exec(o.incomplete) || [])[0] || '') : 'Review…'); // wv-review-warn
+        if (o.incomplete) { sel.title = 'Review blocked. ' + o.incomplete; sel.style.cssText += ';border-color:#d9a000;color:#b07800'; }
         add(sel, 'claude', cl.enabled ? 'Review with Claude' + (cl.suggested ? '  (suggested)' : '') : 'Review with Claude (not available)', !cl.enabled, cl.why || '');
         const g = h('optgroup', { label: 'Review with any model' });
         (o.models || []).forEach((m) => add(g, 'model:' + m.id, m.id + (m.suggested ? '  (suggested)' : '')));
@@ -13541,13 +13547,13 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         if (rv.state === 'clean')
           return rv.current
             ? 'Final review: clean. Next step: check delivery, then deliver.'
-            : 'Final review: clean, but the branch changed since. Review again or deliver as it is.';
+            : 'Final review: clean, but the branch changed since. Review the current revision before delivery.';
         if (rv.state === 'findings')
           return rv.current
             ? 'Final review: ' + n + ' finding(s) were sent back to the fleet.'
             : 'Final review: ' +
                 n +
-                ' finding(s) in an earlier round; the branch changed since. Review again or deliver.';
+                ' finding(s) in an earlier round; the branch changed since. Review the current revision before delivery.';
         if (rv.state === 'failed')
           return 'The final review failed or stopped. See the Logs tab, then try again or skip it.';
         return 'Choose who reviews (Claude, the fleet reviewer or both), or skip the review and check delivery, or end the ticket without delivering.';
@@ -13573,24 +13579,28 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           style: 'white-space:pre-wrap;font-size:12px;max-height:220px;overflow:auto;margin:8px 0;',
         });
         out.hidden = true;
+        let checkedTarget = null;
         const go = ejadBtn('Deliver now (MR ready, Plane and Ejad HR to Review)', async () => {
           if (
             !confirm(
               'Deliver ticket ' +
                 t.id +
-                ' now? The MR becomes ready and Plane and Ejad HR move to Review.',
+                ' from ' + checkedTarget.branch + ' at ' + checkedTarget.commit.slice(0, 12) +
+                '? The MR becomes ready and Plane and Ejad HR move to Review.',
             )
           )
             return;
-          const r = await wvPost({ action: 'wv_deliver', ticket: t.id, dry: false });
+          go.disabled = true;
+          const r = await wvPost({ action: 'wv_deliver', ticket: t.id, dry: false, approved: checkedTarget });
           wvShow(out, r, 'Delivered.');
-          showToast(r.ok ? 'Delivered ' + t.id : 'Delivery failed', r.ok ? undefined : 'bad');
+          showToast(r.ok && r.j.ok ? 'Delivered ' + t.id : 'Delivery failed', r.ok && r.j.ok ? undefined : 'bad');
         });
         go.disabled = true;
         const check = wvBtn('Check delivery (dry run)', async () => {
           const r = await wvPost({ action: 'wv_deliver', ticket: t.id, dry: true });
           wvShow(out, r);
-          go.disabled = !(r.ok && r.j.ok);
+          checkedTarget = r.ok && r.j.ok ? r.j.target : null;
+          go.disabled = !checkedTarget;
         });
         const rv = t.review || { state: 'none' };
         const rvLine = wvMk('p', wvReviewText(rv), {

@@ -324,8 +324,8 @@ loop it on the review's findings, without me copying anything.
 ## Part D — deliver (`deliver`)
 
 Mechanical, from the delivery pack (no re-reading the code, no re-writing texts). Steps 1–4 are one call, run from
-the repo root with `.claude/scripts/ejad-land.cjs` if the repo has it, else `~/.claude/workov/ejad-land.cjs`:
-`node <ejad-land.cjs> deliver <branch> --pack .delivery/<task id> --plane <IDENT>-<n>` (run it with `--dry-run`
+the repo root with `.claude/scripts/land.cjs` if the repo has it, else `~/.claude/wv-fleet/land.cjs`.
+`node <land.cjs> deliver <branch> --pack .delivery/<task id> --plane <IDENT>-<n>` (run it with `--dry-run`
 first; show me only a failure). Without either file, one script in the scratchpad:
 1. Rebase on the latest default branch if needed (ask before any force push) and push.
 2. Upload every `screens/*.png` to GitLab, replace each `screens/NN-<name>.png` link in `mr.md` with the uploaded
@@ -347,7 +347,7 @@ Only when I ask: a Sonnet implementer (Opus only if I ask) follows the plan, the
 
 The fleet's router dispatches workers (OpenCode models from `specs/worker-fleet.config.json`), each in its own
 worktree; a tester runs `eval.md`, a reviewer checks the diff, and the merger lands it with
-`node .claude/scripts/ejad-land.cjs land NNN <branch>`: push and a **draft** GitLab MR only (Plane and Ejad HR
+`node .claude/scripts/land.cjs land NNN <branch>` opens a **draft** GitLab MR only (Plane and Ejad HR
 don't move). Claude plans (writes the ticket), then reviews (`review`) and delivers (`deliver`): marks the MR ready
 and moves Plane and Ejad HR to Review. The fleet's own tester and reviewer don't replace Claude's review.
 
@@ -396,12 +396,12 @@ Part A changes:
   the worker delegates the build steps to that CLI (command lines in `.claude/scripts/implementers.json`). Default:
   the worker's own OpenCode Go model.
 - **Step 8:** commit the ticket folder on the local `main` (`docs(tickets): add ticket NNN for <IDENT>-<n>`); the
-  board row stays local (`BOARD.md` may be gitignored). Tickets are local only, except their evidence: never push them on
-  their own; `ejad-land.cjs` removes every `specs/tickets/` change from the branch it pushes except each ticket's
-  `evidence/` folder, so the MR carries the evidence but no rd, eval, results or delivery files. The merger's draft MR is the task's MR (no separate plan MR).
+  board row stays local (`BOARD.md` may be gitignored). Never push local ticket history directly. `land.cjs` rebuilds
+  the branch and adds the public specification, results, harness and referenced evidence. Keep private answers in
+  `user-decision.md` and out of public files. The merger's draft MR is the task's MR.
 - **Steps 9–10 → approval and start.** Tell me the ticket is `draft` on the board. I approve it on the Fleet Control
   dashboard (or say "approve", and you set it `ready`). Once a ticket is `ready`, make sure the router loop runs:
-  `bash .claude/scripts/ejad-router-loop.sh` in the fleet folder, started in the background (one per repo: it says so
+  `bash .claude/scripts/router-loop.sh` in the hub folder, started in the background (one per hub, it says so
   if one already runs; output in `job/router-loop.log`). Never use a one-shot `opencode run --agent router` — it
   stops after one cycle and its workers stall. Give me the dashboard URL `http://localhost:3080`.
 - **Watching:** while tickets run, watch `specs/tickets/BOARD.md` (Monitor) and tell me when a ticket changes status;
@@ -412,9 +412,9 @@ After the fleet lands it (ticket `in-review`, **draft** MR open; Plane and Ejad 
   there are any, add a `## Rework` section to `rd.md` that points to it, set the ticket back to `ready`, and the
   router re-dispatches a worker with them. Never fix the findings outside the fleet, and never send a fix prompt
   to a headless provider.
-- **`deliver`** (only after a clean review): `node .claude/scripts/ejad-land.cjs deliver NNN <branch>` marks the MR
-  ready and moves Plane and Ejad HR to Review; then the hours.
-- With `review deliver` together: deliver right after a clean review, without asking.
+- **`deliver`** requires the owner's approval for the reviewed revision on the dashboard. Wait for the owner's choice
+  even when the input includes `review deliver`. The dashboard runs `land.cjs` after approval and leaves the draft
+  unchanged if the owner declines.
 
 ## Final result (end of part A)
 

@@ -1,7 +1,9 @@
 """Unit tests of the stage engine (wv-bin/wv-stage.py): python -m unittest tests.test_stages  (no network, no model, no real project)."""
 import importlib.util
 import json
+import os
 import tempfile
+import subprocess
 import time
 import unittest
 from pathlib import Path
@@ -45,6 +47,177 @@ def make(rows, mockup="", shots="- the button"):
 
 def status(root, tid):
     return S.row(str(root), tid)["status"]
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
+                                    "-c", "commit.gpgsign=false", *args], text=True).strip()
+
+
+def prepare_branch(root, tid, result=None):
+    if not (root / ".git").exists():
+        git(root, "init", "-q")
+        git(root, "commit", "-q", "--allow-empty", "-m", "fixture")
+    branch = "feat/" + S.tdir(root, tid).name
+    git(root, "branch", "-f", branch)
+    if result:
+        report = {"state": result, "branch": branch, "commit": git(root, "rev-parse", branch), "finishedAt": S.now()}
+        (root / "job" / ("review-" + tid + ".json")).write_text(json.dumps(report), encoding="utf-8")
+
+
+def decision(root, tid):
+    return {"choice": S.load_sf(root, tid)["ask"]["choices"][0]["choice"]}
+
+
+class Safety(unittest.TestCase):
+    def test_stage_bom_keeps_settings(self):
+        r = make([("001", "draft", "alongside")])
+        p = S.sf_path(r, "001")
+        p.parent.mkdir()
+        original = {"settings": {"runtime": "claude"}, "custom": ["é"]}
+        p.write_text(json.dumps(original), encoding="utf-8-sig")
+        S.set_status(r, "001", "todo")
+        sf = S.load_sf(r, "001")
+        self.assertEqual({k: sf[k] for k in original}, original)
+        self.assertEqual(status(r, "001"), "todo")
+
+    def test_invalid_stage_stops_before_board_or_spec_mutation(self):
+        r = make([("001", "draft", "alongside")])
+        p = S.sf_path(r, "001")
+        p.parent.mkdir()
+        files = [p, S.board_path(r), S.tdir(r, "001") / "rd.md"]
+        for raw in (b'{', b'[]', b'{"history":{}}', b'\xff'):
+            p.write_bytes(raw)
+            before = [f.read_bytes() for f in files]
+            with self.assertRaises(ValueError):
+                S.set_status(r, "001", "todo")
+            self.assertEqual(S.act(r, "001", "dispatch")[0], 409)
+            self.assertEqual([f.read_bytes() for f in files], before)
+
+    @unittest.skipIf(os.name == "nt", "symlinks require special privileges")
+    def test_screenshot_copy_rejects_linked_files_and_ancestors(self):
+        for linked in ("image", "evidence", "ticket", "delivery", "screens", "destination"):
+            with self.subTest(linked=linked):
+                r = make([("001", "in-review", "alongside")])
+                td = S.tdir(r, "001")
+                secret = td / "user-decision.md"
+                secret.write_text("owner only")
+                ev = td / "evidence"
+                ev.mkdir()
+                (ev / "E-1.log").write_text("passed")
+                (td / "results.json").write_text(json.dumps({"checks": [
+                    {"id": "E-1", "status": "PASS", "evidence": "evidence/E-1.log"}]}))
+                out = td / "delivery/screens"
+                if linked == "image":
+                    (ev / "extra.png").symlink_to("../user-decision.md")
+                    (ev / "safe.png").write_bytes(b"safe")
+                    self.assertEqual(S.ensure_delivery_screens(r, "001"), ["01-safe.png"])
+                    self.assertEqual([f.read_bytes() for f in out.iterdir()], [b"safe"])
+                    continue
+                (ev / "extra.png").write_bytes(b"safe")
+                if linked == "destination":
+                    out.mkdir(parents=True)
+                    (out / "01-extra.png").symlink_to(secret)
+                else:
+                    path = {"evidence": ev, "ticket": td, "delivery": out.parent, "screens": out}[linked]
+                    path.mkdir(parents=True, exist_ok=True)
+                    path.rename(r / "outside")
+                    path.symlink_to(r / "outside", target_is_directory=True)
+                self.assertFalse(S.screens_present(r, "001"))
+                self.assertEqual(S.ensure_delivery_screens(r, "001"), [])
+                self.assertEqual(secret.read_text(), "owner only")
+                self.assertFalse(any((r / "outside").rglob("01-extra.png")))
+
+    def test_unavailable_or_broken_completion_checker_blocks_review(self):
+        r = make([("001", "in-review", "alongside")])
+        self.assertTrue(S.incomplete_note(r, "001"))
+        cc = r / ".claude/scripts/completion-check.cjs"
+        cc.parent.mkdir(parents=True)
+        cc.write_text("process.exit(2)")
+        self.assertTrue(S.incomplete_note(r, "001", fresh=True))
+
+    def pending(self):
+        r = make([("001", "in-review", "alongside")], shots="")
+        S.act(r, "001", "review")
+        prepare_branch(r, "001", "clean")
+        c = Calls()
+        S.tick(r, live=[], hooks=c)  # result on disk after restart
+        S.tick(r, live=[], hooks=c)
+        self.assertEqual(c.log, [])
+        self.assertEqual(status(r, "001"), "in-review")
+        self.assertEqual(S.load_sf(r, "001")["ask"]["kind"], "delivery")
+        return r, c, decision(r, "001")
+
+    def test_refusal_and_stale_clicks_never_publish(self):
+        r, c, args = self.pending()
+        self.assertEqual(S.act(r, "001", "approve_delivery", hooks=c)[0], 409)
+        self.assertEqual(S.act(r, "001", "approve_delivery", {"choice": "stale"}, c)[0], 409)
+        self.assertEqual(S.act(r, "001", "decline_delivery", args, c)[0], 200)
+        self.assertEqual(S.act(r, "001", "approve_delivery", args, c)[0], 409)
+        S.tick(r, live=[], hooks=c)
+        self.assertEqual(status(r, "001"), "done")
+        self.assertEqual(c.log, [])
+
+    def test_changed_branch_commit_or_review_invalidate_approval(self):
+        for changed in ("branch", "commit", "review", "report"):
+            with self.subTest(changed=changed):
+                r, c, args = self.pending()
+                if changed == "branch":
+                    git(r, "branch", "other")
+                    (r / "job/router-state.json").write_text(json.dumps({"active": [{"ticket": "001-t", "branch": "other"}]}))
+                elif changed == "commit":
+                    git(r, "commit", "-q", "--allow-empty", "-m", "new work")
+                    git(r, "branch", "-f", "feat/001-t")
+                elif changed == "report":
+                    (S.tdir(r, "001") / "review.md").write_text("New findings")
+                else:
+                    (r / "job/review-001.json").write_text('{"state":"findings"}')
+                self.assertEqual(S.act(r, "001", "approve_delivery", args, c)[0], 409)
+                self.assertEqual(status(r, "001"), "in-review")
+                self.assertEqual(c.log, [])
+
+    def test_later_review_at_same_sha_needs_its_own_approval(self):
+        r, c, old = self.pending()
+        self.assertEqual(S.act(r, "001", "review")[0], 200)
+        prepare_branch(r, "001", "clean")
+        self.assertEqual(S.event(r, "001", "review_result", {"state": "clean"}, c)[0], 200)
+        self.assertEqual(S.act(r, "001", "approve_delivery", old, c)[0], 409)
+        self.assertEqual(c.log, [])
+        self.assertNotEqual(old, decision(r, "001"))
+
+    def test_approved_restart_passes_pinned_commit_to_dashboard_process(self):
+        r, c, args = self.pending()
+        self.assertEqual(S.act(r, "001", "approve_delivery", args)[0], 200)
+        server = (BIN.parent / "hub-files/.claude/scripts/dashboard-server.py").read_text(encoding="utf-8")
+        commands = []
+        ns = {"wv_stage_mod": lambda: S, "_wv_stage_fake": lambda: False,
+              "_wv_stage_run": lambda root, cmd, log, done: commands.append(cmd)}
+        exec(server[server.index("class _WvStageHooks:"):server.index("def wv_stage_action(")], ns)
+        S.tick(r, live=[], hooks=ns["WV_STAGE_HOOKS"])
+        S.tick(r, live=[], hooks=ns["WV_STAGE_HOOKS"])
+        self.assertEqual(commands, [["node", ".claude/scripts/land.cjs", "deliver", "001", "feat/001-t",
+                                    "--approved-commit", git(r, "rev-parse", "HEAD")]])
+
+    def test_revision_change_during_missing_item_decision_stops_delivery(self):
+        r = make([("001", "in-review", "alongside")])
+        prepare_branch(r, "001")
+        c = Calls()
+        S.act(r, "001", "skip_review")
+        S.act(r, "001", "approve_delivery", decision(r, "001"), c)
+        self.assertEqual(S.load_sf(r, "001")["ask"]["kind"], "missing")
+        git(r, "commit", "-q", "--allow-empty", "-m", "new work")
+        git(r, "branch", "-f", "feat/001-t")
+        self.assertEqual(S.act(r, "001", "missing", {"choice": "self"}, c)[0], 409)
+        self.assertEqual(status(r, "001"), "in-review")
+        self.assertEqual(c.log, [])
+
+    def test_restart_cannot_publish_legacy_delivering_status(self):
+        r = make([("001", "delivering", "alongside")], shots="")
+        prepare_branch(r, "001", "clean")
+        c = Calls()
+        S.tick(r, live=[], hooks=c)
+        self.assertEqual(status(r, "001"), "in-review")
+        self.assertEqual(c.log, [])
 
 
 class Suggest(unittest.TestCase):
@@ -121,7 +294,14 @@ class Flow(unittest.TestCase):
         sc = r / "specs/tickets/001-t/delivery/screens"
         sc.mkdir(parents=True)
         (sc / "01.png").write_bytes(b"x")
+        prepare_branch(r, "001", "clean")
         S.event(rr, "001", "review_result", {"state": "clean"}, hooks=c)
+        self.assertEqual(status(r, "001"), "in-review")
+        self.assertNotIn(("deliver", "001"), c.log)
+        args = decision(r, "001")
+        self.assertEqual(S.act(rr, "001", "approve_delivery", args, hooks=c)[0], 200)
+        self.assertEqual(S.act(rr, "001", "approve_delivery", args, hooks=c)[0], 409)
+        self.assertEqual(c.log.count(("deliver", "001")), 1)
         self.assertEqual(status(r, "001"), "delivering")
         self.assertEqual(c.log[-1], ("deliver", "001"))
         S.event(rr, "001", "deliver_result", {"ok": True, "prUrl": "https://x/pr/1"})
@@ -157,13 +337,17 @@ class Flow(unittest.TestCase):
         S.act(str(r), "001", "fix")
         self.assertEqual((status(r, "001"), S.stage_of("ready", S.load_sf(str(r), "001"))), ("ready", "building"))
         self.assertIn("bug A", S.read_rd(str(r), "001"))
+        prepare_branch(r, "002", "findings")
         S.act(str(r), "002", "skip_findings", hooks=Calls())
+        S.act(r, "002", "approve_delivery", decision(r, "002"))
         self.assertEqual(status(r, "002"), "delivering")
 
     def test_missing_item_ask(self):
         r = make([("001", "in-review", "alongside"), ("002", "in-review", "alongside"), ("003", "in-review", "alongside")])
         for t in ("001", "002", "003"):
+            prepare_branch(r, t)
             S.act(str(r), t, "skip_review")
+            S.act(r, t, "approve_delivery", decision(r, t))
             self.assertEqual(S.load_sf(str(r), t)["ask"]["kind"], "missing")
             self.assertEqual(status(r, t), "delivering")
         c = Calls()
@@ -180,7 +364,10 @@ class Flow(unittest.TestCase):
         sc.mkdir(parents=True)
         (sc / "01.png").write_bytes(b"x")
         c = Calls()
+        prepare_branch(r, "001")
         S.act(str(r), "001", "skip_review", hooks=c)
+        self.assertEqual(c.log, [])
+        S.act(r, "001", "approve_delivery", decision(r, "001"), hooks=c)
         self.assertEqual(c.log, [("deliver", "001")])
 
     def test_reopen_from_done(self):

@@ -436,12 +436,16 @@ def start_fixture_server(fixture: Path, port: int):
     is stopped before it returns ok=False.
     """
     log_path = fixture / "server.log"
+    # A fixture must never register itself in the user's live hub.
+    home = fixture / ".fixture-home"
+    home.mkdir(exist_ok=True)
     log_fh = open(log_path, "wb")
     try:
         proc = subprocess.Popen(
             [sys.executable, str(fixture / ".claude" / "scripts" / "dashboard-server.py"),
              "--port", str(port)],
             cwd=str(fixture), stdout=log_fh, stderr=subprocess.STDOUT,
+            env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)),
         )
     finally:
         log_fh.close()
@@ -1116,12 +1120,11 @@ def check_dashboard_status_maps_complete(ctx: Ctx):
     html = (REPO_ROOT / ".claude" / "dashboard" / "index.html").read_text(encoding="utf-8", errors="ignore")
 
     def literal(name, opener):
-        m = re.search(r"const " + name + r"\s*=\s*" + re.escape(opener), html)
+        m = re.search(r"(?m)^([ \t]*)const " + name + r"\s*=\s*" + re.escape(opener), html)
         if not m:
             return None
         close = {"[": "]", "{": "}"}[opener]
-        end = html.find("\n    " + close + (";" if opener == "{" else ""), m.end())
-        end = html.find(close + ";", m.end()) if opener == "[" else end
+        end = html.find(("\n" + m.group(1) if opener == "{" else "") + close + ";", m.end())
         return html[m.end():end] if end > 0 else None
 
     order_src = literal("STATUS_ORDER", "[")
@@ -1134,7 +1137,7 @@ def check_dashboard_status_maps_complete(ctx: Ctx):
         if src is None:
             problems.append(name + " literal not found")
             continue
-        keys = set(re.findall(r"'([a-z-]+)'\s*:", src))
+        keys = {key for _, key in re.findall(r"""(?:^|,)\s*(['"]?)([a-z-]+)\1\s*:""", src)}
         # done tickets never take a ring slot, so RING_LOOK has no look for them
         missing = [s for s in order if s not in keys and not (name == "RING_LOOK" and s == "done")]
         if missing:
@@ -2500,7 +2503,7 @@ def check_dashboard_refuses_inside_codex(ctx: Ctx):
     with tempfile.TemporaryDirectory() as tmp:
         repo = _fixture_copy(ctx, Path(tmp))
         port = pick_ephemeral_port()
-        env = dict(os.environ, CODEX_THREAD_ID="selftest")
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, CODEX_THREAD_ID="selftest")
         proc = subprocess.run(["bash", str(repo / ".claude" / "scripts" / "start-dashboard.sh"),
                                "--port", str(port), "--tunnel", "local"], cwd=str(repo),
                               env=env, capture_output=True, text=True, timeout=60)

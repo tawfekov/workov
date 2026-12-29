@@ -8,8 +8,7 @@ merge request.
 
 - **One app, one dashboard, one board, one router** for every project on the computer.
 - **One worker at a time** across all projects, and **one router turn at a time**, so a normal laptop is enough.
-- **Your repositories are never touched.** Each project's fleet lives in its own managed folder; work reaches your repo
-  the normal way, as a pushed branch and a draft merge request.
+- **Managed clones by default.** Each new project's fleet works in its own folder and opens a draft merge request.
 
 ## Install
 
@@ -22,6 +21,14 @@ merge request.
 
 The installer bundles the fleet kit (`install.sh`, the patches, the vendored worker-fleet), so nothing else needs
 downloading. Without the app, `bash install.sh <repository>` does the same from a checkout of this repository.
+
+The installer adds shared runtime tools in `~/.wv-bin`. Use `--install-commands` to also install the global Claude
+`/task` command, Ejad profile template and OpenCode plugin. Existing personal files stay in place. Use `--no-command`
+to skip all shared tools when provisioning a checkout with a runtime already installed.
+
+`--in-place` installs directly into the specified repository. The installer also treats an existing
+`specs/worker-fleet.config.json` there as an in-place installation. It preserves tracked files, local changes,
+and existing boards. A malformed project registry must be repaired before adding or removing a project.
 
 ## How it fits together
 
@@ -41,8 +48,8 @@ The fleet asks you at three points, in every project:
 1. **Before skipping anything.** A screenshot or check that cannot run (no test account, credential or tool) is never skipped
    by an agent. The ticket blocks with a question and two options.
 2. **Draft MR ready:** you choose the review: fleet reviewer, Claude, both, or skip.
-3. **After the review:** you choose whether to deliver. Yes: the MR becomes ready and the trackers are updated. No: the ticket
-   ends and nothing else is touched.
+3. **After the review** you choose whether to deliver the reviewed revision. Approval applies to that branch, commit and
+   review. Changes require a fresh decision. Declining leaves the draft and trackers untouched.
 
 A **Draft** ticket waits for you: only **Dispatch** starts work. MR descriptions are capped (Summary 3 bullets, Implementation
 5, Notes 4, one line each) and delivery refuses one that is longer.
@@ -82,9 +89,11 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 ## Update and remove
 
 - **Update the app:** run the new installer over the old one; settings and projects are kept.
-- **Update a fleet:** `bash install.sh <repository>` again (idempotent). Projects added through the app are upgraded in place.
-- **Remove a project's fleet from a working copy** (old in-place installs): `bash uninstall.sh <repository>`. It archives the
-  tickets first, restores any tracked file it changed and removes only what the installer added.
+- **Update a fleet** with `bash install.sh <repository>`. A clean managed clone can fast-forward. Local commits and
+  customizations are preserved. Resolve diverged branches in the managed clone before retrying.
+- **Remove an in-place fleet** with `bash uninstall.sh <repository>` after stopping it. This archives tickets and
+  removes unchanged files recorded in the Git directory's `workov-install.json`. Older installations without that
+  manifest require manual cleanup. Review files the installer reports as existing before relying on an upgrade.
 
 ## Layout of this repository
 

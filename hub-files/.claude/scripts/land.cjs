@@ -2,7 +2,7 @@
 // land.cjs — token-free delivery for worker-fleet tickets at Workov (GitLab MR + Plane + Ejad HR).
 //   node .claude/scripts/land.cjs land <NNN> <branch> [--dry-run]
 //   node .claude/scripts/land.cjs status <branch>          -> prints opened | merged | closed | none
-// Ticket folder specs/tickets/NNN-*/: rd.md must carry "**Plane:** <IDENT>-<n>" (and may carry
+// Ticket folder specs/tickets/NNN-*/: rd.md may carry "**Plane:** <IDENT>-<n>" (and may carry
 // "**Ejad HR task:** <uuid>"). Optional delivery pack in <ticket>/delivery/: mr-title.txt, mr.md
 // (screenshots as ![caption](screens/NN-name.png)), tracker.md, screens/*.png. Without it, the title
 // comes from rd.md's first heading and the body from results.md.
@@ -14,19 +14,21 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 // Per-person settings: ~/.claude/ejadtask.json (see profile.example.json in workov).
-const PROFILE = (() => {
-  const file = process.env.EJADTASK_PROFILE || path.join(require('node:os').homedir(), '.claude', 'ejadtask.json');
-  if (!fs.existsSync(file)) throw new Error(`missing ${file}: copy profile.example.json from wv-fleet and fill it in`);
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
-})();
+const profileFile = process.env.EJADTASK_PROFILE || path.join(require('node:os').homedir(), '.claude', 'ejadtask.json');
+const PROFILE = fs.existsSync(profileFile) ? JSON.parse(fs.readFileSync(profileFile, 'utf8')) : {};
 const ME = { gitlab: PROFILE.gitlabUserId, hr: PROFILE.ejadHrEmployeeId };
 const REVIEWER = () => {
   const today = new Date().toISOString().slice(0, 10);
   const r = (PROFILE.reviewers || []).find((x) => !x.until || today <= x.until);
   return r ? r.gitlabUserId : null;
 };
-const PLANE = { base: `${(PROFILE.planeBaseUrl || 'https://plane.ejad.net').replace(/\/$/, '')}/api/v1`, ws: PROFILE.planeWorkspace || 'ejad' };
-const HR = PROFILE.ejadHrApi || 'https://hr.ejad.net/api/v1';
+// Never derive a tracker endpoint from ambient credentials or a missing profile.
+const PLANE = { base: PROFILE.planeBaseUrl && `${PROFILE.planeBaseUrl.replace(/\/$/, '')}/api/v1`, ws: PROFILE.planeWorkspace };
+const HR = PROFILE.ejadHrApi;
+function requireProfile(service, fields) {
+  const missing = fields.filter((key) => !PROFILE[key]);
+  if (missing.length) throw new Error(`${service} requires ${missing.join(', ')} in ${profileFile}. Configure it using profile.example.json.`);
+}
 const [mode, a1, a2] = process.argv.slice(2);
 const DRY = process.argv.includes('--dry-run');
 
@@ -74,7 +76,7 @@ const gh = (...args) => sh('gh', args);
 
 // The branch the PR targets: rd.md "## Base branch" ("open the PR against `dev`"), else config baseBranch, else main.
 function baseBranchOf(t) {
-  const rd = fs.existsSync(path.join(t.root || '', 'rd.md')) ? fs.readFileSync(path.join(t.root, 'rd.md'), 'utf8') : '';
+  const rd = readLocal(t.root, 'rd.md');
   const sec = /^## Base branch\s*\n([\s\S]*?)(?=\n## |(?![\s\S]))/m.exec(rd);
   const m = sec && /(?:PR|pull request|MR)[^`\n]*against[^`\n]*`([^`\s]+)`/i.exec(sec[1]);
   if (m) return m[1];
@@ -109,8 +111,7 @@ async function pushScreens(t, body) {
 // Push the branch and open (or update) the PR. draft=true: the fleet's merger; deliver (draft=false) marks it ready.
 async function openPr(t, branch, draft) {
   const base = baseBranchOf(t);
-  const sha = addTicketFiles(withoutTickets(branch, t.ticketDir, `origin/${base}`), t);
-  await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]));
+  await publishBranch(t, branch, `origin/${base}`);
   const body = await pushScreens(t, t.body);
   const title = t.title.replace(/^(draft:\s*)+/i, '');
   const file = path.join(require('node:os').tmpdir(), `wv-pr-body-${process.pid}.md`);
@@ -154,28 +155,55 @@ function autoBody(rd, results, screens) {
   return `## Summary\n${bullets(sentences.length ? sentences : ['See the ticket spec.'])}\n\n## Implementation\n${bullets(impl.length ? impl : ['See the ticket results and evidence.'])}${shots}\n`;
 }
 
+// Text in the delivery pack is published as the PR title/body or tracker comment.
+// Check every component, including the pack itself, before reading through it.
+function checkPath(file) {
+  for (let p = path.resolve(file); p !== process.cwd() && p !== path.dirname(p); p = path.dirname(p)) {
+    if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`refusing symbolic link in delivery path: ${p}`);
+  }
+}
+function readLocal(dir, name) {
+  const file = path.join(dir, name);
+  checkPath(file);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+}
+
+// Screenshots are published separately. A link disguised as an image must never
+// cause the uploader to read a private answer from elsewhere on disk.
+function screenshots(pack) {
+  const dir = path.join(pack, 'screens');
+  checkPath(dir);
+  if (!fs.existsSync(dir)) return [];
+  if (!fs.lstatSync(pack).isDirectory() || !fs.lstatSync(dir).isDirectory()) throw new Error('invalid screenshot directory');
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.(png|jpe?g)$/i.test(e.name) && !/[\\\r\n\t]/.test(e.name))
+    .map((e) => e.name).sort();
+}
+
 function ticket(nnn) {
   const dir = fs.readdirSync('specs/tickets').find((d) => d.startsWith(`${nnn}-`));
   if (!dir) throw new Error(`ticket ${nnn} not found in specs/tickets`);
+  if (/[\\\r\n\t]/.test(dir)) throw new Error('invalid ticket directory name');
   const root = path.join('specs/tickets', dir);
   // The delivery pack is not committed: look in the main checkout, then in the worker worktrees.
   const packs = [root, ...(fs.existsSync('.claude/worktrees') ? fs.readdirSync('.claude/worktrees').map((w) => path.join('.claude/worktrees', w, root)) : [])];
   const packRoot = packs.find((r) => fs.existsSync(path.join(r, 'delivery'))) || root;
+  const screens = screenshots(path.join(packRoot, 'delivery'));
   const read = (f) => {
     const base = f.startsWith('delivery/') ? packRoot : root;
-    return fs.existsSync(path.join(base, f)) ? fs.readFileSync(path.join(base, f), 'utf8') : '';
+    return readLocal(base, f);
   };
   const rd = read('rd.md');
   const plane = (/\*\*Plane:\*\*\s*([A-Z][A-Z0-9]*-\d+)/.exec(rd) || [])[1];
-  // "**Plane:** none" is allowed for a side job with no Plane item (e.g. a CI fix): only Plane and Ejad HR are skipped.
-  if (!plane && !/\*\*Plane:\*\*\s*none\b/i.test(rd)) throw new Error(`rd.md of ${dir} has no "**Plane:** <IDENT>-<n>" or "**Plane:** none" line`);
+  // Plain GitHub tickets need no tracker header. Reject a malformed explicit identifier.
+  if (!plane && /\*\*Plane:\*\*/i.test(rd) && !/\*\*Plane:\*\*\s*none\b/i.test(rd)) throw new Error(`invalid Plane item in rd.md of ${dir}`);
   return {
     root, packRoot, screenDir: path.join(packRoot, 'delivery'), plane, ticketDir: `${TICKETS}/${dir}`,
     hrTask: (/\*\*Ejad HR task:\*\*\s*([0-9a-f-]{36})/.exec(rd) || [])[1] || null,
     title: read('delivery/mr-title.txt').trim() || `feat: ${((/^#\s+(.+)$/m.exec(rd) || [])[1] || dir).trim()}`,
-    body: read('delivery/mr.md') || autoBody(rd, read('results.md'), fs.existsSync(path.join(packRoot, 'delivery/screens')) ? fs.readdirSync(path.join(packRoot, 'delivery/screens')).filter((f) => /\.(png|jpe?g)$/i.test(f)).sort() : []),
+    body: read('delivery/mr.md') || autoBody(rd, read('results.md'), screens),
     tracker: read('delivery/tracker.md').trim() || `Delivered ticket ${dir}.`,
-    screens: fs.existsSync(path.join(packRoot, 'delivery/screens')) ? fs.readdirSync(path.join(packRoot, 'delivery/screens')).filter((f) => /\.(png|jpe?g)$/i.test(f)).sort() : [],
+    screens,
   };
 }
 
@@ -220,6 +248,7 @@ async function plane(t, mrUrl) {
 
 async function ejadHr(t, mrUrl, title) {
   if (!t.plane && !t.hrTask) return log('skip Ejad HR: the ticket has no Plane item or Ejad HR task');
+  if (!HR) return log('skip Ejad HR: ejadHrApi not configured');
   const email = env('HR_EMAIL');
   const pass = env('HR_PASS');
   if (!email || !pass) return log('skip Ejad HR: HR_EMAIL/HR_PASS not set');
@@ -249,26 +278,21 @@ async function ejadHr(t, mrUrl, title) {
 
 // A headless delivery pack (.delivery/<task>/, from /task ejad): same shape as a ticket's delivery folder.
 function pack(dir, planeId) {
-  const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : '');
-  const sdir = path.join(dir, 'screens');
+  const read = (f) => readLocal(dir, f);
   return {
     root: dir, screenDir: dir, plane: planeId, hrTask: null,
     title: read('mr-title.txt').trim(), body: read('mr.md'), tracker: read('tracker.md').trim(),
-    screens: fs.existsSync(sdir) ? fs.readdirSync(sdir).filter((f) => /\.(png|jpe?g)$/i.test(f)).sort() : [],
+    screens: screenshots(dir),
   };
 }
 
-// Fleet tickets (specs/tickets/) stay local, except each ticket's evidence/ folder, which the MR carries as proof of
-// the checks: the branch that reaches GitLab is the local branch replayed with every other specs/tickets change
-// undone (rd.md, eval.md, results, delivery packs). Commits left empty are dropped; every other commit keeps its
-// message, author and dates, so the replay is deterministic and a re-land after rework is a fast-forward.
+// Restore the base ticket tree in EVERY outgoing commit, including commits which
+// later deleted private files. Only add the approved public files after replay.
 const TICKETS = 'specs/tickets';
 function shEnv(env, cmd, args, input) {
   return execFileSync(cmd, args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, ...env } }).trim();
 }
-function withoutTickets(branch, ticketDir, baseRef) {
-  // Only this ticket's evidence/ folder is kept; another ticket's evidence that a branch carries along is undone too.
-  const isEvidence = (p) => Boolean(ticketDir) && p.startsWith(`${ticketDir}/`); // this ticket's whole folder (spec and evidence) travels with its MR
+function withoutTickets(branch, baseRef) {
   const baseName = (baseRef || 'origin/main').replace(/^origin\//, '');
   shRetry('git', ['fetch', '-q', 'origin', baseName]);
   const base = sh('git', ['merge-base', branch, baseRef || 'origin/main']);
@@ -285,15 +309,9 @@ function withoutTickets(branch, ticketDir, baseRef) {
       const [c, ...ps] = line.split(' ');
       if (ps.length > 1) throw new Error(`merge commit ${c} on ${branch}: rebase the branch first`);
       shEnv(I, 'git', ['read-tree', c]);
-      // Undo every non-evidence ticket path: drop it, then put back the base's version where the base has one.
-      const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
-      const own = shEnv(I, 'git', ['ls-files', '--', TICKETS]).split(NL).filter((p) => p && !isEvidence(p));
-      const kept = baseTickets
-        ? sh('git', ['ls-tree', '-r', base, '--', TICKETS]).split(NL).filter(Boolean)
-            .map((l) => l.split(TAB)).filter(([, p]) => !isEvidence(p)).map(([m, p]) => { const [mode, , sha] = m.split(' '); return `${mode} ${sha}${TAB}${p}`; })
-        : [];
-      const info = own.map((p) => `0 ${'0'.repeat(40)}${TAB}${p}`).concat(kept);
-      if (info.length) shEnv(I, 'git', ['update-index', '--index-info'], info.join(NL) + NL);
+      if (baseTickets || shEnv(I, 'git', ['ls-files', '--', TICKETS])) {
+        shEnv(I, 'git', ['restore', '--source', base, '--staged', '--', TICKETS]);
+      }
       const tree = shEnv(I, 'git', ['write-tree']);
       if (tree !== sh('git', ['rev-parse', `${c}^{tree}`])) changed = true;
       if (tree === parentTree) { changed = true; continue; }
@@ -326,23 +344,44 @@ function mergedAway(file) {
 }
 function addTicketFiles(sha, t) {
   if (!t || !t.ticketDir) return sha;
-  const dir = t.root; // already the ticket folder (specs/tickets/<dir>), relative to the project folder the script runs in
-  if (!fs.existsSync(dir)) return sha;
-  mergeEvidence(dir);
+  const dir = t.resultsRoot || t.root;
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error('invalid ticket directory');
   const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
+  const publicDocs = new Set(['rd.md', 'eval.md', 'contract.md', 'results.md', 'results.json', 'mockup-notes.md']);
+  const publicDirs = new Set(['harness', 'evidence']);
   const skipDir = new Set(['delivery', 'node_modules', '__pycache__', '.git']);
   const skipFile = /^user-decision\.md$|credential|secret|token|password|\.env/i;
+  // The optional merger reads log parts before the file walk. Never feed it
+  // symlinks or filtered files that could be copied into an allowed log.
+  const ev = path.join(dir, 'evidence');
+  if (fs.existsSync(ev) && fs.lstatSync(ev).isDirectory() &&
+      !fs.readdirSync(ev, { withFileTypes: true }).some((e) => e.isSymbolicLink() || skipFile.test(e.name))) {
+    mergeEvidence(dir);
+  }
+  // The merger can replace several parts with a single file and rewrite results.json.
+  const results = t.resultsRoot && JSON.parse(fs.readFileSync(path.join(dir, 'results.json'), 'utf8'));
+  const proof = results && new Set(results.checks.map((c) => `${t.ticketDir}/${c.evidence}`));
   const files = [];
   const walk = (d, rel) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name.startsWith('.') || /[\\\r\n\t]/.test(e.name) || skipFile.test(e.name)) continue;
+      if (d === dir && !(e.isDirectory() ? publicDirs : publicDocs).has(e.name)) continue;
       if (e.isDirectory()) { if (!skipDir.has(e.name)) walk(path.join(d, e.name), `${rel}/${e.name}`); continue; }
-      if (!e.isFile() || skipFile.test(e.name)) continue;
+      if (!e.isFile()) continue;
+      const target = `${rel}/${e.name}`;
+      if (proof && target.startsWith(`${t.ticketDir}/evidence/`) && !proof.has(target)) continue;
       const full = path.join(d, e.name);
       if (fs.statSync(full).size > 2 * 1024 * 1024) continue;
-      files.push([full, `${rel}/${e.name}`]);
+      files.push([full, target]);
     }
   };
   walk(dir, t.ticketDir);
+  if (proof) {
+    const included = new Set(files.map(([, rel]) => rel));
+    for (const file of [`${t.ticketDir}/eval.md`, `${t.ticketDir}/results.json`, ...proof]) {
+      if (!included.has(file)) throw new Error(`required file excluded by delivery filters or 2 MB limit: ${file}`);
+    }
+  }
   if (!files.length) return sha;
   const idx = path.join(require('node:os').tmpdir(), `wv-land-files-${process.pid}.idx`);
   const I = { GIT_INDEX_FILE: idx };
@@ -386,11 +425,13 @@ function mrBodyProblems(body) {
 
 // Push and open or update the MR. draft=true (the fleet's merger): nothing is marked delivered yet;
 // Claude's review then runs `deliver`, which marks it ready and moves Plane and Ejad HR.
-// 100% rule: never open or deliver an MR for a ticket whose results.json is below 100% (owner override: WV_ALLOW_INCOMPLETE=1).
+// 100% rule: never open or deliver an MR for a ticket whose results.json is below 100%.
 function assertComplete(t) {
-  if (!t.ticketDir || process.env.WV_ALLOW_INCOMPLETE === '1') return;
+  if (!t.ticketDir) return;
   const { check } = require('./completion-check.cjs');
   const dir = [t.packRoot, t.root].find((d) => d && fs.existsSync(path.join(d, 'results.json'))) || t.root;
+  for (const name of ['eval.md', 'results.json']) checkPath(path.join(dir, name));
+  t.resultsRoot = dir;
   const r = check(dir);
   if (!r.ok) throw new Error(`ticket ${path.basename(t.ticketDir)} is ${r.pct}% complete, not 100%: ${r.bad.slice(0, 6).join('; ')}. Send it back to the builder.`);
 }
@@ -404,11 +445,12 @@ async function openMr(t, branch, draft) {
       if (!draft) throw new Error(msg + '. Shorten delivery/mr.md and deliver again.');
       log('WARN ' + msg);
     }
+  if (t.plane) requireProfile('Plane', ['planeBaseUrl', 'planeWorkspace']);
+  if (t.hrTask) requireProfile('Ejad HR', ['ejadHrApi', 'ejadHrEmployeeId']);
   if (onGithub()) return openPr(t, branch, draft);
+  requireProfile('GitLab assignment', ['gitlabUserId']);
   const gl = gitlab();
-  const sha = addTicketFiles(withoutTickets(branch, t.ticketDir), t);
-  if (alreadyPushed(branch, sha)) log('ok', `git push origin ${branch} skipped: origin already has these exact files (${sha.slice(0, 8)} not needed)`);
-  else await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]));
+  await publishBranch(t, branch);
   const body = await uploadScreens(gl, t, t.body);
   const reviewer = REVIEWER();
   // This GitLab ignores the API's `draft` field: the "Draft: " title prefix is what makes an MR a draft.
@@ -436,14 +478,34 @@ function shRetry(cmd, args, tries = 4) {
   }
   throw err;
 }
-// A retried delivery builds a new commit (new timestamp) from the same files. When origin's branch already holds exactly these files there is
-// nothing to push; if the files differ, something is not pushed yet and the push below runs as before (never a force push).
-function alreadyPushed(branch, sha) {
-  try {
-    shRetry('git', ['fetch', '-q', 'origin', branch]);
-    const remote = sh('git', ['rev-parse', 'FETCH_HEAD']);
-    return sh('git', ['rev-parse', remote + '^{tree}']) === sh('git', ['rev-parse', sha + '^{tree}']);
-  } catch { return false; } // no such branch on origin yet, or origin cannot be reached: the push decides
+function workerTip(branch) {
+  const sha = sh('git', ['show-ref', '--verify', '--hash', `refs/heads/${branch}`]);
+  const i = process.argv.indexOf('--approved-commit');
+  if (i >= 0 && process.argv[i + 1] !== sha) throw new Error(`${branch} changed since approval. Review the new commit first.`);
+  return sha;
+}
+
+// Track only tips we successfully pushed for this clean code revision. A proof
+// update may extend that tip, never an arbitrary commit fetched from origin.
+// A normal Git push rejects concurrent or unrelated changes on the remote.
+async function publishBranch(t, branch, baseRef) {
+  const source = workerTip(branch);
+  const code = withoutTickets(source, baseRef);
+  let sha = addTicketFiles(code, t);
+  const ref = `refs/workov/deliveries/${code}/${branch}`;
+  let previous;
+  try { previous = sh('git', ['show-ref', '--verify', '--hash', ref]); } catch { /* first publication */ }
+  if (previous) {
+    const tree = sh('git', ['rev-parse', `${sha}^{tree}`]);
+    sha = tree === sh('git', ['rev-parse', `${previous}^{tree}`])
+      ? previous
+      : sh('git', ['commit-tree', tree, '-p', previous, '-m', 'docs: update the ticket spec and evidence']);
+  }
+  if (workerTip(branch) !== source) throw new Error(`${branch} changed during delivery`);
+  await write(`git push origin ${branch} (${sha.slice(0, 8)}, local ticket files removed, evidence kept)`, () => {
+    sh('git', ['push', 'origin', `${sha}:refs/heads/${branch}`]);
+    sh('git', ['update-ref', ref, sha]);
+  });
 }
 
 async function land(nnn, branch) {
@@ -457,7 +519,7 @@ async function land(nnn, branch) {
 function branchLanding(nnn) {
   const dir = fs.readdirSync('specs/tickets').find((d) => d.startsWith(`${nnn}-`));
   if (!dir) return null;
-  const rd = fs.readFileSync(path.join('specs/tickets', dir, 'rd.md'), 'utf8').replace(/\r\n/g, '\n');
+  const rd = readLocal(path.join('specs/tickets', dir), 'rd.md').replace(/\r\n/g, '\n');
   const sec = /^## Landing\n([\s\S]*?)(?=\n## |$)/m.exec(rd);
   if (!sec || !/^- Mode:\s*branch\s*$/im.test(sec[1])) return null;
   const t = /^- Target branch:\s*(\S+)\s*$/im.exec(sec[1]);
@@ -470,8 +532,9 @@ async function landOnBranch(nnn, branch, { target, mr }) {
   const NL = String.fromCharCode(10);
   shRetry('git', ['fetch', '-q', 'origin', target]);
   const ref = `origin/${target}`;
-  // Every ticket path is stripped (ticketDir null: not even this ticket's evidence/ is kept).
-  const sha = withoutTickets(branch, null, ref);
+  assertComplete(ticket(nnn));
+  const source = workerTip(branch);
+  const sha = withoutTickets(source, ref);
   const leaked = sh('git', ['diff', '--name-only', ref, sha, '--', TICKETS]);
   if (leaked) throw new Error(`ticket files would be pushed, nothing was pushed: ${leaked.split(NL).join(', ')}`);
   try {
@@ -481,6 +544,7 @@ async function landOnBranch(nnn, branch, { target, mr }) {
   }
   const files = sh('git', ['diff', '--name-only', ref, sha]);
   if (!files) throw new Error(`${branch} has no changes on top of ${ref}`);
+  if (workerTip(branch) !== source) throw new Error(`${branch} changed during delivery`);
   await write(`git push origin ${sha.slice(0, 8)}:refs/heads/${target} (no ticket files, no MR opened or changed)`, () =>
     sh('git', ['push', 'origin', `${sha}:refs/heads/${target}`]),
   );

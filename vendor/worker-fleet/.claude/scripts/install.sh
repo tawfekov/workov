@@ -430,7 +430,12 @@ install_link_from() { # $1 = absolute source symlink, $2 = relative path
     if path_exists "$d"; then backup_collision "$2"; fi
     [[ $PLAN -eq 0 ]] || return 0
     mkdir -p "$(dirname "$d")"
-    ln -s "$newlink" "$d"
+    if ! ln -s "$newlink" "$d"; then
+      # Some Windows checkouts can read links but cannot create new ones.
+      [[ "$2" == ".agents/skills" && "$resolved" == "$SRC/.claude/skills" ]] || return 1
+      install_dir_from "$resolved" "$2"
+      return
+    fi
     COPIED=$((COPIED + 1))
     CHANGED=1
     echo "  link:   $2 -> $newlink"
@@ -523,7 +528,11 @@ run_manifest() { # walks every manifest entry through the install engine
   local entry
   install_file_from "$SRC/$LICENSE_SRC" "$LICENSE_REL"
   for entry in "${MANIFEST[@]}"; do
-    if [[ -L "$SRC/$entry" ]]; then
+    if [[ "$entry" == .agents/skills && ! -L "$SRC/$entry" && -f "$SRC/$entry" &&
+          "$(cat "$SRC/$entry")" == ../.claude/skills ]]; then
+      # Git with core.symlinks=false writes the target as plain text.
+      install_dir_from "$SRC/.claude/skills" "$entry"
+    elif [[ -L "$SRC/$entry" ]]; then
       install_link_from "$SRC/$entry" "$entry"
     elif [[ -d "$SRC/$entry" ]]; then
       install_dir_from "$SRC/$entry" "$entry"

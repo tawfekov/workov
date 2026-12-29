@@ -19,20 +19,6 @@ def _wv_stage_fake():
     return os.environ.get("WV_STAGE_FAKE") == "1"  # tests: no process is started; the test reports the outcome itself
 
 
-def _wv_stage_branch(root, tid):
-    try:
-        st = json.loads((Path(root) / "job" / "router-state.json").read_text(encoding="utf-8"))
-    except Exception:
-        return ""
-    for v in st.values():
-        if isinstance(v, list):
-            for e in v:
-                if isinstance(e, dict) and str(e.get("ticket", "")).startswith(tid + "-") and e.get("branch"):
-                    b = str(e["branch"])
-                    return b if re.fullmatch(r"[A-Za-z0-9._/-]+", b) else ""
-    return ""
-
-
 def _wv_stage_run(root, cmd, log_name, on_exit):
     logdir = Path(root) / "job" / "logs"
     logdir.mkdir(parents=True, exist_ok=True)
@@ -75,8 +61,12 @@ class _WvStageHooks:
         if _wv_stage_fake():
             return
         M = wv_stage_mod()
+        why = M.incomplete_note(root, tid, fresh=True)
+        if why:
+            M.event(root, tid, "review_result", {"state": "failed", "text": why}, WV_STAGE_HOOKS)
+            return
         sfile = Path(root) / "job" / ("review-" + tid + ".json")
-        sfile.write_text(json.dumps({"ticket": tid, "branch": _wv_stage_branch(root, tid), "commit": "", "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
+        sfile.write_text(json.dumps({"ticket": tid, "branch": M.ticket_branch(root, tid), "commit": "", "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
         cmd = ["node", ".claude/scripts/review.cjs", tid, "--by", "claude" if by == "claude" else "fleet"] + (["--fleet-model", model] if by == "model" else [])
 
         def done(rc, out):
@@ -95,9 +85,10 @@ class _WvStageHooks:
         if _wv_stage_fake():
             return
         M = wv_stage_mod()
-        branch = _wv_stage_branch(root, tid)
-        if not branch:
-            M.event(root, tid, "deliver_result", {"ok": False, "error": "No branch is recorded for this ticket in job/router-state.json."}, WV_STAGE_HOOKS)
+        sf = M.load_sf(root, tid)
+        target = sf.get("approvedDelivery")
+        if not target or target != M.delivery_target(root, tid, sf.get("review") or {}):
+            M.event(root, tid, "deliver_result", {"ok": False, "error": "The approved delivery has changed. Review it again."}, WV_STAGE_HOOKS)
             return
 
         def done(rc, out):
@@ -110,7 +101,7 @@ class _WvStageHooks:
                     M.set_pr_url(root, tid, m[-1])
             else:
                 M.event(root, tid, "deliver_result", {"ok": True, "prUrl": m[-1] if m else ""}, WV_STAGE_HOOKS)
-        _wv_stage_run(root, ["node", ".claude/scripts/land.cjs", "deliver", tid, branch], tid + "-deliver-run.log", done)
+        _wv_stage_run(root, ["node", ".claude/scripts/land.cjs", "deliver", tid, target["branch"], "--approved-commit", target["commit"]], tid + "-deliver-run.log", done)
 
 
 WV_STAGE_HOOKS = _WvStageHooks()
