@@ -6354,7 +6354,27 @@ def get_worker_statuses():
     return statuses
 
 
-_wv_worker_statuses_one = get_worker_statuses
+WV_ENDED_AFTER = 1800  # seconds without a heartbeat before the board decides whether a worker still exists
+
+
+def wv_drop_ended(workers, board):
+    """Without the workers whose ticket is finished: many stop without writing `done`, and their status file then stays in the ticket's folder
+    for ever. A quiet worker of a ticket that is done, or that is not on the project's board, has ended; one of an open ticket is stalled."""
+    status = {row["id"]: row["status"] for row in board}
+
+    def ended(w):
+        if w.get("role") == "writer" or w.get("heartbeatAgeSec", 0) <= WV_ENDED_AFTER or not status:
+            return False
+        m = re.match(r"(?:[A-Za-z]+-)?(\d{3})(?!\d)", str(w.get("ticket", "")).strip())
+        return bool(m) and status.get(m.group(1), "done") == "done"
+    return [w for w in workers if not ended(w)]
+
+
+_wv_worker_statuses_all = get_worker_statuses
+
+
+def _wv_worker_statuses_one():
+    return wv_drop_ended(_wv_worker_statuses_all(), wv_board())
 
 
 def get_worker_statuses():

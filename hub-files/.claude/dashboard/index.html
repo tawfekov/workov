@@ -10114,7 +10114,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         const stalledWorkers = workerPorts.filter((p) => p.stalled).length;
         setText(
           $('#running-worker-count'),
-          `${workerPorts.length} running worker${workerPorts.length === 1 ? '' : 's'}` +
+          `${workerPorts.length - stalledWorkers} running worker${workerPorts.length - stalledWorkers === 1 ? '' : 's'}` +
             (stalledWorkers > 0 ? ` · ${stalledWorkers} stalled` : ''),
         );
         if (!changed('ports', JSON.stringify(allPorts))) return;
