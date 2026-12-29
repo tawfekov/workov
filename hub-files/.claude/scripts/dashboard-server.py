@@ -971,7 +971,7 @@ def _wv_owned_routers(processes, root, windows):
         args = norm(match[3])
         if name in ("bash", "bash.exe") and args in (script, '"' + script + '"'):
             loops.append(pid)
-        if re.search(r'(?:^|\s)--agent\s+router(?:\s|$)', args):
+        if re.search(r'(?:^|\s)--agent\s+router(?:\s|$)', args) or (name.split(".")[0] in ("codex", "node") and re.search(r'(?:^|\s)exec --json --skip-git-repo-check(?:\s|$)', args)):
             turns.append(pid)
 
     def owned(pid):
@@ -2140,11 +2140,11 @@ def wv_gemini_rows(cfg, roles):
     return {"geminiModels": WV_GEMINI_MODELS, "geminiInfo": wv_gemini_hint()}
 
 
-# wv-codex-runtime: "codex (your ChatGPT plan)" is a provider for the worker, next to Claude, Gemini and OpenCode. A worker set to Codex has
-# models.worker.runtime = "codex" and models.worker.codex.model; wv-dispatch.py starts `codex exec` in the ticket's worktree, inside Codex's own
-# sandbox. The model "default" is whatever Codex picks for the account: the names change often, so no list of them is kept here.
+# wv-codex-runtime: "codex (your ChatGPT plan)" is a provider for the worker and the router, next to Claude, Gemini and OpenCode. A role
+# set to Codex has models.<role>.runtime = "codex" and models.<role>.codex.model; wv-dispatch.py starts `codex exec` in the ticket's worktree and
+# router-loop.sh runs a router cycle on it, both inside Codex's own sandbox. The model "default" is whatever Codex picks for the account: the names change often, so no list of them is kept here.
 WV_CODEX_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-WV_CODEX_ROLES = ("worker",)
+WV_CODEX_ROLES = ("worker", "router")
 _wv_codex_hint_cache = [0.0, {}]
 
 
@@ -2757,7 +2757,9 @@ def wv_router_status():
         pass
     try:
         cfg = json.loads(wv_config_path().read_text(encoding="utf-8"))
-        model = ((cfg.get("models") or {}).get("router") or {}).get("opencode", {}).get("model", "")
+        rt = wv_role_runtime(cfg, "router")
+        model = (((cfg.get("models") or {}).get("router") or {}).get(rt) or {}).get("model", "")
+        model = model if rt == "opencode" else (rt + " " + (model or "default"))
     except Exception:
         model = ""
     issue = wv_provider_issue()
@@ -4222,7 +4224,7 @@ def wv_agent_used():
     for role, spec in (res["effective"].get("models") or {}).items():
         if not isinstance(spec, dict):
             continue
-        runtime = (spec.get("runtime") or harness) if role in ("worker", "planner", "designer") else harness
+        runtime = (spec.get("runtime") or harness) if role in ("worker", "router", "planner", "designer") else harness
         node = spec.get(runtime if runtime in ("claude", "gemini", "codex") else "opencode")
         model = (node or {}).get("model") or ((spec.get("opencode") or {}).get("model")) or ((spec.get("claude") or {}).get("model")) or ""
         key = "models.%s.%s.model" % (role, runtime if runtime in ("claude", "gemini", "codex") else "opencode")

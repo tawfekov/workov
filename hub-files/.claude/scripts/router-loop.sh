@@ -105,16 +105,16 @@ sync_router() {
 }
 oc() { ( cd "$NEUTRAL" && opencode "$@" ); }
 # wv-claude-runtime: the router runs on Claude (your plan) when models.router.runtime is "claude" in the hub config (set on the
-# dashboard, Providers > Agents). It is read every cycle, so a switch applies from the next cycle. router_runtime prints
-# "claude <model>" or "opencode". The OpenCode path below is unchanged.
+# dashboard, Providers > Agents), and on Codex (your ChatGPT plan) when it is "codex". It is read every cycle, so a switch applies from the
+# next cycle. router_runtime prints "claude <model>", "codex <model>" or "opencode". The OpenCode path below is unchanged.
 router_runtime() {
   python3 -I - "$HERE/specs/worker-fleet.config.json" <<'PYRT'
 import json, re, sys
 try:
     r = (json.load(open(sys.argv[1], encoding="utf-8")).get("models") or {}).get("router") or {}
-    m = str((r.get("claude") or {}).get("model") or "sonnet")
-    m = m if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", m) else "sonnet"
-    print("claude " + m if r.get("runtime") == "claude" else "opencode")
+    rt, first = r.get("runtime"), {"claude": "sonnet", "codex": "default"}
+    m = str((r.get(rt) or {}).get("model") or first[rt]) if rt in first else ""
+    print(rt + " " + (m if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", m) else first[rt]) if rt in first else "opencode")
 except Exception:
     print("opencode")
 PYRT
@@ -178,6 +178,66 @@ sync_router_claude() {
   : > "$NEUTRAL/.wv-router"
   return 0
 }
+# wv-codex-runtime: one Codex router cycle, inside Codex's own sandbox: it may write its neutral folder, the project of this cycle (its .git is
+# named because Codex keeps .git read-only otherwise), the hub and ~/.workov. Same arguments and result as claude_cycle.
+XSID_FILE="$NEUTRAL/job/router-codex-session"
+XFILTER="$NEUTRAL/job/router-codex-filter.py"
+cat > "$XFILTER" <<'PYXFILTER'
+import json, sys
+sidfile, ok, last = sys.argv[1], False, ""
+def say(t):
+    print(t[:400].replace("\r", ""), flush=True)
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    try:
+        e = json.loads(raw)
+    except ValueError:
+        say("router (codex): " + raw)
+        continue
+    if not isinstance(e, dict):
+        continue
+    t, item = e.get("type"), e.get("item") if isinstance(e.get("item"), dict) else {}
+    if t == "thread.started" and e.get("thread_id"):
+        try:
+            open(sidfile, "w", encoding="utf-8").write(str(e["thread_id"]))
+        except OSError:
+            pass
+        say("[router-loop] router session: " + str(e["thread_id"]) + " (codex)")
+    elif t == "item.started" and item.get("type") == "command_execution":
+        say("router: > " + str(item.get("command") or "")[:160])
+    elif t == "item.completed" and item.get("type") == "agent_message":
+        last = str(item.get("text") or "").strip()
+        for ln in last.splitlines()[:6]:
+            if ln.strip():
+                say("router: " + ln.strip())
+    elif t == "turn.completed":
+        ok = True
+    elif t in ("turn.failed", "error"):
+        ok = False
+        err = e.get("error") if isinstance(e.get("error"), dict) else e
+        last = str(err.get("message") or "unknown error")
+say("[router-loop] codex cycle " + ("done" if ok else "FAILED") + ": " + (last or "no answer")[:300])
+sys.exit(0 if ok else 1)
+PYXFILTER
+codex_cycle() {
+  local sid rc1 rc2 d
+  local args=(exec --json --skip-git-repo-check --sandbox workspace-write -c approval_policy=never -c sandbox_workspace_write.network_access=true -c agents.enabled=false)
+  for d in "$3" "$3/.git" "$HERE" "$HERE/.git" "$(cygpath -m "$HOME_DIR" 2>/dev/null || echo "$HOME_DIR")"; do [ -d "$d" ] && args+=(--add-dir "$d"); done
+  [ "$2" = default ] || args+=(-m "$2")
+  sid=""; [ -f "$XSID_FILE" ] && sid="$(tr -d '\r\n' < "$XSID_FILE")"
+  [ -n "$sid" ] && args+=(resume "$sid")
+  # the prompt goes in through stdin; "You are the fleet router" is also how the telemetry knows whose tokens these are
+  printf 'You are the fleet router. Read %s/.claude/agents/router.md in full first and follow it; where it names a tool you do not have, use your shell. %s' "$HERE" "$1" \
+    | ( cd "$NEUTRAL" && codex "${args[@]}" - ) 2>&1 | python3 -I "$XFILTER" "$XSID_FILE"
+  local ps=("${PIPESTATUS[@]}"); rc1=${ps[1]:-1}; rc2=${ps[2]:-1}
+  if [ "$rc1" != 0 ] || [ "$rc2" != 0 ]; then
+    rm -f "$XSID_FILE"   # the next cycle starts a fresh session instead of resuming one that may be gone
+    return 1
+  fi
+  return 0
+}
 CFAILS=0
 SID="${WV_ROUTER_SESSION:-}"
 FIRST="Run the fleet for this project. Reconcile job/router-state.json first: a worker listed there may still be alive inside OpenCode (check its job/status.json heartbeat and its session) before you re-dispatch it. Dispatch every ready ticket, verify finished ones against eval.md, and land them per their Landing mode. Do one full cycle, then end your turn; you will be called again."
@@ -214,6 +274,19 @@ while true; do
       CFAILS=$((CFAILS + 1))
       [ "$CFAILS" -gt 5 ] && CFAILS=5
       echo "[router-loop] the Claude router cycle failed ($CFAILS in a row); trying again in $((INTERVAL * (CFAILS + 1))) s"
+      sleep $((INTERVAL * CFAILS))
+    fi
+    ;;
+  codex\ *)
+    CM="${RT#codex }"
+    echo "[router-loop] router on Codex ($CM)"
+    if [ -s "$XSID_FILE" ]; then CMSG="$CTX $NEXT"; else CMSG="$CTX $FIRST"; fi
+    if codex_cycle "$CMSG$(busy_note "$ROOT")$(live_note "$ROOT")$(workers_note)" "$CM" "$ROOT"; then
+      CFAILS=0
+    else
+      CFAILS=$((CFAILS + 1))
+      [ "$CFAILS" -gt 5 ] && CFAILS=5
+      echo "[router-loop] the Codex router cycle failed ($CFAILS in a row); trying again in $((INTERVAL * (CFAILS + 1))) s"
       sleep $((INTERVAL * CFAILS))
     fi
     ;;

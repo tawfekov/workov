@@ -17802,13 +17802,13 @@ window.wvMarkdown = function (text, into) {
       var off = el('p', 'This ' + st.scope + ' follows the models above it. Switch custom models on to change them here.', 'empty');
       box.append(hint, tableWrap, off);
       var table = el('table', null, 'grid'), head = el('tr');
-      ['Agent', 'Runs with now', 'OpenCode model', 'Claude model', 'Effort', 'Gemini model (worker)', 'Codex model (worker)'].forEach(function (t) { head.append(el('th', t)); }); table.append(head);
+      ['Agent', 'Runs with now', 'OpenCode model', 'Claude model', 'Effort', 'Gemini model (worker)', 'Codex model (worker, router)'].forEach(function (t) { head.append(el('th', t)); }); table.append(head);
       var inputs = [];
       d.roles.forEach(function (r) {
         var tr = el('tr'), locked = r.globalOnly && !isGlobal;
         var nameTd = el('td', r.name);
         if (locked) { nameTd.title = 'Runs once for the whole fleet: set it in the Global scope.'; var g = el('span', ' (global only)'); g.style.cssText = 'font-weight:400;opacity:.7'; nameTd.append(g); }
-        var eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner';
+        var eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner' || r.name === 'router', hasCx = r.name === 'worker' || r.name === 'router';
         var rt = hasRt ? get(eff, ['runtime']) || (r.name === 'planner' ? 'claude' : 'opencode') : null;
         var ocm = get(eff, ['opencode', 'model']), clm = get(eff, ['claude', 'model']);
         var effTd = el('td'), effTxt = el('span', rt === 'codex' ? 'Codex ' + (get(eff, ['codex', 'model']) || 'default') : rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default')), 'mono'); effTd.append(effTxt);
@@ -17831,11 +17831,11 @@ window.wvMarkdown = function (text, into) {
         }
         field(['opencode', 'model'], 'text', get(eff, ['opencode', 'model']) || 'provider/model'); field(['claude', 'model'], 'text', get(eff, ['claude', 'model']) || 'sonnet'); field(['claude', 'effort'], 'effort');
         if (r.name === 'worker') field(['gemini', 'model'], 'text', get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high'); else tr.append(el('td'));
-        if (r.name === 'worker') field(['codex', 'model'], 'text', get(eff, ['codex', 'model']) || 'default'); else tr.append(el('td'));
+        if (hasCx) field(['codex', 'model'], 'text', get(eff, ['codex', 'model']) || 'default'); else tr.append(el('td'));
         table.append(tr);
         if (hasRt) {
           var tr2 = el('tr', null, 'sub'), sel = el('select'), cr = get(d.layer.models[r.name] || {}, ['runtime']) || '';
-          [['', 'inherit'], ['opencode', 'OpenCode'], ['claude', 'Claude']].concat(r.name === 'worker' ? [['gemini', 'Gemini'], ['codex', 'Codex (ChatGPT)']] : []).forEach(function (p) { var o = el('option', p[1]); o.value = p[0]; sel.append(o); }); sel.value = cr; sel.setAttribute('aria-label', r.name + ' runtime');
+          [['', 'inherit'], ['opencode', 'OpenCode'], ['claude', 'Claude']].concat(r.name === 'worker' ? [['gemini', 'Gemini']] : [], hasCx ? [['codex', 'Codex (ChatGPT)']] : []).forEach(function (p) { var o = el('option', p[1]); o.value = p[0]; sel.append(o); }); sel.value = cr; sel.setAttribute('aria-label', r.name + ' runtime');
           var td0 = el('td', r.name + ' runtime'), td1 = el('td'); td0.style.fontWeight = '400'; td1.append(sel); tr2.append(td0, td1); table.append(tr2); inputs.push({ role: r.name, path: ['runtime'], inp: sel, initial: cr });
         }
       });
@@ -20584,7 +20584,7 @@ html.bo-lock{overflow:hidden}
       if (!d.roles.length) { list.hidden = true; off.hidden = true; empty.hidden = false; empty.textContent = 'This scope has no agent roles to configure.'; }
 
       d.roles.forEach(function (r) {
-        var locked = r.globalOnly && !isGlobal, eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner';
+        var locked = r.globalOnly && !isGlobal, eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner' || r.name === 'router', hasCx = r.name === 'worker' || r.name === 'router';
         var rt = hasRt ? get(eff, ['runtime']) || (r.name === 'planner' ? 'claude' : 'opencode') : null;
         var ocm = get(eff, ['opencode', 'model']), clm = get(eff, ['claude', 'model']);
         var nowTxt = rt === 'codex' ? 'Codex ' + (get(eff, ['codex', 'model']) || 'default') : rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default'));
@@ -20606,7 +20606,7 @@ html.bo-lock{overflow:hidden}
         }
         function modelOpts(list, withGroup) { return (list || []).map(function (m) { var i = String(m).indexOf('/'); return withGroup && i > 0 ? { value: m, label: m.slice(i + 1), group: m.slice(0, i), badge: m.slice(0, i), sub: '' } : { value: m, label: m }; }); }
         if (hasRt) {
-          var rtOpts = [{ value: 'opencode', label: 'OpenCode' }, { value: 'claude', label: 'Claude' }].concat(r.name === 'worker' ? [{ value: 'gemini', label: 'Gemini' }, { value: 'codex', label: 'Codex (ChatGPT)' }] : []);
+          var rtOpts = [{ value: 'opencode', label: 'OpenCode' }, { value: 'claude', label: 'Claude' }].concat(r.name === 'worker' ? [{ value: 'gemini', label: 'Gemini' }] : [], hasCx ? [{ value: 'codex', label: 'Codex (ChatGPT)' }] : []);
           addField(['runtime'], 'Runtime', 'enum', rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : rt === 'codex' ? 'Codex (ChatGPT)' : 'OpenCode', rtOpts);
         }
         var mo = d.modelOptions || {};
@@ -20614,7 +20614,7 @@ html.bo-lock{overflow:hidden}
         addField(['claude', 'model'], 'Claude model', 'model', get(eff, ['claude', 'model']) || 'sonnet', modelOpts(mo.claude, false));
         addField(['claude', 'effort'], 'Effort', 'enum', '', (d.efforts || []).map(function (v) { return { value: v, label: v }; }));
         if (r.name === 'worker') addField(['gemini', 'model'], 'Gemini model', 'model', get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high', modelOpts(mo.gemini, false));
-        if (r.name === 'worker') addField(['codex', 'model'], 'Codex model', 'model', get(eff, ['codex', 'model']) || 'default', modelOpts(mo.codex, false));
+        if (hasCx) addField(['codex', 'model'], 'Codex model', 'model', get(eff, ['codex', 'model']) || 'default', modelOpts(mo.codex, false));
         list.append(row);
       });
       // a model of a provider is told apart by its logo or initial; Claude and Gemini names have none

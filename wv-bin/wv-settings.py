@@ -169,7 +169,7 @@ def _patch(layer, values, enabled):
 
 def clean_models(models, scope):
     """Validate a `models` edit for a scope (global, project or ticket); returns the cleaned dict, '' becoming None (= remove the key).
-    Raises ValueError with a sentence fit for the UI. Per role: `runtime` (worker only), `opencode.model`, `claude.model`, `claude.effort`."""
+    Raises ValueError with a sentence fit for the UI. Per role: `runtime` (worker, planner, router), `opencode.model`, `claude.model`, `claude.effort`."""
     if not isinstance(models, dict):
         raise ValueError("The models must be an object.")
     out = {}
@@ -181,8 +181,8 @@ def clean_models(models, scope):
         r = {}
         for k, v in spec.items():
             if k == "runtime":
-                if role not in ("worker", "planner") or v not in ("", "claude", "opencode", "gemini", "codex") or (v in ("gemini", "codex") and role != "worker"):
-                    raise ValueError("Only the worker and the planner have a runtime: claude or opencode, and gemini or codex for the worker.")
+                if v not in ("", "claude", "opencode") + {"worker": ("gemini", "codex"), "router": ("codex",), "planner": ()}.get(role, ()) or role not in ("worker", "planner", "router"):
+                    raise ValueError("The worker, the planner and the router have a runtime: claude or opencode, codex for the worker and the router, and gemini for the worker.")
                 r[k] = v or None
             elif k in ("opencode", "claude", "gemini", "codex") and isinstance(v, dict):
                 sub = {}

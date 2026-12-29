@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.test_claude_runtime import BIN, DISPATCH, KIT, cfg_of, load, make_fleet
+from tests import test_claude_runtime
+from tests.test_claude_runtime import BIN, CFG, DISPATCH, KIT, cfg_of, git_bash, load, make_fleet
 
 SETTINGS = load("wv_settings_cx", "wv-settings.py")
 SESSIONS = load("wv_sessions_cx", "wv-sessions.py")
@@ -133,7 +135,60 @@ class Relay(unittest.TestCase):
             self.assertIn("usage limit", r.stdout)
 
 
+@unittest.skipUnless(git_bash() and shutil.which("python3"), "needs bash and python3")
+class Router(unittest.TestCase):
+    """The real router-loop.sh in a scratch HOME and hub, with a stub `codex` on PATH."""
+
+    def setUp(self):
+        self.rig = test_claude_runtime.RouterLoop("test_opencode_runtime_is_untouched")
+        self.rig.setUp()
+        self.addCleanup(self.rig.tearDown)
+        (self.rig.stubs / "codex").touch(mode=0o755)
+        (self.rig.stubs / "codex").write_text(
+            '#!/usr/bin/env bash\necho "codex $*" >> "$CALLS"\ncat >> "$CALLS.in"\necho >> "$CALLS.in"\n'
+            'echo \'{"type":"thread.started","thread_id":"cx-1"}\'\n'
+            'if [ "${CLAUDE_FAIL:-0}" = 1 ]; then echo \'{"type":"turn.failed","error":{"message":"usage limit"}}\'; exit 1; fi\n'
+            'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"reconciled one project"}}\'\necho \'{"type":"turn.completed","usage":{}}\'\n', encoding="utf-8")
+
+    def test_a_cycle_runs_on_codex_and_the_next_one_continues_it(self):
+        out, calls = self.rig.run_loop("codex")
+        self.assertEqual([c.split()[0] for c in calls], ["codex", "codex"], out)
+        self.assertIn("--sandbox workspace-write", calls[0])
+        self.assertNotIn(" -m ", calls[0])
+        self.assertNotIn("resume", calls[0])
+        self.assertTrue(calls[1].endswith("resume cx-1 -"), calls[1])
+        self.assertIn("router on Codex (default)", out)
+        self.assertIn("router: reconciled one project", out)
+        self.assertIn("codex cycle done", out)
+        told = Path(str(self.rig.calls) + ".in").read_text(encoding="utf-8")
+        self.assertIn("You are the fleet router. Read ", told)
+        self.assertIn("NEVER spawn a worker", told)
+
+    def test_a_failure_is_said_and_starts_fresh(self):
+        out, calls = self.rig.run_loop("codex", fail=True)
+        self.assertEqual(len(calls), 2, out)
+        self.assertIn("codex cycle FAILED: usage limit", out)
+        self.assertNotIn("resume", calls[1])
+
+    def test_the_dashboard_sees_the_running_cycle(self):
+        src = ast.parse(SERVER.read_text(encoding="utf-8"))
+        ns = {"re": re}
+        exec(compile(ast.Module([n for n in src.body if isinstance(n, ast.FunctionDef) and n.name == "_wv_owned_routers"], []), "s", "exec"), ns)
+        rows = [(1, 0, '"C:/Git/bash.exe" C:/hub/.claude/scripts/router-loop.sh'), (2, 1, "C:/x/codex.exe exec --json --skip-git-repo-check --sandbox workspace-write -"),
+                (3, 0, "C:/x/codex.exe exec --json --skip-git-repo-check --sandbox read-only -")]
+        self.assertEqual(ns["_wv_owned_routers"](rows, "C:/hub", True), ([1], [2]))
+
+
 class Settings(unittest.TestCase):
+    def test_the_settings_page_may_set_the_runtime_of_the_router(self):
+        w = load("wv_settings_cx", "wv-settings.py")
+        for role, rt, ok in (("router", "codex", 1), ("router", "claude", 1), ("router", "", 1), ("router", "gemini", 0), ("planner", "codex", 0), ("worker", "codex", 1), ("tester", "claude", 0)):
+            try:
+                w.clean_models({role: {"runtime": rt}}, "global")
+                self.assertTrue(ok, (role, rt))
+            except ValueError:
+                self.assertFalse(ok, (role, rt))
+
     def test_codex_is_for_the_worker(self):
         self.assertEqual(SETTINGS.clean_models({"worker": {"runtime": "codex", "codex": {"model": "gpt-x"}}}, "ticket")["worker"], {"runtime": "codex", "codex": {"model": "gpt-x"}})
         for bad in ({"planner": {"runtime": "codex"}}, {"worker": {"codex": {"model": "a b"}}}, {"worker": {"codex": {"effort": "high"}}}):
@@ -160,6 +215,7 @@ class Server(unittest.TestCase):
         w = cfg_of(self.root)["models"]["worker"]
         self.assertEqual((code, w["runtime"], w["codex"]["model"], w["opencode"]["model"]), (200, "codex", "default", "p/worker"))
         self.assertEqual(self.ns["wv_role_runtime"](cfg_of(self.root), "worker"), "codex")
+        self.assertEqual(self.ns["wv_set_codex"]("router", "gpt-x")[0], 200)
         for role, model in (("tester", "default"), ("worker", "a;b"), ("../x", "default")):
             self.assertEqual(self.ns["wv_set_codex"](role, model)[0], 400)
 
