@@ -2,6 +2,6 @@
   "harness": "opencode",
   "approvals": { "mode": "auto" },
   "models": {
-    "worker": { "runtime": "opencode", "claude": { "model": "sonnet" }, "gemini": { "model": "gemini-3.8-flash-high" } }
+    "worker": { "runtime": "opencode", "claude": { "model": "sonnet" }, "gemini": { "model": "gemini-3.8-flash-high" }, "codex": { "model": "default" } }
   }
 }

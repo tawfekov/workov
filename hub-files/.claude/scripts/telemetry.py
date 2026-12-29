@@ -700,6 +700,11 @@ def _codex_role(prompt_text: str, sandbox: str) -> str:
     # check it first so a diff that merely mentions "reproduce" stays a review.
     if "read-only" in sandbox or "readonly" in sandbox:
         return "reviewer"
+    # Workov starts whole roles on Codex: their prompts open with a fixed sentence, whatever else the ticket talks about
+    if "Build ticket " in prompt_text and " solo. Project folder" in prompt_text:
+        return "worker"
+    if "You are the fleet router" in prompt_text:
+        return "router"
     if _REPRODUCE_HINT.search(prompt_text):
         return "reproducer"
     if _REVIEW_HINT.search(prompt_text):
@@ -829,7 +834,7 @@ def _collect_codex(root: Path, home: Path):
         cwd = payload["cwd"]
         # Only sessions that provably belong to this repo count (an empty cwd
         # proves nothing, so it is excluded rather than counted everywhere).
-        if not _in_repo_scope(cwd, root):
+        if not _in_repo_scope(cwd, root) and not cwd.startswith(str(root) + "-tickets" + os.sep):  # a worker's worktree: <project>-tickets/NNN-slug
             continue
         truncated += 1 if payload["truncated"] else 0
         records.extend(payload["records"])

@@ -123,8 +123,8 @@ def due(root, free):
         num, stt, mode, runs = m.group(1), m.group(2), (m.group(3) or "solo"), m.group(4)
         if num in paused or num in busy or mode != "solo":
             continue
-        if time.time() < claude_limit_until(base, num):
-            continue  # its Claude worker was refused by the plan limit: wait for the reset
+        if time.time() < claude_limit_until(base, num) and worker_runtime(base, num, hub_cfg())[0] == "claude":
+            continue  # its Claude worker was refused by the plan limit: wait for the reset, unless the owner moved the worker to another runtime
         if stt == "in-progress":
             ent = ledger.get(num)  # an orphan: its worker is gone (cancelled, crashed) and nothing is dispatching it
             try:
@@ -261,6 +261,9 @@ def runtime_of(res):
     if rt == "gemini":
         gm = str(wset.get(res, "models.worker.gemini.model") or "gemini-3.8-flash-high")
         return "gemini", (gm if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", gm) else "gemini-3.8-flash-high")
+    if rt == "codex":
+        xm = str(wset.get(res, "models.worker.codex.model") or "default")  # "default" = the model Codex itself picks for the account
+        return "codex", (xm if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", xm) else "default")
     if rt != "claude":
         return "opencode", None
     cm = str(wset.get(res, "models.worker.claude.model") or "sonnet")
@@ -499,6 +502,47 @@ def launch_gemini(base, num, slug, prompt, env, log, flags, model):
     subprocess.Popen(cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
 
 
+def codex_roots(base):
+    """The folders outside its worktree a Codex worker may write: the project (ticket files, job/), its .git (Codex keeps .git read-only unless it
+    is named itself, and commits of a worktree are stored there) and the package caches that exist, or an install inside the sandbox fails."""
+    h = Path.home()
+    caches = [h / "AppData/Local/pnpm/store", h / "AppData/Local/pnpm-cache", h / "AppData/Local/npm-cache", h / ".local/share/pnpm/store", h / "Library/pnpm/store",
+              h / ".cache", h / ".npm", Path(Path(base).anchor or "/") / ".pnpm-store"]
+    return [str(p) for p in [Path(base), Path(base) / ".git"] + caches if p.is_dir()]
+
+
+def codex_command(base, wt, model):
+    """`codex exec` for a worker: Codex's own sandbox stays on (it writes only its worktree and codex_roots), network on for installs and pushes."""
+    cmd = [shutil.which("codex") or "codex", "exec", "--json", "--skip-git-repo-check", "-C", str(wt), "--sandbox", "workspace-write",
+           "-c", "approval_policy=never", "-c", "sandbox_workspace_write.network_access=true", "-c", "agents.enabled=false"]
+    for p in codex_roots(base):
+        cmd += ["--add-dir", p]
+    return cmd + (["-m", model] if model != "default" else [])
+
+
+def launch_codex(base, num, slug, prompt, env, log, flags, model):
+    """a worker on Codex CLI (your ChatGPT plan), headless, started in the ticket's own worktree through the wv-codex.py relay"""
+    wt = worktree_of(base, slug) or make_worktree(base, slug)
+    if not wt or not Path(wt).is_dir():
+        print(base.name + ": ticket " + slug + ": its worktree folder is missing (" + str(wt) + "); no worker started", file=sys.stderr)
+        return
+    extra = (" You are Codex CLI running this ticket headless. First read `.claude/agents/worker.md` in the project folder and follow its rules, EXCEPT: do not create a worktree. "
+             "Your worktree already exists: " + str(wt).replace("\\", "/") + " on branch " + branch_of(base, slug) + " (it is your current folder): work only there, continue the existing work, never start over and never create another worktree or branch. "
+             "The ticket files (rd.md, eval.md, mockup) and `job/` are in the project folder above; write results.md and results.json into the ticket folder there. "
+             "Run the checks (format, lint, tests, build) yourself, fix what fails, commit on the branch, then stop. Never print or store credentials. "
+             "If the sandbox refuses a step, do not work around it: stop and report the exact refusal. "
+             "Never start or summon any agent or subagent (no tester, no reviewer, no nested codex/claude/opencode/agy run): run the eval.md checks yourself in the shell and only re-read your own git diff as a cheap self-review.")
+    feed = Path(base) / "job" / "inbox"
+    feed.mkdir(parents=True, exist_ok=True)
+    pf = feed / (num + "-prompt.txt")
+    pf.write_text(prompt + extra, encoding="utf-8")
+    m = re.search(r"Build ticket \d{3} solo\. Project folder \(work only inside it\): .+?\. Ticket folder path", prompt)
+    cmd = [sys.executable, str(Path(__file__).with_name("wv-codex.py")), str(feed / (num + ".jsonl")), str(pf), "--tag", m.group(0) if m else prompt[:300], "--"] + codex_command(base, wt, model)
+    if os.name == "nt":  # a hidden console the children inherit, as for the other CLIs
+        flags = 0x08000000 | 0x00000200
+    subprocess.Popen(cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
+
+
 def needs_open(base, slug):
     """Open items of the ticket's `## Needs before building` section in rd.md (lines `- [ ] ...`): an account, an env variable, a browser flag, seeded data or a tool
     a check needs. The owner is told before the worker starts; `- [x]` lines are provided/approved. No section, no gate."""
@@ -671,6 +715,9 @@ def launch(root, name, num, slug, dry):
     elif runtime == "gemini":
         launch_gemini(base, num, slug, prompt, env, log, flags, cmodel)
         model = "gemini/" + cmodel
+    elif runtime == "codex":
+        launch_codex(base, num, slug, prompt, env, log, flags, cmodel)
+        model = "codex/" + cmodel
     else:
         subprocess.Popen([opencode, "run", *service_args(opencode), *(["-m", model] if model else []), "--auto", "--agent", "worker", "--title", "Worker for ticket " + num + " " + slug.split("-", 1)[-1].replace("-", " "), prompt],
                          cwd=str(base), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
@@ -837,9 +884,9 @@ def claude_worker_ended_early(root):
     state = ws.read_json(base / "job" / "router-state.json")
     board = ws.board_status(root)
     for e in state.get("dispatched", []) or []:
-        if not isinstance(e, dict) or not str(e.get("model", "")).startswith(("claude/", "gemini/")):
+        if not isinstance(e, dict) or not str(e.get("model", "")).startswith(("claude/", "gemini/", "codex/")):
             continue
-        who = "Gemini" if str(e.get("model", "")).startswith("gemini/") else "Claude"
+        who = {"gemini": "Gemini", "codex": "Codex"}.get(str(e["model"]).split("/")[0], "Claude")
         slug = str(e.get("ticket", "")); num = slug[:3]
         if board.get(num) != "in-progress" or (ws.norm(root), num) in live:
             continue
@@ -868,6 +915,12 @@ def claude_worker_ended_early(root):
                     ev = json.loads(ln)
                     if ev.get("event") == "result" and str((ev.get("result") or {}).get("response") or "").strip():
                         last = str(ev["result"]["response"]).strip()
+                    item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+                    if ev.get("type") == "item.completed" and item.get("type") == "agent_message" and str(item.get("text") or "").strip():
+                        last = str(item["text"]).strip()
+                    if ev.get("type") in ("turn.failed", "error"):  # Codex: a plan limit, a missing sign-in or a crash
+                        err = ev.get("error") if isinstance(ev.get("error"), dict) else ev
+                        last = str(err.get("message") or "").strip() or last
                     if ev.get("type") == "assistant":
                         for b in (ev.get("message") or {}).get("content") or []:
                             if b.get("type") == "text" and b.get("text", "").strip():

@@ -26,7 +26,7 @@ class WorkerWaiting(unittest.TestCase):
         self.log = self.base / "job" / "logs" / "028-worker-run.log"
         self.log.parent.mkdir(parents=True)
         self.ns = {"json": json, "Path": Path, "time": time, "_wv_keep": lambda s, n: s[:n], "_wv_clip": lambda s, n: s[:n]}
-        for name in ("wv_tail_text", "wv_worker_waiting", "wv_claude_worker_agents"):
+        for name in ("wv_tail_text", "wv_newest_run", "wv_worker_waiting", "wv_claude_worker_agents"):
             exec(part(name), self.ns)
 
     def tearDown(self):

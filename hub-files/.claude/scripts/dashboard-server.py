@@ -471,6 +471,11 @@ def wv_worker_waiting(log):
     return tasks if ended else []
 
 
+def wv_newest_run(body):
+    """Where the newest run of a worker log starts, whichever CLI wrote it."""
+    return max(body.rfind(x) for x in ('{"event": "init"', '{"event":"init"', '{"type":"system","subtype":"init"', '{"type":"thread.started"'))
+
+
 def wv_claude_worker_agents(ticket, base, limit=300):
     """The runs of a Claude Code worker (job/logs/<NNN>-worker-run.log, stream-json) as timeline agents named worker."""
     f = Path(base) / "job" / "logs" / (str(ticket) + "-worker-run.log")
@@ -525,7 +530,7 @@ def wv_claude_worker_agents(ticket, base, limit=300):
     if waiting:
         runs[-1]["done"] = False
         runs[-1]["steps"][-1]["text"] = "waiting for: " + ", ".join(waiting)
-    newest = max(body.rfind('{"event": "init"'), body.rfind('{"event":"init"'), body.rfind('{"type":"system","subtype":"init"'))
+    newest = wv_newest_run(body)
     out = []
     for i, r in enumerate(runs):
         steps = r["steps"]
@@ -535,6 +540,91 @@ def wv_claude_worker_agents(ticket, base, limit=300):
         since = int(st.st_mtime * 1000) if r["at"] == newest else min(mapped, int(st.st_mtime * 1000) - 1)
         out.append({"id": r["id"], "agent": "worker", "title": _wv_clip("Worker (Claude " + (r["model"] or "") + ") · ticket " + str(ticket), 90),
                     "since": since, "total": len(steps), "steps": steps[-limit:]})
+    return out
+
+
+def wv_codex_step(item):
+    """One Codex `item` as (tool name, input, output, failed), or None when it is not a tool."""
+    kind = item.get("type")
+    if kind == "command_execution":
+        code = item.get("exit_code")
+        return "Shell", {"command": str(item.get("command") or "")}, str(item.get("aggregated_output") or ""), code not in (None, 0) or item.get("status") in ("failed", "declined")
+    if kind == "file_change":
+        files = [str(c.get("path") or "") for c in item.get("changes") or [] if isinstance(c, dict)]
+        return "Edit", {"file_path": ", ".join(files)}, "", item.get("status") == "failed"
+    if kind == "mcp_tool_call":
+        return "mcp__" + str(item.get("server") or "") + "__" + str(item.get("tool") or ""), item.get("arguments") if isinstance(item.get("arguments"), dict) else {}, "", bool(item.get("error")) or item.get("status") == "failed"
+    if kind == "web_search":
+        return "WebSearch", {"query": str(item.get("query") or "")}, "", False
+    return None
+
+
+def wv_codex_error(ev):
+    """The message of a Codex `error` or `turn.failed` line (a plan limit, a missing sign-in, a crash)."""
+    err = ev.get("error") if isinstance(ev.get("error"), dict) else ev
+    return str(err.get("message") or "Codex stopped with an error")
+
+
+def wv_codex_ended(tail):
+    """True when the relay (wv-codex.py) wrote its end line after the newest start of a run: the worker is over."""
+    return tail.rfind('"wv.codex.end"') > wv_newest_run(tail)
+
+
+def wv_codex_worker_agents(ticket, base, limit=300):
+    """The runs of a Codex worker (job/logs/<NNN>-worker-run.log, `codex exec --json`) as timeline agents named worker. A run starts at its
+    `thread.started` line; the same session started again (an owner message) stays one run."""
+    f = Path(base) / "job" / "logs" / (str(ticket) + "-worker-run.log")
+    if not f.is_file():
+        return []
+    st = f.stat()
+    t = int(st.st_mtime * 1000)
+    body = f.read_text(encoding="utf-8", errors="replace")
+    runs, cur, by_id, pos = [], None, {}, 0
+    for raw in body.split("\n"):
+        at, pos = pos, pos + len(raw) + 1
+        raw = raw.strip()
+        if not raw.startswith("{"):
+            continue
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            continue
+        kind = ev.get("type")
+        if kind == "thread.started":
+            if cur is None or cur["sid"] != ev.get("thread_id"):
+                cur = {"sid": ev.get("thread_id"), "steps": [], "at": at}
+                runs.append(cur)
+            cur["start"], by_id = at, {}
+            continue
+        if cur is None:
+            continue
+        steps = cur["steps"]
+        if kind in ("item.started", "item.updated", "item.completed"):
+            item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+            if item.get("type") == "agent_message":
+                if kind == "item.completed" and str(item.get("text") or "").strip():
+                    steps.append({"t": t, "k": "text", "text": _wv_keep(str(item["text"]), 6000)})
+                continue
+            tool = wv_codex_step(item)
+            if tool is None:
+                continue
+            step = by_id.get(item.get("id"))
+            if step is None:
+                step = {"t": t, "k": "tool", "id": "codex-" + str(len(runs)) + "-" + str(len(steps)), "name": tool[0], "input": tool[1], "status": "running", "out": ""}
+                by_id[item.get("id")] = step
+                steps.append(step)
+            if kind == "item.completed":
+                step["input"], step["out"], step["status"] = tool[1], _wv_keep(tool[2], 6000), "error" if tool[3] else "completed"
+        elif kind == "turn.completed":
+            steps.append({"t": t, "k": "note", "text": "finished"})
+        elif kind in ("turn.failed", "error"):
+            steps.append({"t": t, "k": "note", "text": "stopped: " + _wv_keep(wv_codex_error(ev), 600)})
+    newest = wv_newest_run(body)
+    out = []
+    for i, r in enumerate(runs):
+        mapped = int((st.st_ctime + (st.st_mtime - st.st_ctime) * r["at"] / max(1, len(body))) * 1000)  # no times in the log: see wv_claude_worker_agents
+        since = t if r["start"] == newest else min(mapped, t - 1)
+        out.append({"id": "codex-" + str(i), "agent": "worker", "title": _wv_clip("Worker (Codex) \u00b7 ticket " + str(ticket), 90), "since": since, "total": len(r["steps"]), "steps": r["steps"][-limit:]})
     return out
 
 
@@ -589,7 +679,7 @@ def wv_agy_worker_agents(ticket, base, limit=300):
                 err = info.get("error")
                 step["status"] = "error" if (state == "ERROR" or err) else "completed"
                 step["out"] = _wv_keep(str((err or {}).get("message") if isinstance(err, dict) else (info.get("output") or "")), 6000)
-    newest = max(body.rfind('{"event": "init"'), body.rfind('{"event":"init"'), body.rfind('{"type":"system","subtype":"init"'))
+    newest = wv_newest_run(body)
     out = []
     for i, r in enumerate(runs):
         steps = r["steps"]
@@ -687,6 +777,7 @@ def wv_claude_log_agents(ticket, base_root=None, limit=300):
     try:
         agents += wv_claude_worker_agents(ticket, base, limit)  # wv-claude-worker-steps
         agents += wv_agy_worker_agents(ticket, base, limit)  # wv-agy-worker-steps
+        agents += wv_codex_worker_agents(ticket, base, limit)
     except Exception as e:
         print("[wv] claude worker steps failed: " + str(e), file=sys.stderr)
     return agents
@@ -768,7 +859,7 @@ def wv_agent_roster():
     return {"harness": cfg.get("harness", ""), "agents": rows}
 
 
-WV_ACTIONS = ("wv_project_group", "wv_project_fleet", "wv_settings_layer", "wv_set_planners", "chat_call", "wv_set_workers", "wv_failover_apply", "wv_failover_dismiss", "wv_set_failover", "wv_failover_run", "wv_claude_login", "wv_set_designer", "wv_test_claude", "wv_router_restart", "wv_rotate_viewer", "wv_set_planner", "wv_connect_provider", "wv_disconnect_provider", "wv_test_model", "wv_models_preset", "wv_refresh_models", "wv_set_model", "wv_test_gemini", "wv_gemini_login", "wv_gemini_logout", "wv_claude_fleet", "wv_set_implementer", "wv_pause_all", "wv_fleet_start", "wv_fleet_stop", "wv_deliver", "wv_hours", "wv_review", "wv_end", "wv_retry_ticket", "wv_project_action", "wv_stage")
+WV_ACTIONS = ("wv_project_group", "wv_project_fleet", "wv_settings_layer", "wv_set_planners", "chat_call", "wv_set_workers", "wv_failover_apply", "wv_failover_dismiss", "wv_set_failover", "wv_failover_run", "wv_claude_login", "wv_set_designer", "wv_test_claude", "wv_router_restart", "wv_rotate_viewer", "wv_set_planner", "wv_connect_provider", "wv_disconnect_provider", "wv_test_model", "wv_models_preset", "wv_refresh_models", "wv_set_model", "wv_test_gemini", "wv_gemini_login", "wv_gemini_logout", "wv_test_codex", "wv_codex_login", "wv_codex_logout", "wv_claude_fleet", "wv_set_implementer", "wv_pause_all", "wv_fleet_start", "wv_fleet_stop", "wv_deliver", "wv_hours", "wv_review", "wv_end", "wv_retry_ticket", "wv_project_action", "wv_stage")
 
 
 def wv_retry_ticket(tid):
@@ -1821,7 +1912,7 @@ def wv_role_runtime(cfg, role):
     """claude or opencode: the runtime a role runs on (planner and designer default to Claude, every other role to OpenCode)."""
     v = (cfg.get("models") or {}).get(role)
     r = (v.get("runtime") if isinstance(v, dict) else "") or ("claude" if role in ("planner", "designer") else "opencode")
-    return r if r in ("claude", "gemini") else "opencode"
+    return r if r in ("claude", "gemini", "codex") else "opencode"
 
 
 def wv_claude_agent_paths(role):
@@ -1933,7 +2024,7 @@ def wv_claude_extra(cfg, roles):
         if r["runtime"] == "claude" and not r.get("claude"):
             r["claude"] = "sonnet"
     dicts = [k for k, v in models.items() if isinstance(v, dict)]
-    return {**wv_gemini_rows(cfg, roles), "claudeModels": WV_CLAUDE_MODELS, "claudeInfo": wv_claude_hint(),
+    return {**wv_gemini_rows(cfg, roles), **wv_codex_rows(cfg, roles), "claudeModels": WV_CLAUDE_MODELS, "claudeInfo": wv_claude_hint(),
             "claudeAll": bool(dicts) and all(wv_role_runtime(cfg, k) == "claude" for k in dicts),
             "claudeBackup": (_WV_BASE_ROOT / "job" / "claude-fleet-backup.json").exists()}
 
@@ -2047,6 +2138,128 @@ def wv_gemini_rows(cfg, roles):
         if r["role"] == "worker":
             r["gemini"] = (((cfg.get("models") or {}).get("worker") or {}).get("gemini") or {}).get("model") or WV_GEMINI_MODELS[0]
     return {"geminiModels": WV_GEMINI_MODELS, "geminiInfo": wv_gemini_hint()}
+
+
+# wv-codex-runtime: "codex (your ChatGPT plan)" is a provider for the worker, next to Claude, Gemini and OpenCode. A worker set to Codex has
+# models.worker.runtime = "codex" and models.worker.codex.model; wv-dispatch.py starts `codex exec` in the ticket's worktree, inside Codex's own
+# sandbox. The model "default" is whatever Codex picks for the account: the names change often, so no list of them is kept here.
+WV_CODEX_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+WV_CODEX_ROLES = ("worker",)
+_wv_codex_hint_cache = [0.0, {}]
+
+
+def wv_codex_home():
+    return Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+
+
+def wv_codex_models(extra=()):
+    """"default", then the models Codex itself lists for this account (it caches them in its own folder), then the ones already chosen."""
+    out = ["default"]
+    try:
+        rows = json.loads((wv_codex_home() / "models_cache.json").read_text(encoding="utf-8")).get("models") or []
+    except (OSError, ValueError, AttributeError):
+        rows = []
+    names = [r.get("slug") for r in rows if isinstance(r, dict) and r.get("visibility", "list") == "list"]
+    for m in names + list(extra):
+        if isinstance(m, str) and WV_CODEX_ID_RE.fullmatch(m) and m not in out:
+            out.append(m)
+    return out
+
+
+def wv_codex_run(args, timeout=30, text=None):
+    """Runs codex from the home folder; returns (exit code, stdout, stderr). Never raises."""
+    import shutil as _sh
+    exe = _sh.which("codex")
+    if not exe:
+        return 127, "", "Codex CLI is not installed"
+    try:
+        r = subprocess.run([exe] + list(args), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=str(Path.home()), creationflags=WV_NOWIN,
+                           **({"input": text} if text is not None else {"stdin": subprocess.DEVNULL}))
+        return r.returncode, r.stdout or "", r.stderr or ""
+    except subprocess.TimeoutExpired:
+        return 124, "", "No answer within %d seconds" % timeout
+    except OSError as ex:
+        return 126, "", str(ex)[:200]
+
+
+def wv_codex_hint():
+    """Installed, signed in, and how (`codex login status` spends no tokens). Its text can hold a part of an API key, so only the method leaves
+    this function. Cached for a minute; never raises."""
+    if time.time() - _wv_codex_hint_cache[0] < 60 and _wv_codex_hint_cache[1]:
+        return _wv_codex_hint_cache[1]
+    code, out, err = wv_codex_run(["login", "status"])
+    said = (out + err).lower()
+    h = {"installed": code != 127, "loggedIn": code == 0, "method": "" if code else "api key" if "api key" in said else "chatgpt" if "chatgpt" in said else "other"}
+    _wv_codex_hint_cache[0], _wv_codex_hint_cache[1] = time.time(), h
+    return h
+
+
+def wv_codex_login(switch=False):
+    """Opens `codex login` in a console window of its own; Codex opens the browser itself."""
+    import shutil as _sh
+    if not _sh.which("codex"):
+        return 400, {"error": "Codex CLI is not installed: run npm install -g @openai/codex, then come back."}
+    if os.name != "nt":
+        return 400, {"error": "Run codex login in a terminal."}
+    if switch:
+        wv_codex_run(["logout"])
+    try:
+        subprocess.Popen(["cmd.exe", "/k", "codex", "login"], cwd=str(Path.home()), creationflags=0x00000010)  # CREATE_NEW_CONSOLE
+    except OSError as ex:
+        return 500, {"ok": False, "error": "Could not open Codex: " + str(ex)[:200]}
+    _wv_codex_hint_cache[0] = 0.0
+    return 200, {"ok": True, "note": "Finish signing in with ChatGPT in your browser, then come back: this page updates by itself."}
+
+
+def wv_codex_logout():
+    code, _out, err = wv_codex_run(["logout"])
+    _wv_codex_hint_cache[0] = 0.0
+    return (200, {"ok": True, "note": "Codex is signed out on this computer."}) if code == 0 else (500, {"error": "Codex could not sign out: " + (err.strip() or "exit code " + str(code))[:200]})
+
+
+def wv_set_codex(role, model):
+    if role not in WV_CODEX_ROLES or not WV_CODEX_ID_RE.fullmatch(str(model)):
+        return 400, {"error": "Codex runs only: " + ", ".join(WV_CODEX_ROLES) + ". Give a Codex model, or default."}
+    path = wv_config_path()
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    entry = cfg.setdefault("models", {}).setdefault(role, {})
+    entry["runtime"] = "codex"
+    entry.setdefault("codex", {})["model"] = model
+    wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    return 200, {"ok": True, "role": role, "model": model, "runtime": "codex", "changed": ["specs/worker-fleet.config.json"], "note": "Applies from the next agent start."}
+
+
+def wv_test_codex(model):
+    """One tiny read-only prompt; the answer or Codex's own error message."""
+    if not WV_CODEX_ID_RE.fullmatch(str(model)):
+        return 400, {"error": "Choose a Codex model, or default."}
+    args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"] + (["-m", model] if model != "default" else []) + ["-"]
+    code, out, err = wv_codex_run(args, 120, "reply with the single word ok")
+    said, bad = "", ""
+    for ln in out.splitlines():
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+        if item.get("type") == "agent_message":
+            said = str(item.get("text") or "").strip() or said
+        if ev.get("type") in ("turn.failed", "error"):
+            bad = wv_codex_error(ev)
+    return 200, {"ok": code == 0 and bool(said), "model": model, "detail": ((said if code == 0 else "") or bad or err.strip() or "No output")[:300]}
+
+
+def wv_codex_rows(cfg, roles):
+    """Adds the Codex model to the rows of the roles that can run on it (in place)."""
+    chosen = []
+    for r in roles:
+        if r["role"] in WV_CODEX_ROLES:
+            v = (cfg.get("models") or {}).get(r["role"])
+            r["codex"] = ((v if isinstance(v, dict) else {}).get("codex") or {}).get("model") or "default"
+            chosen.append(r["codex"])
+    return {"codexModels": wv_codex_models(chosen), "codexInfo": wv_codex_hint(), "codexRoles": list(WV_CODEX_ROLES)}
 
 
 def wv_set_model(role, model, reload=True):
@@ -3291,7 +3504,8 @@ def wv_worker_root(project):
 
 
 def wv_worker_say(tid, req):
-    """Owner message to a running Claude worker: appended to job/inbox/NNN.jsonl, which wv-feed.py relays into the worker's stdin."""
+    """Owner message to a running Claude or Codex worker: appended to job/inbox/NNN.jsonl. wv-feed.py relays it into a Claude worker's stdin at once;
+    wv-codex.py hands it to a Codex worker when its turn ends."""
     root = wv_worker_root(str(req.get("project") or ""))
     text = str(req.get("text") or "").strip()
     if root is None:
@@ -3300,16 +3514,20 @@ def wv_worker_say(tid, req):
         return 400, {"error": "Write a message of up to 8000 characters."}
     inbox = Path(root) / "job" / "inbox"
     if not (inbox / (tid + "-prompt.txt")).exists():
-        return 409, {"error": "This worker was started before live messages existed, or it is not a Claude worker. Stop and resume it to be able to message it."}
+        return 409, {"error": "This worker was started before live messages existed, or it runs on a CLI that takes no messages. Stop and resume it to be able to message it."}
     if (Path(root) / "job" / "logs" / (tid + "-worker-run.log")).exists() and '"type":"result"' in wv_tail_text(Path(root) / "job" / "logs" / (tid + "-worker-run.log"), 4000):
         if wv_worker_waiting(Path(root) / "job" / "logs" / (tid + "-worker-run.log")):
             return 409, {"error": "The worker is waiting for a background command and cannot read messages until it ends. It goes on by itself."}
         return 409, {"error": "The worker already finished. Resume the ticket to continue it."}
+    tail = wv_tail_text(Path(root) / "job" / "logs" / (tid + "-worker-run.log"), 400_000)
+    if wv_codex_ended(tail):
+        return 409, {"error": "The worker already finished. Resume the ticket to continue it."}
+    codex = tail.rfind('"thread.started"') >= 0 and wv_newest_run(tail) == tail.rfind('{"type":"thread.started"')
     import uuid as _uuid
     mid = _uuid.uuid4().hex[:10]
     with open(inbox / (tid + ".jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({"id": mid, "text": text, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False) + "\n")
-    return 200, {"ok": True, "id": mid}
+    return 200, {"ok": True, "id": mid, "note": "Sent. A Codex worker reads it when its current turn ends." if codex else "Sent. The worker reads it at its next step."}
 
 
 def wv_worker_discard(tid, req):
@@ -3381,6 +3599,13 @@ def wv_agent_history(root, tid, live_run=False):
                             turns += 1
                         elif c.get("type") == "text" and c.get("text", "").strip() and not outcome:
                             pass
+                elif m.get("type") == "item.completed" and isinstance(m.get("item"), dict):  # Codex
+                    if m["item"].get("type") == "agent_message":
+                        outcome = str(m["item"].get("text") or "")[:200] or outcome
+                    elif wv_codex_step(m["item"]):
+                        turns += 1
+                elif m.get("type") in ("turn.failed", "error"):
+                    outcome = wv_codex_error(m)[:200]
             elif ln and not outcome:
                 outcome = ln[:200]
         lines = [l for l in tail.splitlines() if l.strip()][-12:]
@@ -3391,7 +3616,7 @@ def wv_agent_history(root, tid, live_run=False):
 
 
 def wv_worker_activity(tid, project):
-    """What a Claude worker is doing, from its stream-json log: tools, MCP servers, subagents, background shells, recent events, messages."""
+    """What a Claude or Codex worker is doing, from its JSON log: tools, MCP servers, subagents, background shells, recent events, messages."""
     root = wv_worker_root(project)
     if root is None:
         return 404, {"error": "Unknown project."}
@@ -3415,6 +3640,21 @@ def wv_worker_activity(tid, project):
         if t == "system" and m.get("subtype") == "init":
             mcp_status = [{"name": x.get("name"), "status": x.get("status")} for x in (m.get("mcp_servers") or [])]
             model = m.get("model") or model
+        elif t == "thread.started":
+            done, model = False, "codex"
+        elif t == "wv.codex.end":
+            done = True
+        elif t in ("turn.failed", "error"):
+            events.append({"kind": "result", "text": wv_codex_error(m)[:300]})
+        elif t == "item.completed" and isinstance(m.get("item"), dict):
+            step = wv_codex_step(m["item"])
+            if step:
+                tools[step[0]] = tools.get(step[0], 0) + 1
+                if step[0].startswith("mcp__"):
+                    mcp[str(m["item"].get("server"))] = mcp.get(str(m["item"].get("server")), 0) + 1
+                events.append({"kind": "tool", "name": step[0], "text": str(next(iter(step[1].values()), ""))[:200]})
+            elif m["item"].get("type") == "agent_message" and str(m["item"].get("text") or "").strip():
+                events.append({"kind": "text", "text": str(m["item"]["text"]).strip()[:400]})
         elif t == "result":
             done = True
             cost = m.get("total_cost_usd", cost)
@@ -3792,6 +4032,8 @@ def wv_run_action(action, req, tid):
     if action == "wv_set_model":
         if str(req.get("runtime", "")) == "gemini":
             return wv_set_gemini(req.get("role"), req.get("model"))
+        if str(req.get("runtime", "")) == "codex":
+            return wv_set_codex(req.get("role"), req.get("model"))
         if str(req.get("runtime", "")) == "claude":
             return wv_set_claude(req.get("role"), req.get("model"))
         return wv_set_model(req.get("role"), req.get("model"))
@@ -3801,6 +4043,12 @@ def wv_run_action(action, req, tid):
         return wv_gemini_logout()
     if action == "wv_test_gemini":
         return wv_test_gemini(str(req.get("model") or ""))
+    if action == "wv_codex_login":
+        return wv_codex_login(bool(req.get("switch")))
+    if action == "wv_codex_logout":
+        return wv_codex_logout()
+    if action == "wv_test_codex":
+        return wv_test_codex(str(req.get("model") or ""))
     if action == "wv_claude_fleet":
         return wv_claude_fleet(bool(req.get("on")), str(req.get("model") or "sonnet"))
     if action == "wv_set_implementer":
@@ -3913,7 +4161,8 @@ def wv_settings_view(scope="project", project="", ticket=""):
         "projects": [p["name"] for p in wv_settings_projects()], "tickets": tickets,
         "roles": [{"name": r, "globalOnly": r in w.GLOBAL_ONLY_ROLES} for r in names],
         "efforts": list(w.EFFORTS),
-        "modelOptions": {"opencode": wv_model_list(), "claude": WV_CLAUDE_MODELS, "gemini": WV_GEMINI_MODELS},
+        "modelOptions": {"opencode": wv_model_list(), "claude": WV_CLAUDE_MODELS, "gemini": WV_GEMINI_MODELS,
+                         "codex": wv_codex_models([((models.get("worker") or {}).get("codex") or {}).get("model")])},
         "layer": {"enabled": scope == "global" or (bool(layer) and layer.get("enabled", True) is not False), "exists": bool(layer), "models": layer.get("models") or {}},
         "effective": models, "sources": {k: v for k, v in res["sources"].items() if k.startswith("models.")},
         "note": "A change applies from the next agent start, never mid-run.",
@@ -3974,10 +4223,10 @@ def wv_agent_used():
         if not isinstance(spec, dict):
             continue
         runtime = (spec.get("runtime") or harness) if role in ("worker", "planner", "designer") else harness
-        node = spec.get("claude") if runtime == "claude" else spec.get("opencode")
+        node = spec.get(runtime if runtime in ("claude", "gemini", "codex") else "opencode")
         model = (node or {}).get("model") or ((spec.get("opencode") or {}).get("model")) or ((spec.get("claude") or {}).get("model")) or ""
-        key = "models.%s.%s.model" % (role, "claude" if runtime == "claude" else "opencode")
-        roles[role] = {"model": ("Claude " + model) if runtime == "claude" and model else model, "runtime": runtime, "source": res["sources"].get(key, "")}
+        key = "models.%s.%s.model" % (role, runtime if runtime in ("claude", "gemini", "codex") else "opencode")
+        roles[role] = {"model": (runtime.capitalize() + " " + model) if runtime in ("claude", "codex") and model else model, "runtime": runtime, "source": res["sources"].get(key, "")}
     workers = {}
     for p in wv_settings_projects():
         st = w.read_json(Path(p["root"]) / "job" / "router-state.json")
@@ -3990,8 +4239,8 @@ def wv_agent_used():
             if not model:
                 r2 = w.load(hub, p["name"], p["root"], num)
                 runtime = str(w.get(r2, "models.worker.runtime") or "opencode")
-                model = w.get(r2, "models.worker.opencode.model") or "" if runtime != "claude" else "claude/" + str(w.get(r2, "models.worker.claude.model") or "sonnet")
-            workers[p["name"] + "/" + num] = {"model": model, "runtime": runtime or ("claude" if str(model).startswith("claude/") else "opencode"), "phase": e.get("lastPhase") or ""}
+                model = w.get(r2, "models.worker.opencode.model") or "" if runtime not in ("claude", "gemini", "codex") else runtime + "/" + str(w.get(r2, "models.worker." + runtime + ".model") or {"claude": "sonnet", "codex": "default"}.get(runtime, ""))
+            workers[p["name"] + "/" + num] = {"model": model, "runtime": runtime or next((x for x in ("claude", "gemini", "codex") if str(model).startswith(x + "/")), "opencode"), "phase": e.get("lastPhase") or ""}
     return {"workers": workers, "roles": roles}
 
 
@@ -8169,7 +8418,9 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                 return
             elif action in WV_ACTIONS:
                 try:
-                    if action == "wv_claude_login" and not self._is_local():
+                    if action in ("wv_codex_login", "wv_codex_logout") and not self._is_local():
+                        code, payload = 403, {"error": "Signing in to or out of Codex happens on the computer itself. Do it from that computer."}
+                    elif action == "wv_claude_login" and not self._is_local():
                         code, payload = 403, {"error": "Switching the Claude account opens a browser on the computer itself. Do it from that computer."}
                     else:
                         if action == "chat_call":

@@ -181,10 +181,10 @@ def clean_models(models, scope):
         r = {}
         for k, v in spec.items():
             if k == "runtime":
-                if role not in ("worker", "planner") or v not in ("", "claude", "opencode", "gemini") or (v == "gemini" and role != "worker"):
-                    raise ValueError("Only the worker and the planner have a runtime: claude or opencode, and gemini for the worker.")
+                if role not in ("worker", "planner") or v not in ("", "claude", "opencode", "gemini", "codex") or (v in ("gemini", "codex") and role != "worker"):
+                    raise ValueError("Only the worker and the planner have a runtime: claude or opencode, and gemini or codex for the worker.")
                 r[k] = v or None
-            elif k in ("opencode", "claude", "gemini") and isinstance(v, dict):
+            elif k in ("opencode", "claude", "gemini", "codex") and isinstance(v, dict):
                 sub = {}
                 for kk, vv in v.items():
                     vv = (vv or "").strip() if isinstance(vv, str) or vv is None else vv

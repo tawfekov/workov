@@ -14986,9 +14986,11 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           /* wv-claude-runtime */
           var clList = d.claudeModels || ['sonnet', 'opus', 'haiku'],
             clInfo = d.claudeInfo || {};
-          usable = ['claude', 'gemini'].concat(usable);
+          usable = ['claude', 'gemini', 'codex'].concat(usable);
           /* wv-gemini-runtime */
           var gmList = d.geminiModels || ['gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low'];
+          var cxList = d.codexModels || ['default'],
+            cxRoles = d.codexRoles || ['worker'];
 
           var intro = el('p', 'pvp-note');
           intro.append(
@@ -15142,6 +15144,73 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             body.append(card);
           })();
 
+          /* wv-codex-runtime: Codex CLI (your ChatGPT plan): status and its actions */
+          (function () {
+            var ci = d.codexInfo || {};
+            var card = el('div', 'pvp-codex');
+            card.style.cssText = 'margin:var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:8px';
+            var line = el(
+              'p',
+              'pvp-note' + (ci.loggedIn ? '' : ' pvp-claude-warn'),
+              !ci.installed
+                ? 'ChatGPT (Codex CLI) is not installed on this computer. Install it with: npm install -g @openai/codex'
+                : ci.loggedIn
+                  ? 'ChatGPT (Codex CLI): signed in' +
+                    (ci.method === 'api key' ? ' with an API key' : ci.method === 'chatgpt' ? ' with your ChatGPT account' : '') +
+                    '. Agents set to Codex run on ' + (ci.method === 'api key' ? 'that key.' : 'this plan.')
+                  : 'ChatGPT (Codex CLI): not signed in. Connect your ChatGPT account to use it.',
+            );
+            line.id = 'pvp-codex-state';
+            line.style.margin = '0 0 var(--s2)';
+            card.append(line);
+            var row = el('div', 'pvp-row');
+            function btn(label, id, fn) {
+              var b = el('button', 'btn btn-sm', label);
+              b.type = 'button';
+              b.id = id;
+              b.onclick = async function () {
+                b.disabled = true;
+                await fn();
+                b.disabled = false;
+              };
+              row.append(b);
+              return b;
+            }
+            async function go(payload) {
+              var x = await wvPost(payload);
+              toast(x.ok ? x.j.note || 'Done' : x.j.error || 'Codex did not answer', !x.ok);
+              if (!x.ok) return;
+              if (payload.action === 'wv_codex_logout') return load();
+              var n = 0,
+                t = setInterval(function () {
+                  n += 1;
+                  load();
+                  if (n >= 30 || (document.getElementById('pvp-codex-state') || line).textContent.indexOf('not signed in') < 0) clearInterval(t);
+                }, 8000);
+            }
+            if (!ci.installed) {
+              btn('How to install', 'pvp-codex-install', async function () {
+                window.open('https://learn.chatgpt.com/docs/codex/cli', '_blank', 'noopener');
+              });
+            } else if (!ci.loggedIn) {
+              btn('Connect to ChatGPT', 'pvp-codex-login', function () {
+                return go({ action: 'wv_codex_login' });
+              }).classList.add('btn-primary');
+            } else {
+              btn('Switch account', 'pvp-codex-switch', function () {
+                return go({ action: 'wv_codex_login', switch: true });
+              });
+              btn('Log out', 'pvp-codex-logout', function () {
+                return go({ action: 'wv_codex_logout' });
+              });
+            }
+            btn('Refresh', 'pvp-codex-refresh', async function () {
+              load();
+            });
+            card.append(row);
+            body.append(card);
+          })();
+
 
           var cnt = {};
           d.roles
@@ -15149,7 +15218,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               return r.role !== 'planner';
             })
             .forEach(function (r) {
-              var p = r.runtime === 'claude' || r.runtime === 'gemini' ? r.runtime : provOf(r.model);
+              var p = ['claude', 'gemini', 'codex'].indexOf(r.runtime) >= 0 ? r.runtime : provOf(r.model);
               cnt[p] = (cnt[p] || 0) + 1;
             });
           var parts = Object.keys(cnt)
@@ -15221,9 +15290,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               nm.append(el('small', 'pvp-sub-hint', 'runs on Claude when its parent (worker/router) runs on Claude'));
             td0.append(nm);
             var isCl = r.runtime === 'claude',
-              isGm = r.runtime === 'gemini';
-            var cur = isGm ? r.gemini : isCl ? r.claude : r.model,
-              curProv = isGm ? 'gemini' : isCl ? 'claude' : provOf(cur);
+              isGm = r.runtime === 'gemini',
+              isCx = r.runtime === 'codex';
+            var cur = isCx ? r.codex : isGm ? r.gemini : isCl ? r.claude : r.model,
+              curProv = isCx ? 'codex' : isGm ? 'gemini' : isCl ? 'claude' : provOf(cur);
             var ps = el('select');
             ps.setAttribute('aria-label', 'Provider of ' + r.role);
             var provs = usable.slice();
@@ -15231,12 +15301,16 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               provs = provs.filter(function (p) {
                 return p !== 'gemini';
               });
+            if (cxRoles.indexOf(r.role) < 0)
+              provs = provs.filter(function (p) {
+                return p !== 'codex';
+              });
             if (provs.indexOf(curProv) < 0) provs.unshift(curProv);
             provs.forEach(function (p) {
               var o = el(
                 'option',
                 '',
-                p === 'claude' ? 'claude (your plan)' : p === 'gemini' ? 'gemini (Antigravity, your Google plan)' : p + (connected.indexOf(p) < 0 ? '  (not connected)' : ''),
+                p === 'claude' ? 'claude (your plan)' : p === 'gemini' ? 'gemini (Antigravity, your Google plan)' : p === 'codex' ? 'codex (your ChatGPT plan)' : p + (connected.indexOf(p) < 0 ? '  (not connected)' : ''),
               );
               o.value = p;
               ps.append(o);
@@ -15246,6 +15320,17 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             ms.setAttribute('aria-label', 'Model of ' + r.role);
             function fill() {
               ms.textContent = '';
+              if (ps.value === 'codex') {
+                var xl = cxList.slice();
+                if (curProv === 'codex' && xl.indexOf(cur) < 0) xl.push(cur);
+                xl.forEach(function (m) {
+                  var ox = el('option', '', m === 'default' ? 'Codex default (it picks the model)' : m);
+                  ox.value = m;
+                  ms.append(ox);
+                });
+                ms.value = curProv === 'codex' ? cur : xl[0];
+                return;
+              }
               if (ps.value === 'gemini') {
                 var gl = gmList.slice();
                 if (curProv === 'gemini' && gl.indexOf(cur) < 0) gl.unshift(cur);
@@ -15299,8 +15384,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               if (!ms.value) return;
               ap.disabled = true;
               var x = await wvPost(
-                ps.value === 'gemini'
-                  ? { action: 'wv_set_model', role: r.role, model: ms.value, runtime: 'gemini' }
+                ps.value === 'gemini' || ps.value === 'codex'
+                  ? { action: 'wv_set_model', role: r.role, model: ms.value, runtime: ps.value }
                   : ps.value === 'claude'
                   ? { action: 'wv_set_model', role: r.role, model: ms.value, runtime: 'claude' }
                   : { action: 'wv_set_model', role: r.role, model: ms.value },
@@ -15325,8 +15410,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
               ts.disabled = true;
               ts.textContent = 'Testing…';
               var x = await wvPost(
-                ps.value === 'gemini'
-                  ? { action: 'wv_test_gemini', model: ms.value }
+                ps.value === 'gemini' || ps.value === 'codex'
+                  ? { action: 'wv_test_' + ps.value, model: ms.value }
                   : ps.value === 'claude'
                   ? { action: 'wv_test_claude', model: ms.value }
                   : { action: 'wv_test_model', model: ms.value },
@@ -15611,8 +15696,8 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           rows.forEach(function (r) {
             var tr = tb.insertRow();
             var rt = r.runtime || state.harness || 'claude';
-            var prov = rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : String(r.model || '').split('/')[0] || rt;
-            var mod = rt === 'claude' ? 'Claude ' + (r.claude || '') : rt === 'gemini' ? r.gemini || '' : String(r.model || '').slice(String(r.model || '').split('/')[0].length + 1);
+            var prov = rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : rt === 'codex' ? 'Codex' : String(r.model || '').split('/')[0] || rt;
+            var mod = rt === 'claude' ? 'Claude ' + (r.claude || '') : rt === 'gemini' ? r.gemini || '' : rt === 'codex' ? r.codex || '' : String(r.model || '').slice(String(r.model || '').split('/')[0].length + 1);
             var name = String(r.role || '');
             tr.insertCell().textContent = name.charAt(0).toUpperCase() + name.slice(1);
             tr.insertCell().textContent = prov;
@@ -17717,7 +17802,7 @@ window.wvMarkdown = function (text, into) {
       var off = el('p', 'This ' + st.scope + ' follows the models above it. Switch custom models on to change them here.', 'empty');
       box.append(hint, tableWrap, off);
       var table = el('table', null, 'grid'), head = el('tr');
-      ['Agent', 'Runs with now', 'OpenCode model', 'Claude model', 'Effort', 'Gemini model (worker)'].forEach(function (t) { head.append(el('th', t)); }); table.append(head);
+      ['Agent', 'Runs with now', 'OpenCode model', 'Claude model', 'Effort', 'Gemini model (worker)', 'Codex model (worker)'].forEach(function (t) { head.append(el('th', t)); }); table.append(head);
       var inputs = [];
       d.roles.forEach(function (r) {
         var tr = el('tr'), locked = r.globalOnly && !isGlobal;
@@ -17726,8 +17811,8 @@ window.wvMarkdown = function (text, into) {
         var eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner';
         var rt = hasRt ? get(eff, ['runtime']) || (r.name === 'planner' ? 'claude' : 'opencode') : null;
         var ocm = get(eff, ['opencode', 'model']), clm = get(eff, ['claude', 'model']);
-        var effTd = el('td'), effTxt = el('span', rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default')), 'mono'); effTd.append(effTxt);
-        var key = rt === 'gemini' ? 'models.' + r.name + '.gemini.model' : rt === 'claude' ? 'models.' + r.name + '.claude.model' : 'models.' + r.name + '.opencode.model';
+        var effTd = el('td'), effTxt = el('span', rt === 'codex' ? 'Codex ' + (get(eff, ['codex', 'model']) || 'default') : rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default')), 'mono'); effTd.append(effTxt);
+        var key = rt === 'gemini' || rt === 'codex' ? 'models.' + r.name + '.' + rt + '.model' : rt === 'claude' ? 'models.' + r.name + '.claude.model' : 'models.' + r.name + '.opencode.model';
         var src = d.sources[key] || d.sources['models.' + r.name + '.claude.model']; if (src) effTd.append(el('span', src, 'src'));
         tr.append(nameTd, effTd);
         function field(path, kind, ph) {
@@ -17746,10 +17831,11 @@ window.wvMarkdown = function (text, into) {
         }
         field(['opencode', 'model'], 'text', get(eff, ['opencode', 'model']) || 'provider/model'); field(['claude', 'model'], 'text', get(eff, ['claude', 'model']) || 'sonnet'); field(['claude', 'effort'], 'effort');
         if (r.name === 'worker') field(['gemini', 'model'], 'text', get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high'); else tr.append(el('td'));
+        if (r.name === 'worker') field(['codex', 'model'], 'text', get(eff, ['codex', 'model']) || 'default'); else tr.append(el('td'));
         table.append(tr);
         if (hasRt) {
           var tr2 = el('tr', null, 'sub'), sel = el('select'), cr = get(d.layer.models[r.name] || {}, ['runtime']) || '';
-          [['', 'inherit'], ['opencode', 'OpenCode'], ['claude', 'Claude']].concat(r.name === 'worker' ? [['gemini', 'Gemini']] : []).forEach(function (p) { var o = el('option', p[1]); o.value = p[0]; sel.append(o); }); sel.value = cr; sel.setAttribute('aria-label', r.name + ' runtime');
+          [['', 'inherit'], ['opencode', 'OpenCode'], ['claude', 'Claude']].concat(r.name === 'worker' ? [['gemini', 'Gemini'], ['codex', 'Codex (ChatGPT)']] : []).forEach(function (p) { var o = el('option', p[1]); o.value = p[0]; sel.append(o); }); sel.value = cr; sel.setAttribute('aria-label', r.name + ' runtime');
           var td0 = el('td', r.name + ' runtime'), td1 = el('td'); td0.style.fontWeight = '400'; td1.append(sel); tr2.append(td0, td1); table.append(tr2); inputs.push({ role: r.name, path: ['runtime'], inp: sel, initial: cr });
         }
       });
@@ -17953,7 +18039,7 @@ window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.w
     sending = true; if (btn) { btn.disabled = true; btn.classList.add('busy'); }
     try {
       var r = await post({ action: 'wv_worker_say', ticket: c.ticket, project: c.project, text: text });
-      if (!r.ok) toast(r.d.error || 'Could not send (HTTP ' + r.status + ')', 'bad'); else { drafted = ''; toast('Sent. The worker reads it at its next step.'); }
+      if (!r.ok) toast(r.d.error || 'Could not send (HTTP ' + r.status + ')', 'bad'); else { drafted = ''; toast(r.d.note || 'Sent. The worker reads it at its next step.'); }
     } catch (e) { toast('Could not send: ' + e.message, 'bad'); }
     sending = false; if (btn) { btn.disabled = false; btn.classList.remove('busy'); } await load();
   }
@@ -17994,7 +18080,7 @@ window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.w
     var d = state.data;
     if (!d) { box.innerHTML = '<div class="wvl">' + (state.err ? '<div class="wvl-err">' + esc(state.err) + '</div>' : skel()) + '</div>'; return; }
     var live = d.live, last = (d.events || []).filter(function (e) { return e.kind === 'tool'; }).slice(-1)[0];
-    var nowTitle = live && d.waiting && d.waiting.length ? 'Worker is waiting for: ' + d.waiting.join(', ') : live ? 'Worker is running' : d.done ? 'Worker finished' : 'No live Claude worker';
+    var nowTitle = live && d.waiting && d.waiting.length ? 'Worker is waiting for: ' + d.waiting.join(', ') : live ? 'Worker is running' : d.done ? 'Worker finished' : 'No live worker';
     var html = '<div class="wvl">';
     html += '<div class="wvl-blk"><h3>' + ic('hist') + 'Previous agents<span class="sub">' + (d.history || []).length + ' runs</span></h3>' + histHtml(d) + '</div>';
     html += '<div class="wvl-blk"><h3><span class="lamp ' + (live ? 'run lit' : 'off') + '" aria-hidden="true"></span>' + esc(nowTitle) + '</h3><div class="wvl-now' + (live ? ' live' : '') + '">';
@@ -20501,8 +20587,8 @@ html.bo-lock{overflow:hidden}
         var locked = r.globalOnly && !isGlobal, eff = d.effective[r.name] || {}, hasRt = r.name === 'worker' || r.name === 'planner';
         var rt = hasRt ? get(eff, ['runtime']) || (r.name === 'planner' ? 'claude' : 'opencode') : null;
         var ocm = get(eff, ['opencode', 'model']), clm = get(eff, ['claude', 'model']);
-        var nowTxt = rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default'));
-        var key = rt === 'gemini' ? 'models.' + r.name + '.gemini.model' : rt === 'claude' ? 'models.' + r.name + '.claude.model' : 'models.' + r.name + '.opencode.model';
+        var nowTxt = rt === 'codex' ? 'Codex ' + (get(eff, ['codex', 'model']) || 'default') : rt === 'gemini' ? 'Gemini ' + (get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high') : rt === 'claude' ? 'Claude ' + (clm || 'sonnet') : (ocm || (clm ? 'Claude ' + clm : 'default'));
+        var key = rt === 'gemini' || rt === 'codex' ? 'models.' + r.name + '.' + rt + '.model' : rt === 'claude' ? 'models.' + r.name + '.claude.model' : 'models.' + r.name + '.opencode.model';
         var src = d.sources[key] || d.sources['models.' + r.name + '.claude.model'];
         var row = el('section', 'z-md-role' + (locked ? ' is-locked' : '')); row.setAttribute('aria-label', r.name);
         var hd = el('div', 'z-md-rh'); var nm = el('h3', '', r.name); hd.append(nm);
@@ -20520,14 +20606,15 @@ html.bo-lock{overflow:hidden}
         }
         function modelOpts(list, withGroup) { return (list || []).map(function (m) { var i = String(m).indexOf('/'); return withGroup && i > 0 ? { value: m, label: m.slice(i + 1), group: m.slice(0, i), badge: m.slice(0, i), sub: '' } : { value: m, label: m }; }); }
         if (hasRt) {
-          var rtOpts = [{ value: 'opencode', label: 'OpenCode' }, { value: 'claude', label: 'Claude' }].concat(r.name === 'worker' ? [{ value: 'gemini', label: 'Gemini' }] : []);
-          addField(['runtime'], 'Runtime', 'enum', rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : 'OpenCode', rtOpts);
+          var rtOpts = [{ value: 'opencode', label: 'OpenCode' }, { value: 'claude', label: 'Claude' }].concat(r.name === 'worker' ? [{ value: 'gemini', label: 'Gemini' }, { value: 'codex', label: 'Codex (ChatGPT)' }] : []);
+          addField(['runtime'], 'Runtime', 'enum', rt === 'claude' ? 'Claude' : rt === 'gemini' ? 'Gemini' : rt === 'codex' ? 'Codex (ChatGPT)' : 'OpenCode', rtOpts);
         }
         var mo = d.modelOptions || {};
         addField(['opencode', 'model'], 'OpenCode model', 'model', get(eff, ['opencode', 'model']) || 'provider/model', modelOpts(mo.opencode, true));
         addField(['claude', 'model'], 'Claude model', 'model', get(eff, ['claude', 'model']) || 'sonnet', modelOpts(mo.claude, false));
         addField(['claude', 'effort'], 'Effort', 'enum', '', (d.efforts || []).map(function (v) { return { value: v, label: v }; }));
         if (r.name === 'worker') addField(['gemini', 'model'], 'Gemini model', 'model', get(eff, ['gemini', 'model']) || 'gemini-3.8-flash-high', modelOpts(mo.gemini, false));
+        if (r.name === 'worker') addField(['codex', 'model'], 'Codex model', 'model', get(eff, ['codex', 'model']) || 'default', modelOpts(mo.codex, false));
         list.append(row);
       });
       // a model of a provider is told apart by its logo or initial; Claude and Gemini names have none
