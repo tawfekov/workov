@@ -2316,7 +2316,7 @@ def _git(repo: Path, *args):
 
 
 def check_router_install(ctx: Ctx):
-    """Only opt-in installations can create Codex project permissions."""
+    """Keep the host license separate and make Codex project permissions opt-in."""
     if (REPO_ROOT / ".claude/workov.version").exists():
         return SKIP, "installation tests require the Workov source checkout"
     template = REPO_ROOT / ".codex/config.toml"
@@ -2334,6 +2334,14 @@ def check_router_install(ctx: Ctx):
                            capture_output=True, timeout=60, check=True)
 
         install()
+        notice = Path(".claude/workov.LICENSE")
+        mit = (REPO_ROOT / "LICENSE").read_bytes()
+        if not (target / notice).is_file() or (target / notice).read_bytes() != mit:
+            return FAIL, "installed Workov license does not match the source"
+        host_license = target / "LICENSE"
+        if host_license.exists():
+            return FAIL, "installer created a license for the host project"
+        host_license.write_text("Host project terms\n")
         if cfg.exists():
             return FAIL, "default install activated project-wide Codex permissions"
         if not (target / ".agents/skills/router/SKILL.md").is_file():
@@ -2349,7 +2357,18 @@ def check_router_install(ctx: Ctx):
         install("--codex")
         if cfg.read_text() != custom:
             return FAIL, "installer replaced existing Codex policy"
-    return PASS, "router installed, Codex settings opt-in and existing policy preserved"
+        if host_license.read_text() != "Host project terms\n" or (target / notice).read_bytes() != mit:
+            return FAIL, "reinstall changed the host or Workov license"
+
+        # An installed copy can itself be the source for another project.
+        _git(target, "add", "-A").check_returncode()
+        with tempfile.TemporaryDirectory() as downstream:
+            _git(downstream, "init", "-q").check_returncode()
+            subprocess.run(["bash", str(target / ".claude/scripts/install.sh"), downstream],
+                           capture_output=True, timeout=60, check=True)
+            if (Path(downstream) / notice).read_bytes() != mit or (Path(downstream) / "LICENSE").exists():
+                return FAIL, "downstream install propagated the host license"
+    return PASS, "Workov license kept separate, Codex settings opt-in and existing policy preserved"
 
 
 def check_run_dry_run(ctx: Ctx):

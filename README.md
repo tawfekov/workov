@@ -1,5 +1,7 @@
 # workov
 
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 workov is a ticket workflow for coding agents. You describe a feature, a ticket writer turns it into a specification with pass/fail checks, and after you approve it a router agent hands the ticket to a worker that builds it in its own git worktree. A tester runs the checks, a reviewer reads the diff against the requirements, a merger lands the result on `main` (or opens a pull request), and a checker walks the merged app in a real browser. You follow all of it, and step in when asked, from a dashboard called Fleet Control that also works on a phone.
 
 Workov installs into an existing Git repository as agent definitions, three skills, Bash and Python scripts, and a web dashboard. Claude Code, OpenCode and the Codex CLI can all run the router.
@@ -26,6 +28,7 @@ This is version 0.1, the first release.
 - [Repository layout](#repository-layout)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
+- [License](#license)
 
 ## What it does for you
 
@@ -548,6 +551,7 @@ The server listens on all network interfaces, so who may see what is decided per
 │       ├── BOARD.md             # the board
 │       └── NNN-slug/            # rd.md, eval.md, contract.md (team), results.md, results.json, evidence/
 ├── docs/images/                 # screenshots used in this README
+├── LICENSE                      # Workov's MIT license
 ├── README.md, CONTRIBUTING.md, TROUBLESHOOTING.md, CHANGELOG.md
 ├── PRODUCT.md, DESIGN.md        # what the dashboard is for, and its design system
 └── workov-guide.html            # a visual guide to the workflow, as one HTML page
@@ -584,3 +588,7 @@ python3 .claude/scripts/selftest.py --filter auth  # a subset
 ```
 
 It builds a throwaway repository, starts the real dashboard server on a spare port against it, and checks the access rules, action validation, board parsing, evidence safety, the audit trail, that `apply-setup.py` changes nothing on a second run, and that no secret sits in a file git would commit.
+
+## License
+
+Workov is available under the [MIT License](LICENSE). Keep the copyright and permission notice with copies or substantial portions of Workov. The installer saves the notice in `.claude/workov.LICENSE` and leaves your project's root `LICENSE` untouched.

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Workov now uses the [MIT License](LICENSE). The installer copies the notice to `.claude/workov.LICENSE` and leaves the host project's license untouched.
 - Codex CLI and the Claude desktop app can run the router through the new `router` skill (`$router` in Codex, `/router` in the desktop app). The skill maps the router's tools to the harness and names its fallbacks.
 - `install.sh --codex` creates `.codex/config.toml` only when absent. These optional settings allow Git writes and outbound networking in trusted workspace-write sessions.
 - Fixed: `delegate-task.sh codex exec` used `--full-auto`, which Codex 0.179 removed, so every delegated task failed. It now uses `-s workspace-write`.

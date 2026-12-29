@@ -14,6 +14,8 @@
 #     another worktree of the same repo (the source tree is read-only here).
 #   * Copies the workflow assets (see MANIFEST below). Never copies job/,
 #     .git/, or any runtime state — the manifest is an explicit allow-list.
+#   * Installs Workov's MIT notice beside the version stamp. The target's
+#     top-level LICENSE belongs to the target project.
 #   * Non-destructive: every existing file that would be overwritten is
 #     first MOVED to <target>/.workov-backup/<timestamp>[-N]/<relative-path>
 #     (a fresh dir per run, even for runs within the same second; an existing
@@ -432,6 +434,16 @@ install_link_from() { # $1 = absolute source symlink, $2 = relative path
 # The copy manifest (allow-list — nothing else is ever read or written)
 # ---------------------------------------------------------------------------
 
+# When installing from an existing installation, its root LICENSE belongs
+# to the host project. Carry forward only the bundled Workov notice.
+LICENSE_REL=".claude/workov.LICENSE"
+LICENSE_SRC="LICENSE"
+if path_exists "$SRC/.claude/workov.version" || path_exists "$SRC/$LICENSE_REL"; then
+  LICENSE_SRC="$LICENSE_REL"
+fi
+[[ -f "$SRC/$LICENSE_SRC" && ! -L "$SRC/$LICENSE_SRC" ]] ||
+  die "expected a regular Workov license file at $SRC/$LICENSE_SRC"
+
 MANIFEST=(
   .claude/agents
   .claude/skills
@@ -463,7 +475,7 @@ echo
 # Pre-flight (before anything is copied): with a git source every manifest
 # asset must be tracked, otherwise it would be silently skipped.
 if [[ $GIT_SRC -eq 1 ]]; then
-  for entry in "${MANIFEST[@]}"; do
+  for entry in "${MANIFEST[@]}" "$LICENSE_SRC"; do
     if [[ -e "$SRC/$entry" || -L "$SRC/$entry" ]] &&
       [[ -z "$(git -C "$SRC" ls-files -- ":(literal)$entry" | head -n 1)" ]]; then
       die "source asset is not tracked by git: $entry (commit it, or run from a clean workov checkout)"
@@ -496,6 +508,7 @@ done
 
 run_manifest() { # walks every manifest entry through the install engine
   local entry
+  install_file_from "$SRC/$LICENSE_SRC" "$LICENSE_REL"
   for entry in "${MANIFEST[@]}"; do
     if [[ -L "$SRC/$entry" ]]; then
       install_link_from "$SRC/$entry" "$entry"

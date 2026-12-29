@@ -4,6 +4,10 @@ workov is a ticket-driven multi-agent workflow. Contributions are made the same 
 
 Read [README.md](README.md) first for the architecture and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for failure modes.
 
+## License
+
+By submitting a contribution to Workov, you agree to license it under the project's [MIT License](LICENSE). Please make sure you have the right to contribute it under those terms.
+
 ## The one rule: selftests must pass
 
 ```bash
