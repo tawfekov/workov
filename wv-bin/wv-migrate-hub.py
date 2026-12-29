@@ -42,7 +42,7 @@ def _wv_loc(key="root", home=None):
 
 # what makes a folder a hub / a project's fleet tooling (copied, never tickets / history / ledger / worktrees)
 TOOL_DIRS = [".claude/scripts", ".claude/dashboard", ".claude/agents", ".claude/skills", ".opencode", ".agents/skills"]
-TOOL_FILES = [".claude/settings.json", ".claude/worker-fleet.version", "opencode.json", "specs/worker-fleet.config.json"]
+TOOL_FILES = [".claude/settings.json", ".claude/worker-fleet.version", ".claude/worker-fleet.LICENSE", "opencode.json", "specs/worker-fleet.config.json"]
 # shared hub state the dashboard needs (token stays the same, provider catalog and its logos, failover choice)
 HUB_JOB_FILES = ["dashboard-auth.json", "provider-catalog-v3.json", "provider-catalog.json", "failover-state.json", "models-backup.json",
                  "chat-bridge.json", "notify-secrets.json"]
@@ -62,6 +62,7 @@ __pycache__/
 .claude/skills/
 .claude/settings.json
 .claude/worker-fleet.version
+.claude/worker-fleet.LICENSE
 .opencode/agents/checker.md
 .opencode/agents/merger.md
 .opencode/agents/reproducer.md

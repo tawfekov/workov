@@ -8,6 +8,7 @@ __pycache__/
 .claude/skills/
 .claude/settings.json
 .claude/worker-fleet.version
+.claude/worker-fleet.LICENSE
 .opencode/agents/checker.md
 .opencode/agents/merger.md
 .opencode/agents/reproducer.md

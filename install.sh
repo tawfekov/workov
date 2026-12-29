@@ -192,6 +192,8 @@ CHANGED="$(git -C "$TARGET" diff --name-only)"
 EXCLUDE="$(git -C "$TARGET" rev-parse --git-common-dir)/info/exclude"
 case "$EXCLUDE" in /*|?:*) ;; *) EXCLUDE="$TARGET/$EXCLUDE" ;; esac
 grep -q "# wv-fleet" "$EXCLUDE" 2>/dev/null || cat "$HERE/exclude.txt" >> "$EXCLUDE"
+# projects set up before the license notice existed have the block without this line
+grep -q "^\.claude/worker-fleet\.LICENSE" "$EXCLUDE" || echo ".claude/worker-fleet.LICENSE" >> "$EXCLUDE"
 
 # 6. the /task ejad command and the personal profile
 if [ "$DO_COMMAND" = 1 ]; then

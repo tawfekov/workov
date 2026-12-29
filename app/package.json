@@ -5,6 +5,7 @@
   "description": "Windows launcher for the Workov worker fleet: starts with Windows, keeps the dashboard, router and tunnel running, shows the dashboard in its own window.",
   "main": "main.js",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "icon": "node make-icon.js",
     "start": "electron .",
