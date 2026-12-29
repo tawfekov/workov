@@ -8,6 +8,10 @@ Read [README.md](README.md) first for the architecture and [TROUBLESHOOTING.md](
 
 By submitting a contribution to Workov, you agree to license it under the project's [MIT License](LICENSE). Please make sure you have the right to contribute it under those terms.
 
+### Earlier contributions
+
+Workov adopted MIT in [fabacd1](https://github.com/tawfekov/workov/commit/fabacd1). If you own the rights to earlier work or are authorized to license it, you can confirm permission in a GitHub comment. Link the original pull request or commits and state which contributions Workov may distribute under the MIT License.
+
 ## The one rule: selftests must pass
 
 ```bash
