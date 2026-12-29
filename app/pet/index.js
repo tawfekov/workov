@@ -19,7 +19,23 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (!packs.has('ears')) return; if (!cfg.enabled || !cfg.listen || cfg.muted) change({ enabled: true, listen: true, muted: false });
     setTimeout(() => { if (mode === 'asleep') wake(); if (mode !== 'listening') { stopTalk(); set('listening'); } enrolling = true; if (ears) ears.postMessage({ kind: 'enrol', data: true }); }, win ? 0 : 2500);
   }
-  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, knowsMe: !!me, facts: memory.all(), voices: Config.VOICES });
+  const status = () => ({ cfg, packs: Object.fromEntries(['ears', 'voice'].map((n) => [n, { has: packs.has(n), busy: packs.busy(n), mb: Math.round(packs.size(n) / 1e6) }])), wake: earsOk, knowsMe: !!me, facts: memory.all(), voices: Config.VOICES, brains });
+  // the runtimes and models to choose from: the same list the Settings page of the dashboard shows
+  let brains = { has: {}, models: {} }, finding = null;
+  async function findBrains(tries = 0) { // right after a start the dashboard needs up to a minute for its first list, so it is asked again while the window is open
+    clearTimeout(finding);
+    const has = require('../platform').has, m = { claude: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'], opencode: [], codex: ['default'] };
+    try { const r = await get('/api/wv/settings?scope=global'), o = (r.json && r.json.modelOptions) || {}; for (const k in m) if (Array.isArray(o[k]) && o[k].length) m[k] = k === 'claude' ? [...new Set([...m[k], ...o[k].filter((x) => x.includes('-'))])] : o[k]; } catch { /* the dashboard is not up yet: the short list stays */ }
+    const loading = has('opencode') && !m.opencode.length && tries < 20;
+    brains = { has: { claude: true, opencode: has('opencode'), codex: has('codex') }, models: m, loading }; tell('status', status());
+    if (loading && setWin) finding = setTimeout(() => { if (setWin) findBrains(tries + 1); }, 4000);
+  }
+  let testing = null;
+  function testBrain() { // one tiny question to the chosen model, without the pet's tools
+    if (testing) return; let said = ''; const end = (ok, text) => { const b = testing; testing = null; if (b) b.end(); tell('brainTest', { ok, text: String(text).slice(0, 300) }); };
+    testing = require('./brains').create({ sdk, claudePath, dir: path.join(dir, 'session'), cfg: () => cfg, memory: { pick: () => [], find: () => [] }, tools: () => [], emit(k, d) { if (k === 'sentence') said += d + ' '; else if (k === 'done') end(!!said, said || 'It gave no answer.'); else if (k === 'failed') { log('pet brain test: ' + d); end(false, d); } } });
+    testing.say('Say hello in five words or less.');
+  }
   const pushStatus = () => { send('cfg', { cfg, ears: canHear() }); tell('status', status()); };
 
   // ---------- states ----------
@@ -91,12 +107,13 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   // front: what the owner is looking at, which is the Chat page's own view while that is open
   const run = async (code, front) => { const v = front && chatPage ? chatPage() : null; if (v) return v.executeJavaScript(code, true); const w = main(); if (!w) throw new Error('The Workov window is not ready.'); if (w.webContents.isLoading()) await new Promise((r) => { const t = setTimeout(r, 8000); w.webContents.once('did-finish-load', () => { clearTimeout(t); setTimeout(r, 800); }); }); return w.webContents.executeJavaScript(code, true); };
   const tools = require('./actions').create({ home, get, act, run, show: showMain, chat, confirm, pet: petApi, memory, addProject });
-  const brain = require('./brain').create({ sdk, claudePath, dir: path.join(dir, 'session'), cfg: () => cfg, memory, tools: (z) => tools(z), emit(kind, d) {
+  const mind = () => ({ opencode: 'OpenCode', codex: 'Codex' }[cfg.brain] || 'Claude');
+  const brain = require('./brains').create({ sdk, claudePath, dir: path.join(dir, 'session'), cfg: () => cfg, memory, tools: (z) => tools(z), emit(kind, d) {
     if (kind === 'mood') mood = d; else if (kind === 'sentence') { if (mode !== 'asleep') say(d); }
     else if (kind === 'acted') { if (asked) asked.acted = true; }
     else if (kind === 'done') { thinking = false; used = d.usage; send('end'); finish(); tell('status', status()); }
     else if (mode === 'asleep' || (!thinking && !open)) log('pet brain: ' + d); // nobody is waiting for an answer: it starts again with the next question
-    else { thinking = false; log('pet brain: ' + d); send('error', /log ?in|auth|credential|401/i.test(d) ? ['Claude is signed out', 'Open Workov and sign in to Claude, then ask me again.'] : ['I can’t reach Claude', 'I can still do moves. Check your connection, then ask me again.']); set('listening'); }
+    else { thinking = false; log('pet brain: ' + d); send('error', /log ?in|sign in|auth|credential|401/i.test(d) ? [mind() + ' is signed out', cfg.brain === 'claude' ? 'Open Workov and sign in to Claude, then ask me again.' : `Sign in to ${mind()} again or choose another model in my settings, under Brain.`] : ['I can’t reach ' + mind(), cfg.brain === 'claude' ? 'I can still do moves. Check your connection, then ask me again.' : 'I can still do moves. Try another model in my settings, under Brain.']); set('listening'); }
   } });
 
   // ---------- ears and voice process ----------
@@ -159,7 +176,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (win) win.setAlwaysOnTop(cfg.onTop, 'floating');
     if (['wakeName', 'wake', 'pause', 'clap', 'clapLevel', 'language', 'onlyMe'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) { if (!recording) earMode(); }
-    if (['prompt', 'name', 'character', 'reply', 'remember'].some((k) => cfg[k] !== was[k])) brain.forget();
+    if (['prompt', 'name', 'character', 'reply', 'remember', 'brain', 'modelClaude', 'modelOpencode', 'modelCodex'].some((k) => cfg[k] !== was[k])) brain.forget();
     pushStatus();
   }
   async function install(n) {
@@ -181,7 +198,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     spoken: (id) => { if (String(id).split(':')[0] !== String(turn)) return; open = Math.max(0, open - 1); finish(); }, hush, hear: (v) => hearMe(v === true), record: (v) => record(v === true),
     area: (a) => { const x = areas().find((b) => a && b.x === a.x && b.y === a.y); if (x) place(x); }, at: (p) => { if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { cfg.at = { x: Math.round(p.x), y: Math.round(p.y) }; saveCfg(cfg); } },
     settings, change: (c) => change(c && typeof c === 'object' ? c : {}), install, cancel: (n) => packs.cancel(n), remove: (n) => { if (!['ears', 'voice'].includes(n) || packs.busy(n)) return; stopEars(); setTimeout(() => { try { packs.remove(n); } catch (e) { log('pet pack: ' + e.message); } if (cfg.enabled) startEars(); pushStatus(); }, 400); },
-    status: () => pushStatus(), addFact: (t) => { const r = memory.add(t, 'preference'); if (r && r.refused) tell('memoryNote', 'That looks like a password or key, so it was not saved.'); brain.forget(); tell('status', status()); }, removeFact: (i) => { memory.remove(String(i)); brain.forget(); tell('status', status()); }, clearFacts: () => { memory.clear(); brain.forget(); tell('status', status()); },
+    testBrain, status: () => { pushStatus(); findBrains(); }, addFact: (t) => { const r = memory.add(t, 'preference'); if (r && r.refused) tell('memoryNote', 'That looks like a password or key, so it was not saved.'); brain.forget(); tell('status', status()); }, removeFact: (i) => { memory.remove(String(i)); brain.forget(); tell('status', status()); }, clearFacts: () => { memory.clear(); brain.forget(); tell('status', status()); },
     test: (t) => { if (!packs.has('voice')) return; startEars(); ears.postMessage({ kind: 'speak', data: { id: 'test:1', text: String(t.text).slice(0, 200), sid: Number(t.sid) || 0, speed: cfg.rate } }); }, act: (m) => { if (!cfg.enabled) change({ enabled: true }); setTimeout(() => { if (mode === 'asleep' && m !== 'sleep') wake(); if (m === 'sleep') sleep(); else send('act', String(m)); }, win ? 0 : 1200); },
   };
   ipcMain.on('pet', (e, k, d) => { if (mine(e) && Object.hasOwn(on, k)) { try { on[k](d); } catch (x) { log('pet ' + k + ': ' + x.message); } } });
