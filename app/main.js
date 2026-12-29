@@ -464,6 +464,8 @@ function setupIpc() {
   ipcMain.handle('setup:claudeLogin', (e) => (ok(e) ? setup.claudeLogin() : null));
   ipcMain.handle('setup:googleLogin', (e) => (ok(e) ? setup.googleLogin() : null));
   ipcMain.handle('setup:googleSkip', (e) => (ok(e) ? setup.googleSkip() : null));
+  ipcMain.handle('setup:codexLogin', (e) => (ok(e) ? setup.codexLogin() : null));
+  ipcMain.handle('setup:codexSkip', (e) => (ok(e) ? setup.codexSkip() : null));
   ipcMain.handle('setup:pickFleet', async (e) => { if (!ok(e)) return; await chooseFleet(win); });
   ipcMain.handle('setup:addProject', async (e) => { if (!ok(e)) return; await addProject(win); });
   ipcMain.handle('setup:open', (e, url) => { if (ok(e) && /^https:\/\//.test(String(url))) shell.openExternal(String(url)); });

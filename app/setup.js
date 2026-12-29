@@ -90,8 +90,25 @@ function googleLogin() {
 // a skipped optional step is remembered and never offered again (the Setup and checks page still lists it)
 const onboardingFile = () => path.join(require('node:os').homedir(), '.workov', 'onboarding.json');
 function onboarding() { try { return JSON.parse(fs.readFileSync(onboardingFile(), 'utf8')) || {}; } catch { return {}; } }
-function googleSkip() {
-  try { fs.mkdirSync(path.dirname(onboardingFile()), { recursive: true }); fs.writeFileSync(onboardingFile(), JSON.stringify({ ...onboarding(), googleSkipped: true }, null, 2)); return true; } catch { return false; }
+function skip(key) {
+  try { fs.mkdirSync(path.dirname(onboardingFile()), { recursive: true }); fs.writeFileSync(onboardingFile(), JSON.stringify({ ...onboarding(), [key]: true }, null, 2)); return true; } catch { return false; }
+}
+const googleSkip = () => skip('googleSkipped'), codexSkip = () => skip('codexSkipped');
+
+// Codex on your ChatGPT plan: `codex login status` answers from this PC, without a model call
+let codexCache = { at: 0, val: null };
+function codexStatus(fresh) {
+  if (!fresh && codexCache.val && Date.now() - codexCache.at < 30000) return codexCache.val;
+  let val = { installed: false, loggedIn: false };
+  if (has('codex')) { const r = spawnSync('codex', ['login', 'status'], { encoding: 'utf8', windowsHide: true, shell: true, timeout: 15000 }); val = { installed: true, loggedIn: r.status === 0 }; }
+  return (codexCache = { at: Date.now(), val }).val;
+}
+// the sign-in runs in a console window of its own and opens the browser; the start screen notices by itself
+function codexLogin() {
+  codexCache = { at: 0, val: null };
+  if (!has('codex')) return codexStatus();
+  try { openTerminal('codex', ['login']); } catch { /* the page keeps showing the step */ }
+  return { installed: true, loggedIn: false };
 }
 
 
@@ -105,7 +122,7 @@ function hasProject() {
 
 function checks(cfg) {
   const claude = claudeStatus();
-  const gem = geminiStatus(), skipped = !!onboarding().googleSkipped;
+  const gem = geminiStatus(), skipped = !!onboarding().googleSkipped, cx = codexStatus(), cxSkipped = !!onboarding().codexSkipped;
   const fleetOk = fs.existsSync(path.join(cfg.fleet, 'specs', 'worker-fleet.config.json'));
   const list = [
     { id: 'claude', name: 'Claude account', required: true, ok: claude.loggedIn, detail: claude.loggedIn ? `${claude.email}${claude.plan ? ' · ' + claude.plan : ''}${claude.org ? ' · ' + claude.org : ''}` : claude.installed ? 'Not signed in' : 'Claude Code is not installed', hint: claude.installed ? 'Sign in with your Claude account (chat, planner and designer use it)' : 'Install Claude Code, then sign in', action: claude.installed ? 'claude-login' : 'link', link: 'https://claude.com/download' },
@@ -115,10 +132,11 @@ function checks(cfg) {
     { id: 'opencode', name: 'OpenCode', required: true, ok: has('opencode'), detail: has('opencode') ? 'found' : 'missing', hint: 'Workers run on OpenCode (npm i -g opencode-ai)', action: 'link', link: 'https://opencode.ai/docs/' },
     { id: 'fleet', name: 'A project', required: true, ok: fleetOk && hasProject(), detail: fleetOk && hasProject() ? 'hub ' + cfg.fleet : 'Add the repository the fleet will work on', hint: 'The hub (dashboard and router) and the fleet of the project are created for you; your repository is not touched', action: 'add-project' },
     { id: 'google', name: 'Google account (Gemini via Antigravity)', required: false, ok: gem.loggedIn, skipped, detail: gem.loggedIn ? 'signed in' : skipped ? 'skipped' : gem.installed ? 'Not signed in' : 'Antigravity CLI is not installed', hint: 'Optional: run implementing workers on your Google AI plan (Gemini through Antigravity CLI)', action: gem.installed ? 'google-login' : 'link', link: 'https://antigravity.google/docs/cli/install' },
+    { id: 'codex', name: 'ChatGPT account (Codex)', required: false, ok: cx.loggedIn, skipped: cxSkipped, detail: cx.loggedIn ? 'signed in' : cxSkipped ? 'skipped' : cx.installed ? 'Not signed in' : 'Codex CLI is not installed (npm install -g @openai/codex)', hint: 'Optional: run workers, the router or the desktop pet on your ChatGPT plan', action: cx.installed ? 'codex-login' : 'link', link: 'https://learn.chatgpt.com/docs/codex/cli' },
     { id: 'cloudflared', name: 'cloudflared (phone link)', required: false, ok: has('cloudflared'), detail: has('cloudflared') ? 'found' : 'optional', hint: 'Only needed to open the dashboard on your phone', action: 'link', link: 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/' },
   ];
-  return { items: list, ready: list.filter((x) => x.required).every((x) => x.ok), claude, offerGoogle: !gem.loggedIn && !skipped };
+  return { items: list, ready: list.filter((x) => x.required).every((x) => x.ok), claude, offer: [!gem.loggedIn && !skipped && 'google', !cx.loggedIn && !cxSkipped && 'codex'].filter(Boolean) };
 }
 
 const claudeForget = () => { claudeCache = { at: 0, val: null, inflight: null }; };
-module.exports = { claudeForget, googleLogin, googleSkip, geminiStatus, checks, claudeStatus, claudeStatusAsync, claudeLogin, claudeLoginCode, gitBash };
+module.exports = { claudeForget, googleLogin, googleSkip, codexStatus, codexLogin, codexSkip, geminiStatus, checks, claudeStatus, claudeStatusAsync, claudeLogin, claudeLoginCode, gitBash };

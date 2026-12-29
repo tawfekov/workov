@@ -55,11 +55,11 @@ async function killTree(pid) {
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
 }
 // a program the owner has to answer, in a terminal window of its own
-function openTerminal(exe) {
+function openTerminal(exe, args = []) { // args: fixed words of ours only
   const cwd = os.homedir(), go = (cmd, args) => { const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false, cwd }); p.on('error', () => {}); p.unref(); return true; };
-  if (WIN) return go('cmd.exe', ['/k', exe]);
-  const full = path.isAbsolute(exe) ? exe : which(exe); if (!full) return false; if (MAC) return go('open', ['-a', 'Terminal', full]);
-  const t = ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'].find(has); return t ? go(t, t === 'gnome-terminal' ? ['--', full] : ['-e', full]) : false;
+  if (WIN) return go('cmd.exe', ['/k', exe, ...args]);
+  const full = path.isAbsolute(exe) ? exe : which(exe); if (!full) return false; if (MAC) return args.length ? go('osascript', ['-e', `tell application "Terminal" to do script "'${full}' ${args.join(' ')}"`, '-e', 'tell application "Terminal" to activate']) : go('open', ['-a', 'Terminal', full]);
+  const t = ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'].find(has); return t ? go(t, t === 'gnome-terminal' ? ['--', full, ...args] : ['-e', full, ...args]) : false;
 }
 // a temp folder only this user can read; on Linux and macOS /tmp is shared, so the name carries the user and a folder of somebody else is refused
 function ownTemp(name) {
