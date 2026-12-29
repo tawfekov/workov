@@ -348,8 +348,8 @@ def _claude_project_dirs(root: Path, home: Path, strict: bool = False):
     if not base.is_dir():
         return []
     enc = re.sub(r"[^A-Za-z0-9]", "-", str(root))
-    dirs = [d for d in base.iterdir()
-            if (d.name == enc or d.name.startswith(enc + "-")) and d.is_dir()]
+    names = _cached(base, lambda p: os.listdir(p)) or []  # asked once per project: the list is read again only when it changed
+    dirs = [base / n for n in names if (n == enc or n.startswith(enc + "-")) and (base / n).is_dir()]
     if not dirs and not strict:
         dirs = [d for d in base.glob(f"*{root.name}*") if d.is_dir()]
     return sorted(dirs)

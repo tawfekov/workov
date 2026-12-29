@@ -16,6 +16,7 @@ import hmac
 import html
 import http.server
 import ipaddress
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -908,9 +909,9 @@ WV_HR_API = os.environ.get("WV_HR_API", "https://hr.ejad.net/api/v1")
 import threading as _wvf_threading
 def _wv_memo(ttl):
     def deco(fn):
-        lock, box = _wvf_threading.Lock(), {}
+        locks, box = {}, {}
         def wrapper(*a):
-            with lock:
+            with locks.setdefault(a, _wvf_threading.Lock()):  # one per question: a slow answer holds up only those who ask the same
                 hit = box.get(a)
                 if hit and time.time() - hit[0] < ttl:
                     return hit[1]
@@ -1273,7 +1274,12 @@ def wv_merge_annotate(rows, root):
 def wv_projects():
     """One board for every project on this computer: each fleet's tickets plus which worker is alive (one at a time)."""
     projects = []
-    for f in wv_fleets():
+    fleets = wv_fleets()
+    ports = {(wv_fleet_json(f["root"], "specs/worker-fleet.config.json").get("dashboard") or {}).get("port") or 3080 for f in fleets}
+    ports |= {e.get("port") for f in fleets for e in wv_fleet_json(f["root"], "job/router-state.json").get("dispatched", []) or [] if isinstance(e, dict)}
+    with concurrent.futures.ThreadPoolExecutor(16) as pool:  # a closed port takes a third of a second to say so on Windows
+        list(pool.map(wv_port_open, ports))
+    for f in fleets:
         root = f["root"]
         cfg = wv_fleet_json(root, "specs/worker-fleet.config.json")
         port = ((cfg.get("dashboard") or {}).get("port")) or 3080
@@ -1283,6 +1289,8 @@ def wv_projects():
             if isinstance(e, dict) and wv_port_open(e.get("port")):
                 live[str(e.get("ticket", "")).split("-")[0]] = e.get("port")
         rows = wv_fleet_rows(root)
+        off = (Path(root) / "job" / "fleet-off").exists()
+        idle = not (live or pending or {r["status"] for r in rows} & {"in-progress", "specifying", "ready"})
         wv_stage_annotate(rows, root)
         wv_merge_annotate(rows, root)
         for r in rows:
@@ -1301,7 +1309,9 @@ def wv_projects():
         turn = ""
         try:
             tp = Path.home() / ".wv-bin" / "wv-turn.py"
-            if tp.is_file():
+            if off or idle:  # what wv-turn.py answers for them, without starting a Python for every project
+                turn = "this project is switched off" if off else "nothing ready or running"
+            elif tp.is_file():
                 turn = _wv_turn_peek(str(tp), root)
         except Exception:
             turn = ""
@@ -1311,7 +1321,7 @@ def wv_projects():
         projects.append({
             "router": turn,
             "name": f["name"], "group": f.get("group") or "Other", "root": root, "port": port, "online": wv_port_open(port),
-            "off": (Path(root) / "job" / "fleet-off").exists(), "tickets": rows, "runningCount": len(live),
+            "off": off, "tickets": rows, "runningCount": len(live),
             "self": False,
             "prefix": wv_prefixes().get(wv_norm_root(root), "PRJ"),
         })
@@ -1784,7 +1794,7 @@ WV_ISSUE_SKIP_RE = re.compile(r'"type"\s*:\s*"rate_limit_event".*"status"\s*:\s*
 WV_ANSI_RE = re.compile(r"(?:\x1b)?\[[0-9;]*m")
 WV_CLIS = {"copilot": "copilot", "kilo": "kilo", "antigravity": "agy", "codex": "codex", "claude": "claude"}
 WV_TL_FILE = _CtxPath("job", "timeline.jsonl")
-_wv_models_cache = [0.0, []]
+_wv_models_cache = [None, []]  # when the list was read (None: not yet, 0: it must be read again now), the list
 
 
 WV_ISSUE_MARK = _CtxPath("job", "issue-cleared.json")
@@ -1842,9 +1852,32 @@ def wv_config_path():
     return REPO_ROOT / "specs" / "worker-fleet.config.json"
 
 
+_wv_models_lock = threading.Lock()
+
+
 def wv_model_list():
-    if time.time() - _wv_models_cache[0] < 300 and _wv_models_cache[1]:
-        return _wv_models_cache[1]
+    """The models OpenCode offers. Asking it takes many seconds, so the last good list answers and a list older than 5 minutes is read again in
+    the background. Only after a change of the providers (the time is set to 0), or without any list, does the caller wait."""
+    at, models = _wv_models_cache
+    if at is None:
+        try:
+            models = _wv_models_cache[1] = json.loads((REPO_ROOT / "job" / "provider-models.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    if at == 0 or not models:
+        return _wv_model_list_read()
+    if (at is None or time.time() - at >= 300) and _wv_models_lock.acquire(blocking=False):
+        def work():
+            try:
+                _wv_model_list_read()
+            finally:
+                _wv_models_lock.release()
+        _wv_models_cache[0] = time.time()  # a failed read is tried again in 5 minutes
+        threading.Thread(target=work, daemon=True).start()
+    return models
+
+
+def _wv_model_list_read():
     cache_file = REPO_ROOT / "job" / "provider-models.json"
     models = []
     for args in (["opencode", "models"], ["opencode", "models", "--standalone"]):
@@ -5976,6 +6009,31 @@ def get_worktrees():
     return worktrees
 
 
+def wv_worktree_folders():
+    """The path and branch of every worktree of REPO_ROOT, read from its .git folder: starting git once per project took seconds with many
+    projects. Anything unusual (no .git folder here, a file that cannot be read) is left to git."""
+    root = Path(str(REPO_ROOT))
+    git = root / ".git"
+
+    def branch(head):
+        text = head.read_text(encoding="utf-8").strip()
+        return {"branch": text[len("ref: refs/heads/"):]} if text.startswith("ref: refs/heads/") else {}
+    try:
+        if not git.is_dir():
+            return get_worktrees()
+        out = [dict({"path": str(root).replace("\\", "/")}, **branch(git / "HEAD"))]
+        admin = git / "worktrees"
+        for d in sorted(admin.iterdir()) if admin.is_dir() else ():
+            if not (d / "gitdir").is_file():
+                continue
+            link = (d / "gitdir").read_text(encoding="utf-8").strip()
+            link = link if os.path.isabs(link) else os.path.normpath(str(d / link))
+            out.append(dict({"path": os.path.dirname(link).replace("\\", "/")}, **branch(d / "HEAD")))
+        return out
+    except (OSError, ValueError):
+        return get_worktrees()
+
+
 def parse_worktree_ticket_id(branch: str, wt_path: str) -> str:
     """Parse a 3-digit ticket id from a worktree's branch or directory name."""
     for source in (branch or "", Path(wt_path).name if wt_path else ""):
@@ -6266,7 +6324,7 @@ def get_worker_statuses():
     # sibling dirs outside this checkout (e.g. <repo>-wt-001) that the
     # REPO_ROOT-relative globs above can never see.
     wt_by_path = {}
-    for wt in get_worktrees():
+    for wt in wv_worktree_folders():
         wt_path = wt.get("path") or ""
         if not wt_path:
             continue
@@ -6464,6 +6522,18 @@ def get_worker_statuses():
     return rows
 
 
+@_wv_swr(1, 10)
+def _wv_workers_shared():
+    return get_worker_statuses()
+
+
+def wv_workers_for_page():
+    """The workers of every project for /api/state: at most seconds old, and rebuilt in the background so that no page waits for the scan."""
+    if getattr(_WV_CTX, "root", None):
+        return get_worker_statuses()
+    return json.loads(json.dumps(_wv_workers_shared()))  # the caller adds to the rows
+
+
 # --- Telemetry (ticket 014) ---------------------------------------------------
 # All scanning / pricing / windowing logic lives in telemetry.py; the server is
 # a thin caller. `get_telemetry_data()["byTicket"]` keeps the shape the router
@@ -6473,6 +6543,18 @@ TELEMETRY_HISTORY_INTERVAL_SECONDS = 3600
 
 def get_telemetry_data(window: str = "all") -> dict:
     return telemetry_mod.get_telemetry(window=window, repo_root=REPO_ROOT)
+
+
+@_wv_swr(15, 120)
+def _wv_telemetry_shared(window, _baseline):
+    return get_telemetry_data(window)
+
+
+def wv_telemetry_for_page(window="all"):
+    """The telemetry of the pages, rebuilt in the background. A baseline that was just reset is a new key, so it shows at once."""
+    if getattr(_WV_CTX, "root", None):
+        return get_telemetry_data(window)
+    return _wv_telemetry_shared(window, str(telemetry_mod.read_baseline(REPO_ROOT)))
 
 
 def _num(*values):
@@ -7554,7 +7636,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             ]
 
             tickets = parse_board_md()
-            workers = get_worker_statuses()
+            workers = wv_workers_for_page()
             ports_to_check.extend(build_worker_port_rows(workers))
             worktrees = get_worktrees()
 
@@ -7646,7 +7728,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             except Exception:
                 dispatched = []
             try:
-                tele_doc = get_telemetry_data("all")
+                tele_doc = wv_telemetry_for_page("all") if workers or tickets else {}  # nothing to put a budget on
                 by_ticket = tele_doc.get("byTicket", {})
                 by_ticket_budget = tele_doc.get("byTicketBudget", {})
             except Exception:

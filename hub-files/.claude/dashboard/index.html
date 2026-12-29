@@ -6767,9 +6767,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         autoRefreshInterval = null;
         if (!isAutoRefreshing || authHalt) return;
         if (sseConnected) {
-          autoRefreshInterval = setInterval(loadAllData, LIVE_SAFETY_POLL_MS);
+          autoRefreshInterval = setInterval(pollData, LIVE_SAFETY_POLL_MS);
         } else {
-          autoRefreshInterval = setInterval(loadAllData, POLL_MS);
+          autoRefreshInterval = setInterval(pollData, POLL_MS);
         }
       }
 
@@ -6838,8 +6838,10 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
       // One /api/state request; a stored token the server rejects is dropped and
       // the request retried once without it (ticket 057, FR-7).
       async function fetchStateWithRetry() {
-        let res = await fetch('/api/state', { headers: getAuthHeaders() });
-        if (dropRejectedToken(res)) res = await fetch('/api/state', { headers: getAuthHeaders() });
+        // the limit frees the next refresh when a connection died (the computer slept)
+        const ask = () => fetch('/api/state', { headers: getAuthHeaders(), signal: AbortSignal.timeout(60000) });
+        let res = await ask();
+        if (dropRejectedToken(res)) res = await ask();
         return res;
       }
 
@@ -6854,7 +6856,27 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         }
       }
 
-      async function loadAllData() {
+      // One refresh at a time: a poll is skipped while a refresh is running, and any other call gets one more refresh after it.
+      let loadRun = null,
+        loadAgain = false;
+      function pollData() {
+        if (!loadRun) loadAllData();
+      }
+      function loadAllData() {
+        loadAgain = !!loadRun;
+        if (!loadRun)
+          loadRun = (async () => {
+            do {
+              loadAgain = false;
+              await loadOnce();
+            } while (loadAgain);
+          })().finally(() => {
+            loadRun = null;
+          });
+        return loadRun;
+      }
+
+      async function loadOnce() {
         if (authHalt) return; // signed out or locked: nothing is sent
         const seq = ++loadSeq;
         try {
