@@ -43,7 +43,7 @@ let pet = null; // the desktop pet (pet/index.js)
 let win = null, tray = null, quitting = false, lastStart = 0, lastNotified = '', status = { text: 'starting…', ok: false };
 
 // ---------- the fleet folder ----------
-function fleetJson(rel) { try { return JSON.parse(fs.readFileSync(path.join(cfg.fleet, rel), 'utf8')); } catch { return null; } }
+function fleetJson(rel) { try { return JSON.parse(fs.readFileSync(path.join(cfg.fleet, rel), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } }
 function port() { const c = fleetJson('specs/worker-fleet.config.json'); return (c && c.dashboard && Number(c.dashboard.port)) || 3080; }
 function token() { const a = fleetJson('job/dashboard-auth.json'); return a && a.authToken || ''; }
 // This window is the owner's own: hand it the full-access token through the dashboard's own one-time bootstrap

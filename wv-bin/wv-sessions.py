@@ -49,7 +49,7 @@ def norm(p):
 
 def read_json(p):
     try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
+        return json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except Exception:
         return {}
 

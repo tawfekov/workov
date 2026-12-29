@@ -520,12 +520,42 @@ def codex_command(base, wt, model):
     return cmd + (["-m", model] if model != "default" else [])
 
 
+def codex_worktree(base, slug):
+    """Only use a registered checkout of the ticket branch in this repository."""
+    wt = worktree_of(base, slug)
+    if not wt:
+        # make_worktree can return the project itself or an unrelated existing directory.
+        make_worktree(base, slug)
+        wt = worktree_of(base, slug)
+    if not wt:
+        return None
+
+    def rev_parse(folder, *args):
+        return subprocess.run(["git", "-C", str(folder), "rev-parse", *args], capture_output=True,
+                              text=True, check=True, timeout=30).stdout.splitlines()
+
+    # A registered folder can be stale, replaced by another repository or on a different branch.
+    path = Path(wt)
+    try:
+        if path.samefile(base):
+            return None
+        common, top, ref = rev_parse(path, "--git-common-dir", "--show-toplevel", "--symbolic-full-name", "HEAD")
+        base_common, = rev_parse(base, "--git-common-dir")
+        if path.samefile(top) and (path / common).samefile(Path(base) / base_common) and ref == "refs/heads/" + branch_of(base, slug):
+            return wt
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def launch_codex(base, num, slug, prompt, env, log, flags, model):
     """a worker on Codex CLI (your ChatGPT plan), headless, started in the ticket's own worktree through the wv-codex.py relay"""
-    wt = worktree_of(base, slug) or make_worktree(base, slug)
-    if not wt or not Path(wt).is_dir():
-        print(base.name + ": ticket " + slug + ": its worktree folder is missing (" + str(wt) + "); no worker started", file=sys.stderr)
-        return
+    wt = codex_worktree(base, slug)
+    if not wt:
+        print(f"{Path(base).name}: ticket {slug}: no separate Git worktree on {branch_of(base, slug)}. No worker started.", file=sys.stderr)
+        return False
+    reset_heartbeat(base, slug, wt)
+    env["PWD"] = wt
     extra = (" You are Codex CLI running this ticket headless. First read `.claude/agents/worker.md` in the project folder and follow its rules, EXCEPT: do not create a worktree. "
              "Your worktree already exists: " + str(wt).replace("\\", "/") + " on branch " + branch_of(base, slug) + " (it is your current folder): work only there, continue the existing work, never start over and never create another worktree or branch. "
              "The ticket files (rd.md, eval.md, mockup) and `job/` are in the project folder above; write results.md and results.json into the ticket folder there. "
@@ -541,6 +571,7 @@ def launch_codex(base, num, slug, prompt, env, log, flags, model):
     if os.name == "nt":  # a hidden console the children inherit, as for the other CLIs
         flags = 0x08000000 | 0x00000200
     subprocess.Popen(cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
+    return True
 
 
 def needs_open(base, slug):
@@ -580,11 +611,11 @@ def apply_permissions(base, num, wt):
         pass
 
 
-def reset_heartbeat(base, slug):
+def reset_heartbeat(base, slug, wt=None):
     """A new run starts: the previous run's heartbeat in the ticket's worktree (job/status.json) may still say `blocked` or `done`. The router reads it, finds the
     ticket 'blocked awaiting the owner' and flips the board row while the new worker is working, and the reap then stops that worker. Stamp it as building, now."""
     try:
-        wt = worktree_of(base, slug)
+        wt = wt or worktree_of(base, slug)
         if not wt:
             return
         p = Path(wt) / "job" / "status.json"
@@ -662,8 +693,9 @@ def launch(root, name, num, slug, dry):
     runtime, cmodel = runtime_of(res)
     print(name + ": starting the worker of " + slug + " (port " + str(port) + ", " + account + (", on " + runtime.capitalize() + " " + cmodel if runtime != "opencode" else "") + ")")
     if dry:
-        return
-    reset_heartbeat(base, slug)
+        return True
+    if runtime != "codex":  # Codex clears only the heartbeat of its verified worktree.
+        reset_heartbeat(base, slug)
     opencode = find_opencode()
     prev = next((e for e in ledger if str(e.get("ticket", "")).startswith(num)), None)
     if prev and prev.get("model") and died_of_rate_limit(base, num):
@@ -707,20 +739,21 @@ def launch(root, name, num, slug, dry):
     env["PWD"] = str(base).replace("\\", "/")
     logdir = base / "job" / "logs"
     logdir.mkdir(parents=True, exist_ok=True)
-    log = open(logdir / (num + "-worker-run.log"), "ab")
     flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
-    if runtime == "claude":
-        launch_claude(base, num, slug, prompt, env, log, flags, cmodel)
-        model = "claude/" + cmodel
-    elif runtime == "gemini":
-        launch_gemini(base, num, slug, prompt, env, log, flags, cmodel)
-        model = "gemini/" + cmodel
-    elif runtime == "codex":
-        launch_codex(base, num, slug, prompt, env, log, flags, cmodel)
-        model = "codex/" + cmodel
-    else:
-        subprocess.Popen([opencode, "run", *service_args(opencode), *(["-m", model] if model else []), "--auto", "--agent", "worker", "--title", "Worker for ticket " + num + " " + slug.split("-", 1)[-1].replace("-", " "), prompt],
-                         cwd=str(base), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
+    with open(logdir / (num + "-worker-run.log"), "ab") as log:
+        if runtime == "claude":
+            launch_claude(base, num, slug, prompt, env, log, flags, cmodel)
+            model = "claude/" + cmodel
+        elif runtime == "gemini":
+            launch_gemini(base, num, slug, prompt, env, log, flags, cmodel)
+            model = "gemini/" + cmodel
+        elif runtime == "codex":
+            if not launch_codex(base, num, slug, prompt, env, log, flags, cmodel):
+                return False
+            model = "codex/" + cmodel
+        else:
+            subprocess.Popen([opencode, "run", *service_args(opencode), *(["-m", model] if model else []), "--auto", "--agent", "worker", "--title", "Worker for ticket " + num + " " + slug.split("-", 1)[-1].replace("-", " "), prompt],
+                             cwd=str(base), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags)
     if brief.is_file():  # used once: a later run is not told to redo it
         try:
             brief.replace(brief.with_name(num + "-worker." + datetime.now().strftime("%H%M%S") + ".used.md"))
@@ -740,6 +773,7 @@ def launch(root, name, num, slug, dry):
     state["updatedAt"] = now
     st.write_atomic(sp, json.dumps(state, indent=2) + chr(10))
     st.set_board(root, num, "in-progress")
+    return True
 
 
 def _lock():
@@ -970,7 +1004,8 @@ def _main():
                 _drop_proc_caches()
                 if ws.pool_cap() - ws.slots_used() <= 0:
                     return 0  # a worker started since `free` was computed: the limit is full, start nothing
-            launch(root, name, num, slug, dry)
+            if not launch(root, name, num, slug, dry):
+                continue
             free -= 1
             if not dry:
                 _wait_visible(root, num)

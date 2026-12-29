@@ -43,18 +43,41 @@ class Ended(unittest.TestCase):
         self.assertEqual(self.left(worker("003", role="writer"), worker("notes")), ["003", "notes"])
         self.assertEqual(self.left(worker("003"), board=[]), ["003"])
 
+    def test_long_ticket_id_is_preserved_in_worktree_heartbeats(self):
+        self.assertEqual(ds.parse_worktree_ticket_id("feat/1000-login", ""), "1000")
+        self.assertEqual(self.left(worker("APP-1000-login"), board=[{"id": "1000", "status": "done"}]), [])
+
+    def test_a_partial_or_unreadable_board_does_not_hide_an_open_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp) / "specs" / "tickets" / "BOARD.md"
+            board.parent.mkdir(parents=True)
+            ds._WV_CTX.root = tmp
+            try:
+                board.write_text("| 003 | Login | done |\n| 004 | Cart |", encoding="utf-8")
+                self.assertEqual(self.left(worker("004"), worker("005"), board=ds.wv_board()), ["004", "005"])
+                board.write_bytes(b"\xff")
+                self.assertEqual(self.left(worker("004"), board=ds.wv_board()), ["004"])
+            finally:
+                ds._WV_CTX.root = None
+
     def test_the_ports_page_reads_the_files_of_a_project(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "specs" / "tickets").mkdir(parents=True)
             (root / "job").mkdir()
-            (root / "specs" / "tickets" / "BOARD.md").write_text("| 003 | Login | done |\n| 004 | Cart | in-progress |\n", encoding="utf-8")
-            for t in ("003-login", "004-cart"):
+            (root / "specs" / "tickets" / "BOARD.md").write_text(
+                "| # | Title | Status | Mode | Runs |\n| --- | --- | --- | --- | --- |\n"
+                "| 003 | Login | done | solo | alongside |\n| 004 | Cart | IN-PROGRESS | solo | alongside |\n"
+                "| 1000 | Update | DONE | solo | alongside |\n", encoding="utf-8")
+            for t in ("003-login", "004-cart", "1000-update"):
                 f = root / "job" / ("status-" + t + ".json")
                 f.write_text(json.dumps({"ticket": t, "phase": "building"}), encoding="utf-8")
                 os.utime(f, (time.time() - OLD,) * 2)
             ds._WV_CTX.root = str(root)
             try:
+                expected = [(t["id"], t["status"]) for t in ds.parse_board_md()]
+                self.assertEqual([(t["id"], t["status"]) for t in ds.wv_board()], expected)
+                self.assertEqual([(t["id"], t["status"]) for t in ds.wv_fleet_rows(root)], expected)
                 rows = ds.build_worker_port_rows(ds.get_worker_statuses())
             finally:
                 ds._WV_CTX.root = None

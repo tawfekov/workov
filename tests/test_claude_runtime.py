@@ -392,11 +392,11 @@ class RouterLoop(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_loop(self, runtime, cycles=2, fail=False):
+    def run_loop(self, runtime, cycles=2, fail=False, encoding="utf-8"):
         cfg = copy.deepcopy(CFG)
         cfg["models"]["router"]["runtime"] = runtime
         cfg["models"]["router"]["claude"]["model"] = "opus"
-        (self.hub / "specs" / "worker-fleet.config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.hub / "specs" / "worker-fleet.config.json").write_text(json.dumps(cfg), encoding=encoding)
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), WV_ROUTER_HOME=str(self.neutral), WV_ROUTER_INTERVAL="1",
                    CALLS=str(self.calls), CYCLES=str(cycles), PROJ_ROOT=str(self.hub).replace("\\", "/"), CLAUDE_FAIL="1" if fail else "0",
                    PATH=str(self.stubs) + os.pathsep + os.environ.get("PATH", ""))

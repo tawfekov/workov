@@ -566,9 +566,26 @@ def wv_codex_error(ev):
     return str(err.get("message") or "Codex stopped with an error")
 
 
-def wv_codex_ended(tail):
-    """True when the relay (wv-codex.py) wrote its end line after the newest start of a run: the worker is over."""
-    return tail.rfind('"wv.codex.end"') > wv_newest_run(tail)
+def wv_worker_state(tail):
+    """Return the latest runtime and its completion state across restarts in a shared log.
+    Codex can resume after turn.completed. Only the relay's end marker closes the run."""
+    for line in reversed(tail.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        kind = event.get("type")
+        if kind == "wv.codex.end":
+            return "codex", True
+        if kind in ("thread.started", "turn.started", "item.started", "item.completed", "turn.completed"):
+            return "codex", False
+        if kind == "result":
+            return "claude", True
+        if kind == "assistant" or (kind == "system" and event.get("subtype") == "init"):
+            return "claude", False
+    return "", False
 
 
 def wv_codex_worker_agents(ticket, base, limit=300):
@@ -860,7 +877,7 @@ def wv_agent_roster():
     return {"harness": cfg.get("harness", ""), "agents": rows}
 
 
-WV_ACTIONS = ("wv_project_group", "wv_project_fleet", "wv_settings_layer", "wv_set_planners", "chat_call", "wv_set_workers", "wv_failover_apply", "wv_failover_dismiss", "wv_set_failover", "wv_failover_run", "wv_claude_login", "wv_set_designer", "wv_test_claude", "wv_router_restart", "wv_rotate_viewer", "wv_set_planner", "wv_connect_provider", "wv_disconnect_provider", "wv_test_model", "wv_models_preset", "wv_refresh_models", "wv_set_model", "wv_test_gemini", "wv_gemini_login", "wv_gemini_logout", "wv_test_codex", "wv_codex_login", "wv_codex_logout", "wv_claude_fleet", "wv_set_implementer", "wv_pause_all", "wv_fleet_start", "wv_fleet_stop", "wv_deliver", "wv_hours", "wv_review", "wv_end", "wv_retry_ticket", "wv_project_action", "wv_stage")
+WV_ACTIONS = ("wv_worker_say", "wv_worker_discard", "wv_project_group", "wv_project_fleet", "wv_settings_layer", "wv_set_planners", "chat_call", "wv_set_workers", "wv_failover_apply", "wv_failover_dismiss", "wv_set_failover", "wv_failover_run", "wv_claude_login", "wv_set_designer", "wv_test_claude", "wv_router_restart", "wv_rotate_viewer", "wv_set_planner", "wv_connect_provider", "wv_disconnect_provider", "wv_test_model", "wv_models_preset", "wv_refresh_models", "wv_set_model", "wv_test_gemini", "wv_gemini_login", "wv_gemini_logout", "wv_test_codex", "wv_codex_login", "wv_codex_logout", "wv_claude_fleet", "wv_set_implementer", "wv_pause_all", "wv_fleet_start", "wv_fleet_stop", "wv_deliver", "wv_hours", "wv_review", "wv_end", "wv_retry_ticket", "wv_project_action", "wv_stage")
 
 
 def wv_retry_ticket(tid):
@@ -1090,14 +1107,29 @@ def wv_entry(tid):
     return None
 
 
+def _wv_board_cells(line):
+    """Share status normalization between the compact board readers and /api/state."""
+    line = line.strip()
+    if not line.startswith("|"):
+        return []
+    content = line[1:-1] if line.endswith("|") else line[1:]
+    cells = [c.strip() for c in content.split("|")]
+    if len(cells) >= 3:
+        cells[2] = cells[2].lower()
+    return cells
+
+
 def wv_board():
     rows = []
     try:
-        text = (REPO_ROOT / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8")
-    except OSError:
+        text = (REPO_ROOT / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
         return rows
-    for m in re.finditer(r"^\|\s*(\d{3})\s*\|\s*([^|]*?)\s*\|\s*([a-z-]+)\s*\|", text, re.M):
-        rows.append({"id": m.group(1), "title": m.group(2), "status": m.group(3)})
+    for line in text.splitlines():
+        cells = _wv_board_cells(line)
+        if cells and is_valid_ticket_id(cells[0]):
+            # A row still being written is not evidence that its worker has ended.
+            rows.append({"id": cells[0], "title": cells[1] if len(cells) > 1 else "", "status": cells[2] if len(cells) > 2 else ""})
     return rows
 
 
@@ -1111,7 +1143,7 @@ def wv_norm_root(p):
 def wv_fleets():
     """Every fleet registered on this machine ([{name, root}] in ~/.workov/fleets.json); this one is always listed."""
     try:
-        items = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8"))
+        items = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8-sig"))
     except Exception:
         items = []
     out, seen = [], set()
@@ -1142,7 +1174,7 @@ def wv_port_open(port):
 
 def wv_fleet_json(root, rel):
     try:
-        return json.loads((Path(root) / rel).read_text(encoding="utf-8"))
+        return json.loads((Path(root) / rel).read_text(encoding="utf-8-sig"))
     except Exception:
         return {}
 
@@ -1150,12 +1182,12 @@ def wv_fleet_json(root, rel):
 def wv_fleet_rows(root):
     rows = []
     try:
-        text = (Path(root) / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8")
-    except OSError:
+        text = (Path(root) / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
         return rows
-    for m in re.finditer(r"^\|(.*)\|[ \t]*$", text, re.M):  # wv-neutral-hub: also the priority, the dependencies and the done time
-        cells = [c.strip() for c in m.group(1).split("|")]
-        if len(cells) < 4 or not re.fullmatch(r"\d{3}", cells[0]) or not re.fullmatch(r"[a-z-]+", cells[2]):
+    for line in text.splitlines():
+        cells = _wv_board_cells(line)
+        if len(cells) < 4 or not is_valid_ticket_id(cells[0]) or not re.fullmatch(r"[a-z-]+", cells[2]):
             continue
         prio = cells[4].upper() if len(cells) >= 6 and re.fullmatch(r"[Pp][012]", cells[4]) else "P1"
         deps = re.findall(r"\b(\d{3})\b", cells[-1]) if len(cells) >= 5 and cells[-1].lower().startswith("waits") else []
@@ -1671,7 +1703,7 @@ def wv_hub_sync(path):
             continue
         try:
             if kind == "cfg":
-                hub, pc = json.loads(src.read_text(encoding="utf-8")), json.loads(dst.read_text(encoding="utf-8"))
+                hub, pc = json.loads(src.read_text(encoding="utf-8-sig")), json.loads(dst.read_text(encoding="utf-8-sig"))
                 if hub.get("models") and pc.get("models") != hub["models"]:
                     pc["models"] = hub["models"]
                     dst.write_text(json.dumps(pc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -1853,32 +1885,39 @@ def wv_config_path():
 
 
 _wv_models_lock = threading.Lock()
+_wv_models_generation = 0
+
+
+def _wv_invalidate_models():
+    """A query started before a refresh or provider change may no longer publish its results."""
+    global _wv_models_generation
+    with _wv_models_lock:
+        _wv_models_generation += 1
+        _wv_models_cache[0] = 0.0
 
 
 def wv_model_list():
     """The models OpenCode offers. Asking it takes many seconds, so the last good list answers and a list older than 5 minutes is read again in
     the background. Only after a change of the providers (the time is set to 0), or without any list, does the caller wait."""
-    at, models = _wv_models_cache
-    if at is None:
-        try:
-            models = _wv_models_cache[1] = json.loads((REPO_ROOT / "job" / "provider-models.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    if at == 0 or not models:
-        return _wv_model_list_read()
-    if (at is None or time.time() - at >= 300) and _wv_models_lock.acquire(blocking=False):
-        def work():
-            try:
-                _wv_model_list_read()
-            finally:
-                _wv_models_lock.release()
-        _wv_models_cache[0] = time.time()  # a failed read is tried again in 5 minutes
-        threading.Thread(target=work, daemon=True).start()
-    return models
-
-
-def _wv_model_list_read():
     cache_file = REPO_ROOT / "job" / "provider-models.json"
+    with _wv_models_lock:
+        generation = _wv_models_generation
+        at, models = _wv_models_cache
+        if at is None:
+            try:
+                models = _wv_models_cache[1] = json.loads(cache_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        if at != 0 and models:
+            if at is None or time.time() - at >= 300:
+                _wv_models_cache[0] = time.time()  # a failed read is tried again in 5 minutes
+                threading.Thread(target=_wv_model_list_read, args=(generation, cache_file), daemon=True).start()
+            return models
+    return _wv_model_list_read(generation, cache_file)
+
+
+def _wv_model_list_read(generation, cache_file):
+    # Keep the slow CLI outside the lock so an explicit refresh never waits for a stale query.
     models = []
     for args in (["opencode", "models"], ["opencode", "models", "--standalone"]):
         try:
@@ -1889,18 +1928,21 @@ def _wv_model_list_read():
             models = []
         if models:
             break
-    if models:
-        _wv_models_cache[0], _wv_models_cache[1] = time.time(), models
-        try:
-            cache_file.write_text(json.dumps(models), encoding="utf-8")
-        except OSError:
-            pass
-    elif not _wv_models_cache[1]:
-        try:
-            _wv_models_cache[1] = json.loads(cache_file.read_text(encoding="utf-8"))  # the last good list
-        except (OSError, ValueError):
-            pass
-    return _wv_models_cache[1]
+    with _wv_models_lock:
+        if generation != _wv_models_generation:
+            return _wv_models_cache[1]
+        if models:
+            _wv_models_cache[0], _wv_models_cache[1] = time.time(), models
+            try:
+                cache_file.write_text(json.dumps(models), encoding="utf-8")
+            except OSError:
+                pass
+        elif not _wv_models_cache[1]:
+            try:
+                _wv_models_cache[1] = json.loads(cache_file.read_text(encoding="utf-8"))  # the last good list
+            except (OSError, ValueError):
+                pass
+        return _wv_models_cache[1]
 
 
 def wv_agent_file_model(role):
@@ -1917,7 +1959,7 @@ def wv_planner_state(cfg):
 
 
 def wv_providers():
-    cfg = json.loads(wv_config_path().read_text(encoding="utf-8"))
+    cfg = json.loads(wv_config_path().read_text(encoding="utf-8-sig"))
     models = cfg.get("models", {})
     roles = [{"role": r, "model": ((v.get("opencode") or {}).get("model") or ""), "claude": ((v.get("claude") or {}).get("model") or "")} for r, v in models.items() if isinstance(v, dict)]
     if not any(r["role"] == "planner" for r in roles):
@@ -1980,7 +2022,7 @@ def wv_set_claude(role, model):
     if not re.fullmatch(r"[a-z][a-z0-9-]*", str(role)) or not WV_CLAUDE_ID_RE.fullmatch(str(model)):
         return 400, {"error": "Give a role and a Claude model such as sonnet, opus, haiku or claude-sonnet-5-5."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = (cfg.get("models") or {}).get(role)
     files = wv_claude_agent_paths(role)
     if not isinstance(entry, dict):
@@ -2001,7 +2043,7 @@ def wv_claude_fleet(on, model="sonnet"):
     """Master switch: every role on Claude (a backup of the previous setup is written once) and back."""
     backup = _WV_BASE_ROOT / "job" / "claude-fleet-backup.json"
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     agents_dir = REPO_ROOT / ".claude" / "agents"
     mds = sorted(agents_dir.glob("*.md")) if agents_dir.is_dir() else []
     if on:
@@ -2149,7 +2191,7 @@ def wv_set_gemini(role, model):
     if role != "worker" or not WV_GEMINI_ID_RE.fullmatch(str(model)):
         return 400, {"error": "Gemini runs the worker only; give a Gemini model such as gemini-3.8-flash-high."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = cfg.setdefault("models", {}).setdefault("worker", {})
     entry["runtime"] = "gemini"
     entry.setdefault("gemini", {})["model"] = model
@@ -2254,7 +2296,7 @@ def wv_set_codex(role, model):
     if role not in WV_CODEX_ROLES or not WV_CODEX_ID_RE.fullmatch(str(model)):
         return 400, {"error": "Codex runs only: " + ", ".join(WV_CODEX_ROLES) + ". Give a Codex model, or default."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = cfg.setdefault("models", {}).setdefault(role, {})
     entry["runtime"] = "codex"
     entry.setdefault("codex", {})["model"] = model
@@ -2302,7 +2344,7 @@ def wv_set_model(role, model, reload=True):
     if known and model not in known:
         return 400, {"error": f"{model} is not in the list from opencode models."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = (cfg.get("models") or {}).get(role)
     if role == "planner" and not isinstance(entry, dict):
         entry = cfg.setdefault("models", {}).setdefault("planner", {})
@@ -2340,7 +2382,7 @@ def wv_set_implementer(cli):
     if cli != "none" and not shutil.which(WV_CLIS[cli]):
         return 409, {"error": f"{cli} is not installed on this computer (command {WV_CLIS[cli]} not found)."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     cfg.setdefault("models", {}).setdefault("worker", {})["delegateCli"] = cli
     wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     return 200, {"ok": True, "implementer": cli, "note": "Applies from the next worker."}
@@ -2492,7 +2534,7 @@ def wv_connected():
 
 def wv_models_preset(preset):
     backup = _WV_BASE_ROOT / "job" / "models-backup.json"
-    cfg = json.loads(wv_config_path().read_text(encoding="utf-8"))
+    cfg = json.loads(wv_config_path().read_text(encoding="utf-8-sig"))
     cur = {r: ((v.get("opencode") or {}).get("model") or "") for r, v in cfg.get("models", {}).items() if isinstance(v, dict)}
     known = wv_model_list()
     if preset == "free":
@@ -2567,7 +2609,7 @@ def wv_adopt_legacy_keys():
         for k in todo:
             legacy.pop(k, None)
         wv_atomic_write(path, json.dumps(legacy, indent=2))
-        _wv_models_cache[0] = 0.0
+        _wv_invalidate_models()
         wv_opencode_reload()
     except Exception as e:
         print(f"[wv] could not adopt legacy provider keys: {e}", file=sys.stderr)
@@ -2585,7 +2627,7 @@ def wv_connect_provider(provider, key):
         return 500, {"error": "OpenCode's global config has comments or is unreadable; not touching it. Add the key there by hand."}
     wv_set_provider_key(cfg, provider, key)
     wv_write_global_config(cfg)
-    _wv_models_cache[0] = 0.0
+    _wv_invalidate_models()
     wv_opencode_reload()
     return 200, {"ok": True, "provider": provider, "models": len([m for m in wv_model_list() if m.startswith(provider + "/")])}
 
@@ -2605,7 +2647,7 @@ def wv_disconnect_provider(provider):
     if not cfg["provider"][provider]:
         del cfg["provider"][provider]
     wv_write_global_config(cfg)
-    _wv_models_cache[0] = 0.0
+    _wv_invalidate_models()
     wv_opencode_reload()
     return 200, {"ok": True, "provider": provider}
 
@@ -2689,7 +2731,7 @@ def wv_catalog(refresh=False):
 def wv_set_planner(choice):
     choice = str(choice or "")
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = cfg.setdefault("models", {}).setdefault("planner", {})
     if choice in ("claude:sonnet", "claude:opus", "claude:haiku"):
         entry["runtime"] = "claude"
@@ -2789,7 +2831,7 @@ def wv_router_status():
     except OSError:
         pass
     try:
-        cfg = json.loads(wv_config_path().read_text(encoding="utf-8"))
+        cfg = json.loads(wv_config_path().read_text(encoding="utf-8-sig"))
         rt = wv_role_runtime(cfg, "router")
         model = (((cfg.get("models") or {}).get("router") or {}).get(rt) or {}).get("model", "")
         model = model if rt == "opencode" else (rt + " " + (model or "default"))
@@ -2909,7 +2951,7 @@ def wv_designer_state(cfg):
 def wv_set_designer(choice):
     choice = str(choice or "")
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     entry = cfg.setdefault("models", {}).setdefault("designer", {})
     if choice in ("claude:sonnet", "claude:opus", "claude:haiku"):
         entry["runtime"] = "claude"
@@ -3053,7 +3095,7 @@ def wv_claude_role_label(cfg, role):
 def wv_agent_models():
     out = {"tickets": {}, "router": None, "planner": "", "designer": ""}
     try:
-        cfg = json.loads(wv_config_path().read_text(encoding="utf-8"))
+        cfg = json.loads(wv_config_path().read_text(encoding="utf-8-sig"))
         out["planner"], out["designer"] = wv_claude_role_label(cfg, "planner"), wv_claude_role_label(cfg, "designer")
     except Exception:
         pass
@@ -3165,7 +3207,7 @@ WV_FAILOVER_LOCK = threading.Lock()
 
 def wv_failover_cfg():
     try:
-        f = json.loads(wv_config_path().read_text(encoding="utf-8")).get("failover") or {}
+        f = json.loads(wv_config_path().read_text(encoding="utf-8-sig")).get("failover") or {}
     except Exception:
         f = {}
     mode = f.get("mode") if f.get("mode") in ("off", "manual", "script", "haiku", "sonnet") else "haiku"
@@ -3223,7 +3265,7 @@ def _wv_probe_raw(model):
 
 def wv_failover_current(role):
     try:
-        m = (((json.loads(wv_config_path().read_text(encoding="utf-8")).get("models") or {}).get(role) or {}).get("opencode") or {}).get("model")
+        m = (((json.loads(wv_config_path().read_text(encoding="utf-8-sig")).get("models") or {}).get(role) or {}).get("opencode") or {}).get("model")
     except Exception:
         m = ""
     return m or wv_agent_file_model(role)
@@ -3440,7 +3482,7 @@ def wv_set_failover(mode):
     if mode not in ("off", "manual", "script", "haiku", "sonnet"):
         return 400, {"error": "Choose off, manual, script, haiku or sonnet."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     cfg.setdefault("failover", {})["mode"] = mode
     wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     return 200, {"ok": True, "mode": mode}
@@ -3467,7 +3509,7 @@ def wv_pool_usage():
         val = {"max": m.pool_cap(), "running": workers + helpers, "workers": workers, "helpers": helpers}
     except Exception:
         try:
-            n = int(json.loads(wv_config_path().read_text(encoding="utf-8")).get("concurrency", {}).get("maxParallelWorkers") or 4)
+            n = int(json.loads(wv_config_path().read_text(encoding="utf-8-sig")).get("concurrency", {}).get("maxParallelWorkers") or 4)
         except Exception:
             n = 4
         val = {"max": n, "running": len([r for r in wv_board() if r["status"] == "in-progress"]), "workers": 0, "helpers": 0}
@@ -3481,7 +3523,7 @@ def wv_workers_state():
 
 def wv_planner_limit():
     try:
-        v = int(json.loads(wv_config_path().read_text(encoding="utf-8")).get("concurrency", {}).get("maxParallelPlanners") or 4)
+        v = int(json.loads(wv_config_path().read_text(encoding="utf-8-sig")).get("concurrency", {}).get("maxParallelPlanners") or 4)
     except Exception:
         v = 4
     return max(1, min(12, v))
@@ -3507,7 +3549,7 @@ def wv_set_planners(n):
     if not 1 <= n <= 12:
         return 400, {"error": "Give a number from 1 to 12."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     cfg.setdefault("concurrency", {})["maxParallelPlanners"] = n
     wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     return 200, {"ok": True, "max": n, "note": "Applies to writers not yet started. Writers already running are not stopped."}
@@ -3521,7 +3563,7 @@ def wv_set_workers(n):
     if not 1 <= n <= 8:
         return 400, {"error": "Give a number from 1 to 8."}
     path = wv_config_path()
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     cfg.setdefault("concurrency", {})["maxParallelWorkers"] = n
     wv_atomic_write(path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     try:
@@ -3550,33 +3592,46 @@ def wv_worker_say(tid, req):
     inbox = Path(root) / "job" / "inbox"
     if not (inbox / (tid + "-prompt.txt")).exists():
         return 409, {"error": "This worker was started before live messages existed, or it runs on a CLI that takes no messages. Stop and resume it to be able to message it."}
-    if (Path(root) / "job" / "logs" / (tid + "-worker-run.log")).exists() and '"type":"result"' in wv_tail_text(Path(root) / "job" / "logs" / (tid + "-worker-run.log"), 4000):
-        if wv_worker_waiting(Path(root) / "job" / "logs" / (tid + "-worker-run.log")):
+    log = Path(root) / "job" / "logs" / (tid + "-worker-run.log")
+    runtime, ended = wv_worker_state(wv_tail_text(log, 3_000_000))
+    if ended:
+        if runtime == "claude" and wv_worker_waiting(log):
             return 409, {"error": "The worker is waiting for a background command and cannot read messages until it ends. It goes on by itself."}
         return 409, {"error": "The worker already finished. Resume the ticket to continue it."}
-    tail = wv_tail_text(Path(root) / "job" / "logs" / (tid + "-worker-run.log"), 400_000)
-    if wv_codex_ended(tail):
-        return 409, {"error": "The worker already finished. Resume the ticket to continue it."}
-    codex = tail.rfind('"thread.started"') >= 0 and wv_newest_run(tail) == tail.rfind('{"type":"thread.started"')
     import uuid as _uuid
     mid = _uuid.uuid4().hex[:10]
     with open(inbox / (tid + ".jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({"id": mid, "text": text, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False) + "\n")
-    return 200, {"ok": True, "id": mid, "note": "Sent. A Codex worker reads it when its current turn ends." if codex else "Sent. The worker reads it at its next step."}
+    return 200, {"ok": True, "id": mid, "note": "Queued. Codex reads this after its current turn." if runtime == "codex" else "Queued for the worker’s next step."}
+
+
+def wv_inbox_rows(path):
+    """Read complete records, tolerating concurrent appends to the inbox and receipts."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]:
+            yield row
 
 
 def wv_worker_discard(tid, req):
     """Drop a message the worker has not read yet: its id goes to job/inbox/NNN.jsonl.discarded, which the relay checks before delivering."""
     root = wv_worker_root(str(req.get("project") or ""))
-    mid = re.sub(r"[^0-9a-f]", "", str(req.get("id") or ""))[:16]
-    if root is None or not mid:
-        return 400, {"error": "Unknown project or message."}
+    mid = str(req.get("id") or "")
+    if root is None:
+        return 404, {"error": "Unknown project."}
+    if not re.fullmatch(r"[0-9a-f]{1,16}", mid):
+        return 400, {"error": "Invalid message ID."}
     inbox = Path(root) / "job" / "inbox"
-    try:
-        delivered = (inbox / (tid + ".jsonl.delivered")).read_text(encoding="utf-8")
-    except OSError:
-        delivered = ""
-    if mid in delivered:
+    if not any(row["id"] == mid for row in wv_inbox_rows(inbox / (tid + ".jsonl"))):
+        return 404, {"error": "Unknown message."}
+    if any(row["id"] == mid for row in wv_inbox_rows(inbox / (tid + ".jsonl.delivered"))):
         return 409, {"error": "The worker already read this message."}
     with open(inbox / (tid + ".jsonl.discarded"), "a", encoding="utf-8") as f:
         f.write(mid + "\n")
@@ -3658,7 +3713,7 @@ def wv_worker_activity(tid, project):
     log = Path(root) / "job" / "logs" / (tid + "-worker-run.log")
     raw = wv_tail_text(log, 3_000_000)
     tools, mcp, agents, shells, events, mcp_status = {}, {}, [], [], [], []
-    done = False
+    runtime, done = wv_worker_state(raw)
     cost, model = None, ""
     try:
         started_at = log.stat().st_ctime
@@ -3676,9 +3731,7 @@ def wv_worker_activity(tid, project):
             mcp_status = [{"name": x.get("name"), "status": x.get("status")} for x in (m.get("mcp_servers") or [])]
             model = m.get("model") or model
         elif t == "thread.started":
-            done, model = False, "codex"
-        elif t == "wv.codex.end":
-            done = True
+            model = "codex"
         elif t in ("turn.failed", "error"):
             events.append({"kind": "result", "text": wv_codex_error(m)[:300]})
         elif t == "item.completed" and isinstance(m.get("item"), dict):
@@ -3691,11 +3744,9 @@ def wv_worker_activity(tid, project):
             elif m["item"].get("type") == "agent_message" and str(m["item"].get("text") or "").strip():
                 events.append({"kind": "text", "text": str(m["item"]["text"]).strip()[:400]})
         elif t == "result":
-            done = True
             cost = m.get("total_cost_usd", cost)
             events.append({"kind": "result", "text": str(m.get("result") or m.get("subtype") or "")[:300]})
         elif t == "assistant":
-            done = False
             for c in (m.get("message") or {}).get("content") or []:
                 if c.get("type") == "text" and c.get("text", "").strip():
                     events.append({"kind": "text", "text": c["text"].strip()[:400]})
@@ -3712,7 +3763,7 @@ def wv_worker_activity(tid, project):
                         shells.append(str(inp.get("command") or "")[:160])
                     detail = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("description") or ""
                     events.append({"kind": "tool", "name": name, "text": str(detail)[:200]})
-    waiting = wv_worker_waiting(log) if done else []
+    waiting = wv_worker_waiting(log) if done and runtime == "claude" else []
     can_message = not done
     done = done and not waiting
     history = wv_agent_history(Path(root), tid, live_run=(Path(root) / "job" / "inbox" / (tid + "-prompt.txt")).exists() and not done)
@@ -3722,18 +3773,10 @@ def wv_worker_activity(tid, project):
         discarded = {l.strip() for l in (inbox / (tid + ".jsonl.discarded")).read_text(encoding="utf-8").splitlines() if l.strip()}
     except OSError:
         discarded = set()
-    try:
-        delivered = {json.loads(l).get("id") for l in (inbox / (tid + ".jsonl.delivered")).read_text(encoding="utf-8").splitlines() if l.strip()}
-    except OSError:
-        delivered = set()
-    try:
-        for l in (inbox / (tid + ".jsonl")).read_text(encoding="utf-8").splitlines()[-20:]:
-            m = json.loads(l)
-            if m.get("id") in discarded:
-                continue
-            sent.append({"id": m.get("id"), "text": m.get("text", "")[:300], "at": m.get("at"), "delivered": m.get("id") in delivered})
-    except (OSError, ValueError):
-        pass
+    delivered = {m["id"] for m in wv_inbox_rows(inbox / (tid + ".jsonl.delivered"))}
+    for m in list(wv_inbox_rows(inbox / (tid + ".jsonl")))[-20:]:
+        if m["id"] not in discarded:
+            sent.append({"id": m["id"], "text": m.get("text", "")[:300], "at": m.get("at"), "delivered": m["id"] in delivered})
     return 200, {"live": (inbox / (tid + "-prompt.txt")).exists() and not done, "done": done, "tools": tools, "mcp": mcp, "mcpServers": mcp_status,
                  "agents": agents[-20:], "backgroundShells": shells[-10:], "events": events[-60:], "messages": sent, "history": history,
                  "turns": sum(tools.values()), "cost": cost, "model": model, "startedAt": started_at, "waiting": waiting,
@@ -4062,7 +4105,7 @@ def wv_run_action(action, req, tid):
     if action == "wv_models_preset":
         return wv_models_preset(str(req.get("preset", "")))
     if action == "wv_refresh_models":
-        _wv_models_cache[0] = 0.0
+        _wv_invalidate_models()
         return 200, {"ok": True, "models": len(wv_model_list())}
     if action == "wv_set_model":
         if str(req.get("runtime", "")) == "gemini":
@@ -4286,7 +4329,7 @@ def wv_project_group(req):
     if group.lower() == "other":
         group = ""
     try:
-        rows = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8"))
+        rows = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         rows = []
     hit = False
@@ -5187,7 +5230,7 @@ def get_config():
     cfg_path = REPO_ROOT / "specs" / "worker-fleet.config.json"
     if cfg_path.is_file():
         try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8-sig") as f:
                 return json.load(f)
         except Exception:
             pass
@@ -5862,7 +5905,7 @@ def parse_board_md():
             in_table = True
             continue
         if in_table and line_clean.startswith("|"):
-            parts = [p.strip() for p in line_clean.split("|")[1:-1]]
+            parts = _wv_board_cells(line_clean)
             if len(parts) >= 5:
                 tid, title, status, mode = parts[0], parts[1], parts[2], parts[3]
                 # Prio sits between Mode and Runs; legacy 5-column rows
@@ -5879,7 +5922,7 @@ def parse_board_md():
                     tickets.append({
                         "id": tid,
                         "title": title,
-                        "status": status.lower(),
+                        "status": status,
                         "mode": mode.lower(),
                         "prio": prio,
                         "runs": runs,
@@ -6035,11 +6078,11 @@ def wv_worktree_folders():
 
 
 def parse_worktree_ticket_id(branch: str, wt_path: str) -> str:
-    """Parse a 3-digit ticket id from a worktree's branch or directory name."""
+    """Parse the full ticket id from a worktree's branch or directory name."""
     for source in (branch or "", Path(wt_path).name if wt_path else ""):
-        m = re.search(r"(\d{3})", source or "")
+        m = TICKET_ID_RE.search(source or "")
         if m:
-            return m.group(1)
+            return m.group(0)
     return ""
 
 
@@ -6419,12 +6462,14 @@ def wv_drop_ended(workers, board):
     """Without the workers whose ticket is finished: many stop without writing `done`, and their status file then stays in the ticket's folder
     for ever. A quiet worker of a ticket that is done, or that is not on the project's board, has ended; one of an open ticket is stalled."""
     status = {row["id"]: row["status"] for row in board}
+    # A truncated board may be missing more rows after the incomplete one.
+    missing = "done" if all(s in TICKET_STATUSES for s in status.values()) else ""
 
     def ended(w):
         if w.get("role") == "writer" or w.get("heartbeatAgeSec", 0) <= WV_ENDED_AFTER or not status:
             return False
-        m = re.match(r"(?:[A-Za-z]+-)?(\d{3})(?!\d)", str(w.get("ticket", "")).strip())
-        return bool(m) and status.get(m.group(1), "done") == "done"
+        m = re.match(r"(?:[A-Za-z]+-)?([0-9]{3,})(?:-|$)", str(w.get("ticket", "")).strip())
+        return bool(m) and status.get(m.group(1), missing) == "done"
     return [w for w in workers if not ended(w)]
 
 
@@ -6435,11 +6480,15 @@ def _wv_worker_statuses_one():
     return wv_drop_ended(_wv_worker_statuses_all(), wv_board())
 
 
+def _wv_shared_worker_scope():
+    return not getattr(_WV_CTX, "root", None) and WV_FLEETS_FILE.exists()
+
+
 def get_worker_statuses():
     """The hub's own heartbeats plus those of every other registered project (ticket ids as PREFIX-NNN-slug)."""
     # Standalone projects use the same local ticket IDs as the board, merge
     # ledger and hooks. Only a registered hub aggregates projects.
-    if getattr(_WV_CTX, "root", None) or not WV_FLEETS_FILE.exists():
+    if not _wv_shared_worker_scope():
         return _wv_worker_statuses_one()
     rows = []  # wv-neutral-hub: the hub folder has no workers of its own; every project is read the same way
     prefixes = wv_prefixes()
@@ -6528,8 +6577,8 @@ def _wv_workers_shared():
 
 
 def wv_workers_for_page():
-    """The workers of every project for /api/state: at most seconds old, and rebuilt in the background so that no page waits for the scan."""
-    if getattr(_WV_CTX, "root", None):
+    """Cache only the expensive cross-project scan. Standalone reads must see the latest heartbeat."""
+    if not _wv_shared_worker_scope():
         return get_worker_statuses()
     return json.loads(json.dumps(_wv_workers_shared()))  # the caller adds to the rows
 
@@ -7346,6 +7395,8 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             params = {k: v for k, v in req.items() if k not in ("action", "ticket", "key")}
             if action == "chat_call":
                 params = {"call": str(req.get("call") or "")[:30]}
+            elif action == "wv_worker_say":
+                params.pop("text", None)
         else:
             action, ticket, params = "", "", {}
         append_audit_entry(

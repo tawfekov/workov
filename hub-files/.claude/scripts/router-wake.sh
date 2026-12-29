@@ -497,7 +497,7 @@ def snapshot():
 
 def auto_on_approve():
     try:
-        with open(CONFIG, encoding="utf-8") as fh:
+        with open(CONFIG, encoding="utf-8-sig") as fh:
             cfg = json.load(fh)
         return not (isinstance(cfg, dict) and isinstance(cfg.get("dispatch"), dict)
                     and cfg["dispatch"].get("autoOnApprove") is False)

@@ -865,7 +865,7 @@ def update_port_registry(repo_root: Path, config: dict) -> None:
             continue
         other_conf = os.path.join(other, "specs", "worker-fleet.config.json")
         try:
-            with open(other_conf, "r", encoding="utf-8") as f:
+            with open(other_conf, "r", encoding="utf-8-sig") as f:
                 other_config = json.load(f)
         except (OSError, ValueError, RecursionError) as exc:
             print(f"WARNING: cannot read {other_conf}: {getattr(exc, 'strerror', None) or exc}; skipped in the overlap check.")
@@ -1173,7 +1173,7 @@ def main():
     config = {}
     if config_path.is_file():
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
+            with open(config_path, "r", encoding="utf-8-sig") as f:
                 config = json.load(f)
         except Exception as e:
             print(f"Warning: Failed to parse {config_path}: {e}", file=sys.stderr)

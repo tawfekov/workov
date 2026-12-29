@@ -18,7 +18,7 @@ esac
 HUB="$(python3 -I - "$HOME_DIR/hub.json" <<'PYHUB'
 import json, sys
 try:
-    print(str(json.load(open(sys.argv[1], encoding="utf-8")).get("root", "")).replace(chr(92), "/").rstrip("/"))
+    print(str(json.load(open(sys.argv[1], encoding="utf-8-sig")).get("root", "")).replace(chr(92), "/").rstrip("/"))
 except Exception:
     pass
 PYHUB
@@ -111,7 +111,7 @@ router_runtime() {
   python3 -I - "$HERE/specs/worker-fleet.config.json" <<'PYRT'
 import json, re, sys
 try:
-    r = (json.load(open(sys.argv[1], encoding="utf-8")).get("models") or {}).get("router") or {}
+    r = (json.load(open(sys.argv[1], encoding="utf-8-sig")).get("models") or {}).get("router") or {}
     rt, first = r.get("runtime"), {"claude": "sonnet", "codex": "default"}
     m = str((r.get(rt) or {}).get("model") or first[rt]) if rt in first else ""
     print(rt + " " + (m if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", m) else first[rt]) if rt in first else "opencode")

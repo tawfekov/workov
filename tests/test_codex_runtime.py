@@ -25,12 +25,18 @@ PROMPT = "Build ticket 012 solo. Project folder (work only inside it): %s. Ticke
 
 # a stand-in for `codex exec --json ... -`: it logs its arguments and prompt, then answers like the real one
 STUB = '''import json, os, sys
+if "resume" in sys.argv and os.environ.get("REJECT_RESUME"):
+    print(json.dumps({"type": "error", "message": "Unknown session"}))
+    sys.exit(1)
 prompt = sys.stdin.buffer.read().decode("utf-8")
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"args": sys.argv[1:], "prompt": prompt}) + "\\n")
 say = lambda **k: print(json.dumps(k, separators=(",", ":")), flush=True)
 say(type="thread.started", thread_id="%s")
 say(type="turn.started")
+if "resume" in sys.argv and os.environ.get("FAIL_RESUME"):
+    say(type="turn.failed", error={"message": "No response"})
+    sys.exit(0)  # even a wrapper that exits zero must not acknowledge an incomplete turn
 if os.environ.get("STUB_FAIL"):
     say(type="turn.failed", error={"message": "You have hit your usage limit."})
     sys.exit(1)
@@ -45,7 +51,7 @@ say(type="turn.completed", usage={"input_tokens": 1, "cached_input_tokens": 0, "
 def server(root, **extra):
     """The Codex functions of the shipped dashboard server, without starting it."""
     src = SERVER.read_text(encoding="utf-8")
-    want = lambda n: (isinstance(n, ast.FunctionDef) and ("codex" in n.name or n.name in ("wv_role_runtime", "wv_newest_run"))) or (  # noqa: E731
+    want = lambda n: (isinstance(n, ast.FunctionDef) and ("codex" in n.name or n.name in ("wv_role_runtime", "wv_newest_run", "wv_worker_state"))) or (  # noqa: E731
         isinstance(n, ast.Assign) and any("codex" in getattr(t, "id", "").lower() for t in n.targets))
     ns = {"re": re, "json": json, "os": os, "time": time, "subprocess": subprocess, "Path": Path, "WV_NOWIN": 0, "_wv_keep": lambda s, n: s[:n], "_wv_clip": lambda s, n: s[:n],
           "wv_config_path": lambda: root / "specs" / "worker-fleet.config.json", "wv_atomic_write": lambda p, t: Path(p).write_text(t, encoding="utf-8")}
@@ -75,18 +81,6 @@ class Dispatcher(unittest.TestCase):
             self.assertIn(str(Path(d) / ".git"), roots, "without it a commit in the worktree is refused")
             self.assertEqual(DISPATCH.codex_command(d, "C:/wt", "gpt-x")[-2:], ["-m", "gpt-x"])
 
-    def test_the_launched_worker_is_recognised_and_its_prompt_stays_off_the_command_line(self):
-        with tempfile.TemporaryDirectory() as d:
-            calls = []
-            with mock.patch.object(DISPATCH.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw))), mock.patch.object(DISPATCH, "worktree_of", lambda b, s: d), \
-                    mock.patch.object(DISPATCH, "branch_of", lambda b, s: "feat/012-x"):
-                DISPATCH.launch_codex(Path(d), "012", "012-x", PROMPT % d + ' Secret "quotes" & %PATH%', {}, None, 0, "default")
-            cmd, kw = calls[0]
-            self.assertEqual(kw["cwd"], d)
-            self.assertFalse(any("Secret" in a for a in cmd))
-            self.assertIn("Secret", (Path(d) / "job" / "inbox" / "012-prompt.txt").read_text(encoding="utf-8"))
-            self.assertEqual(SESSIONS.worker_of(subprocess.list2cmdline(cmd)), (SESSIONS.norm(d), "012"))
-
     def test_a_claude_limit_does_not_hold_a_worker_moved_to_codex(self):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / "specs" / "tickets"
@@ -97,6 +91,91 @@ class Dispatcher(unittest.TestCase):
                 for runtime, want in (("codex", [("012", "012-x")]), ("claude", [])):
                     with mock.patch.object(DISPATCH, "worker_runtime", lambda b, s, c, r=runtime: (r, "")):
                         self.assertEqual(DISPATCH.due(d, 1), want)
+
+
+class TicketWorktree(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
+        self.enterContext(mock.patch.object(Path, "home", return_value=self.home))
+        self.enterContext(mock.patch.object(DISPATCH, "hub_cfg", return_value={"models": {"worker": {"runtime": "codex"}}}))
+        self.root = self.home / "shop"
+        self.root.mkdir()
+        self.git("init", "-b", "main")
+        self.git("-c", "user.name=Test", "-c", "user.email=a@example.invalid", "commit", "--allow-empty", "-m", "base")
+        self.wt = DISPATCH.ticket_wt(self.root, "012-x")
+        self.brief = self.root / "job/briefs/012-worker.md"
+        self.brief.parent.mkdir(parents=True)
+        self.brief.write_text('Secret "quotes" & %PATH%', encoding="utf-8")
+        self.board = self.root / "specs/tickets/BOARD.md"
+        self.board.parent.mkdir(parents=True)
+        self.board.write_text("| 012 | X | ready | solo | now |\n", encoding="utf-8")
+        self.ledger = self.root / "job/router-state.json"
+        self.prompt = self.root / "job/inbox/012-prompt.txt"
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def launch(self):
+        # Exercise the real Git and dispatcher paths. Intercept only worker launches.
+        popen = subprocess.Popen
+        workers = []
+
+        def capture(cmd, **kw):
+            if cmd[0] == "git":
+                return popen(cmd, **kw)
+            workers.append((cmd, kw["cwd"]))
+
+        with mock.patch.object(subprocess, "Popen", capture):
+            started = DISPATCH.launch(str(self.root), "shop", "012", "012-x", False)
+        self.assertEqual(started, bool(workers))
+        return workers
+
+    def assert_refused(self):
+        self.assertEqual(self.launch(), [])
+        self.assertTrue(self.brief.exists())
+        self.assertFalse(self.prompt.exists())
+        self.assertFalse(self.ledger.exists())
+        self.assertIn("| ready |", self.board.read_text(encoding="utf-8"))
+
+    def test_failed_creation_leaves_the_ticket_ready(self):
+        self.git("branch", "-m", "master")
+        self.assert_refused()
+
+    def test_existing_directory_on_the_wrong_branch_is_refused(self):
+        self.git("worktree", "add", "-b", "unrelated", str(self.wt))
+        self.assert_refused()
+
+    def test_the_project_checkout_cannot_be_the_ticket_worktree(self):
+        self.git("checkout", "-b", "feat/012-x")
+        heartbeat = self.root / "job/status.json"
+        heartbeat.write_text('{"phase":"blocked"}', encoding="utf-8")
+        self.assert_refused()
+        self.assertEqual(json.loads(heartbeat.read_text(encoding="utf-8"))["phase"], "blocked")
+
+    def test_a_replaced_worktree_is_refused_even_on_the_same_branch(self):
+        self.git("worktree", "add", "-b", "feat/012-x", str(self.wt))
+        (self.wt / ".git").unlink()
+        self.git("init", "-b", "feat/012-x", str(self.wt))
+        self.git("-C", str(self.wt), "-c", "user.name=Test", "-c", "user.email=a@example.invalid", "commit", "--allow-empty", "-m", "unrelated")
+        self.assert_refused()
+
+    def test_existing_registered_worktree_on_the_recorded_branch_is_reused(self):
+        self.git("worktree", "add", "-b", "worker/012-x", str(self.wt))
+        self.ledger.write_text('{"dispatched":[{"ticket":"012-x","branch":"worker/012-x"}]}', encoding="utf-8")
+        (_, cwd), = self.launch()
+        self.assertTrue(self.wt.samefile(cwd))
+        self.assertIn("on branch worker/012-x", self.prompt.read_text(encoding="utf-8"))
+
+    def test_the_launched_worker_is_recognised_and_its_prompt_stays_off_the_command_line(self):
+        (cmd, cwd), = self.launch()
+        self.assertTrue(self.wt.samefile(cwd))
+        self.assertTrue(self.wt.samefile(cmd[cmd.index("-C") + 1]))
+        self.assertFalse(any("Secret" in a for a in cmd))
+        self.assertIn("Secret", self.prompt.read_text(encoding="utf-8"))
+        self.assertEqual(SESSIONS.worker_of(subprocess.list2cmdline(cmd)), (SESSIONS.norm(str(self.root)), "012"))
+        self.assertFalse(self.brief.exists())
+        self.assertEqual(json.loads(self.ledger.read_text(encoding="utf-8"))["dispatched"][0]["lastPhase"], "building")
 
 
 class Relay(unittest.TestCase):
@@ -134,6 +213,17 @@ class Relay(unittest.TestCase):
             self.assertEqual((r.returncode, len(calls)), (1, 1))
             self.assertIn("usage limit", r.stdout)
 
+    def test_a_rejected_or_incomplete_resume_does_not_acknowledge_owner_messages(self):
+        for failure in ("REJECT_RESUME", "FAIL_RESUME"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as d:
+                inbox = Path(d) / "012.jsonl"
+                r, _ = self.run_relay(d, STUB_INBOX=str(inbox), **{failure: "1"})
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(Path(str(inbox) + ".delivered").exists())
+                self.assertIn("use the blue one", inbox.read_text(encoding="utf-8"))
+                self.assertIn("resend", r.stdout.lower())
+                self.assertNotIn("use the blue one", r.stdout)
+
 
 @unittest.skipUnless(git_bash() and shutil.which("python3"), "needs bash and python3")
 class Router(unittest.TestCase):
@@ -149,6 +239,10 @@ class Router(unittest.TestCase):
             'echo \'{"type":"thread.started","thread_id":"cx-1"}\'\n'
             'if [ "${CLAUDE_FAIL:-0}" = 1 ]; then echo \'{"type":"turn.failed","error":{"message":"usage limit"}}\'; exit 1; fi\n'
             'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"reconciled one project"}}\'\necho \'{"type":"turn.completed","usage":{}}\'\n', encoding="utf-8")
+
+    def test_bom_config_selects_codex(self):
+        out, calls = self.rig.run_loop("codex", cycles=1, encoding="utf-8-sig")
+        self.assertEqual([c.split()[0] for c in calls], ["codex"], out)
 
     def test_a_cycle_runs_on_codex_and_the_next_one_continues_it(self):
         out, calls = self.rig.run_loop("codex")
@@ -261,9 +355,11 @@ class Server(unittest.TestCase):
         self.assertEqual((run["steps"][0]["out"], run["steps"][1]["input"]["file_path"], run["steps"][4]["text"]), ("2 failed", "a.ts", "stopped: limit"))
 
     def test_the_end_of_an_old_run_does_not_end_the_new_one(self):
-        ended = self.ns["wv_codex_ended"]
+        state = self.ns["wv_worker_state"]
         start, end = '{"type":"thread.started","thread_id":"a"}\n', '{"type": "wv.codex.end", "code": 0}\n'
-        self.assertEqual([ended(start), ended(start + end), ended(start + end + start), ended(start + end + '{"type":"system","subtype":"init"}\n')], [False, True, False, False])
+        init = '{"type":"system","subtype":"init"}\n'
+        self.assertEqual([state(start), state(start + end), state(start + end + start), state(start + end + init)],
+                         [("codex", False), ("codex", True), ("codex", False), ("claude", False)])
 
 
 class Telemetry(unittest.TestCase):

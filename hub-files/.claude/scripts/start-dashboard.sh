@@ -21,7 +21,7 @@ if re.match(r"^/[a-zA-Z]/", root):
     root = root[1] + ":" + root[2:]
 root = root.replace(chr(92), "/").rstrip("/").lower()
 try:
-    d = json.load(open(sys.argv[2], encoding="utf-8"))
+    d = json.load(open(sys.argv[2], encoding="utf-8-sig"))
     import os
     hub = str(d.get("root", ""))
     if not (os.path.exists(hub) and os.path.exists(sys.argv[1]) and os.path.samefile(hub, sys.argv[1])):
@@ -117,7 +117,7 @@ CONFIG_CTRL_KEY=""
 if [ -f "$CONFIG_FILE" ]; then
   if CONFIG_OUT="$(python3 -I -c '
 import json, sys, unicodedata
-with open(sys.argv[1], encoding="utf-8") as f:
+with open(sys.argv[1], encoding="utf-8-sig") as f:
     cfg = json.load(f)
 if not isinstance(cfg, dict):
     sys.exit(1)
@@ -346,7 +346,7 @@ def cmd_pick(port, config):
             return d
 
     try:
-        with open(config, "r", encoding="utf-8") as f:
+        with open(config, "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except Exception:
         cfg = {}
@@ -367,7 +367,7 @@ def cmd_pick(port, config):
 def cmd_save(port, config):
     tmp = None
     try:
-        with open(config, "r", encoding="utf-8") as f:
+        with open(config, "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
         if not isinstance(cfg, dict):
             raise ValueError("the config root is not a JSON object")
@@ -436,7 +436,7 @@ def cmd_token(auth_file, port, config):
             return
         remote = True
         try:
-            with open(config, "r", encoding="utf-8") as f:
+            with open(config, "r", encoding="utf-8-sig") as f:
                 cfg = json.load(f)
             val = cfg.get("dashboard", {}).get("allowRemoteActions")
             if isinstance(val, bool):

@@ -50,10 +50,19 @@ class Worktrees(unittest.TestCase):
 
 
 class Shared(unittest.TestCase):
+    def test_standalone_state_reflects_a_heartbeat_immediately(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(ds, "WV_FLEETS_FILE", Path(tmp) / "missing.json"), \
+                mock.patch.object(ds, "get_worker_statuses", side_effect=[[], [{"ticket": "050"}]]):
+            self.assertEqual(ds.wv_workers_for_page(), [])
+            self.assertEqual(ds.wv_workers_for_page(), [{"ticket": "050"}])
+
     def test_a_page_cannot_change_the_shared_workers(self):
-        with mock.patch.object(ds, "get_worker_statuses", return_value=[{"ticket": "001"}]):
+        with mock.patch.object(ds, "WV_FLEETS_FILE", Path(__file__)), \
+                mock.patch.object(ds, "get_worker_statuses", return_value=[{"ticket": "001"}]) as scan:
             ds.wv_workers_for_page()[0]["budget"] = 5
             self.assertEqual(ds.wv_workers_for_page(), [{"ticket": "001"}])
+            scan.assert_called_once()
 
     def test_a_reset_baseline_shows_at_once(self):
         with mock.patch.object(ds.telemetry_mod, "read_baseline", side_effect=["a", "a", "b"]), \
@@ -68,19 +77,21 @@ class Models(unittest.TestCase):
             (Path(tmp) / "job").mkdir()
             if disk:
                 (Path(tmp) / "job" / "provider-models.json").write_text(json.dumps(disk), encoding="utf-8")
-            asked, me = [], threading.get_ident()
+            asked, me = [], threading.current_thread()
             done = threading.Event()
 
             def run(*_a, **_k):
-                asked.append(threading.get_ident() == me)
+                asked.append(threading.current_thread())
                 done.set()
                 return mock.Mock(stdout="new/model\n")
             with mock.patch.object(ds, "REPO_ROOT", Path(tmp)), mock.patch.object(ds, "_wv_models_cache", cache), mock.patch.object(ds.subprocess, "run", run):
                 got = ds.wv_model_list()
                 done.wait(2 if cache[1] != ["fresh/model"] else 0.2)
-                with ds._wv_models_lock:  # the background read has ended
-                    pass
-            return got, any(asked), bool(asked)
+                for thread in asked:
+                    if thread is not me:
+                        thread.join(2)
+                        self.assertFalse(thread.is_alive())
+            return got, me in asked, bool(asked)
 
     def test_after_a_start_the_saved_list_answers_at_once(self):
         self.assertEqual(self.ask([None, []], ["old/model"]), (["old/model"], False, True))
@@ -96,6 +107,36 @@ class Models(unittest.TestCase):
 
     def test_a_fresh_list_is_not_read_again(self):
         self.assertEqual(self.ask([time.time(), ["fresh/model"]]), (["fresh/model"], False, False))
+
+    def test_late_background_query_cannot_undo_a_manual_refresh(self):
+        started, release = threading.Event(), threading.Event()
+        background = []
+
+        def query(*args, **kwargs):
+            if not started.is_set():
+                background.append(threading.current_thread())
+                started.set()
+                release.wait(5)
+                return mock.Mock(stdout="old/model\n")
+            return mock.Mock(stdout="new/model\n")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(ds, "REPO_ROOT", Path(tmp)), \
+                mock.patch.object(ds, "_wv_models_cache", [time.time() - 900, ["cached/model"]]), \
+                mock.patch.object(ds.subprocess, "run", query):
+            (Path(tmp) / "job").mkdir()
+            self.assertEqual(ds.wv_model_list(), ["cached/model"])
+            self.assertTrue(started.wait(2))
+            try:
+                status, result = ds.wv_run_action("wv_refresh_models", {}, "")
+                self.assertEqual((status, result["models"]), (200, 1))
+            finally:
+                release.set()
+                background[0].join(2)
+            self.assertFalse(background[0].is_alive())
+            self.assertEqual(ds.wv_model_list(), ["new/model"])
+            saved = (Path(tmp) / "job" / "provider-models.json").read_text(encoding="utf-8")
+            self.assertEqual(json.loads(saved), ["new/model"])
 
 
 if __name__ == "__main__":

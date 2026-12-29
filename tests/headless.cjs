@@ -7,7 +7,9 @@ const env = { ...process.env, HOME: home, USERPROFILE: home, WORKOV_HOME: data, 
 const sh = (args, cwd) => { const r = spawnSync(P.bash(), args, { cwd, env, encoding: 'utf8', timeout: 240000 }); if (r.status) { console.error(r.stdout + r.stderr); throw new Error(args.join(' ') + ' ended with ' + (r.status ?? r.signal)); } return r.stdout; };
 (async () => {
   sh([sl(path.join(__dirname, '..', 'install.sh')), '--hub', hub]); const cfg = hub + '/specs/worker-fleet.config.json', c = JSON.parse(fs.readFileSync(cfg, 'utf8'));
-  c.dashboard = { ...(c.dashboard || {}), port, tunnel: { ...((c.dashboard || {}).tunnel || {}), provider: 'local' } }; fs.writeFileSync(cfg, JSON.stringify(c, null, 2));
+  c.dashboard = { ...(c.dashboard || {}), port, tunnel: { ...((c.dashboard || {}).tunnel || {}), provider: 'local' } };
+  // A Windows editor can add a UTF-8 byte order mark. The launcher must still use the configured port.
+  fs.writeFileSync(cfg, '\uFEFF' + JSON.stringify(c, null, 2));
   try {
     sh(['.claude/scripts/start-dashboard.sh'], hub); let r = null;
     for (let i = 0; i < 40 && !r; i++) { r = await fetch(`http://127.0.0.1:${port}/`).catch(() => null); if (!r) await new Promise((k) => setTimeout(k, 500)); }

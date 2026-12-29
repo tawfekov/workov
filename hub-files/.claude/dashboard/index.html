@@ -18105,7 +18105,7 @@ window.wvGit = { openProject: function (name) { if (window.wvWorkspace) window.w
   }
   function msgsHtml(d) {
     return (d.messages || []).slice().reverse().map(function (m) {
-      return '<li class="wvl-msg' + (m.delivered ? '' : ' q') + '"><span style="color:var(--lamp-' + (m.delivered ? 'run' : 'attn') + ')">' + ic(m.delivered ? 'check' : 'clock') + '</span><div style="flex:1;min-width:0"><p>' + esc(m.text) + '</p><div class="when">' + (m.delivered ? 'Read by the worker' : 'Waiting: sent when the worker finishes its current step') + '</div></div>' + (m.delivered ? '' : '<button type="button" class="btn btn-sm" data-del="' + esc(m.id) + '" aria-label="Discard queued message">' + ic('x') + 'Discard</button>') + '</li>';
+      return '<li class="wvl-msg' + (m.delivered ? '' : ' q') + '"><span style="color:var(--lamp-' + (m.delivered ? 'run' : 'attn') + ')">' + ic(m.delivered ? 'check' : 'clock') + '</span><div style="flex:1;min-width:0"><p>' + esc(m.text) + '</p><div class="when">' + (m.delivered ? 'Read by the worker' : d.done ? 'Delivery unconfirmed. Resend when the worker is running.' : 'Waiting for the worker to read this message') + '</div></div>' + (m.delivered ? '' : '<button type="button" class="btn btn-sm" data-del="' + esc(m.id) + '" aria-label="Discard queued message">' + ic('x') + 'Discard</button>') + '</li>';
     }).join('');
   }
   function feedHtml(d) {
