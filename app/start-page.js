@@ -46,9 +46,10 @@ async function launch() {
   if (r && r.ok) return; // the window is already moving to the dashboard
   launching = false; $('bar').hidden = true; $('lead').textContent = 'The dashboard did not start in time. Check Python and the fleet folder, then try again.'; $('foot').hidden = false; timer = setInterval(check, 4000);
 }
+let asking = false; // one round at a time
 async function check() {
-  if (busy || launching) return;
-  const r = await fleetSetup.checks(); if (!r) return;
+  if (busy || launching || asking) return;
+  asking = true; const r = await fleetSetup.checks().finally(() => { asking = false; }); if (!r || busy || launching) return;
   offering = [];
   if (r.ready && !force && !r.offer.length) { rows(r); return launch(); }
   if (r.ready && !force) { // everything required is in place: offer the optional accounts once, then continue

@@ -607,7 +607,7 @@ app.whenReady().then(async () => {
   tray.on('click', open); tray.on('double-click', open);
   app.setAppUserModelId('app.workeve');
   setupChat(); setupIpc(); readLoginItem(); applyLoginItem(); createWindow(); startPet(); updateTray();
-  if (START_HIDDEN) { const first = setup.checks(cfg); if (!first.ready) toast(APP_NAME + ' needs setup', first.claude.loggedIn ? 'A required tool is missing. Open ' + APP_NAME + ' to finish.' : 'Sign in to Claude to use the chat and planner.', open); }
+  if (START_HIDDEN) { const first = await setup.checks(cfg); if (!first.ready) toast(APP_NAME + ' needs setup', first.claude.loggedIn ? 'A required tool is missing. Open ' + APP_NAME + ' to finish.' : 'Sign in to Claude to use the chat and planner.', open); }
   if (process.argv.includes('--chat')) openChat();
   setInterval(poll, 15000);
 });
