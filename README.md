@@ -59,6 +59,17 @@ mirror in line with it, writes the plan as a fleet ticket, and delivers (GitLab 
 in `~/.claude/ejadtask.json` (see `profile.example.json`); credentials are read from the environment only (`HR_EMAIL`,
 `HR_PASS`, `PLANE_API_KEY`) and never written anywhere.
 
+## Runtimes and accounts
+
+Each role runs on one runtime, chosen on the dashboard under **Providers > Agents & planner**:
+
+- **OpenCode**: any provider you connect with an API key. Those keys are used only by OpenCode.
+- **Claude Code**: your Claude plan.
+- **Codex** (worker and router): your ChatGPT plan, after `npm install -g @openai/codex` and `codex login`.
+- **Antigravity** (worker): your Google AI plan.
+
+The desktop pet has its own choice in its settings, under **Brain**: Claude, OpenCode or Codex, and the model.
+
 ## Layered settings
 
 Which model and runtime a ticket runs with is resolved in one place, `wv-bin/wv-settings.py`, from four layers, lowest to highest:

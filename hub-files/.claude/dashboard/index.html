@@ -14840,6 +14840,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             </div>
             <p class="sr-only" id="pvp-live" aria-live="polite"></p>
             <div id="pvp-status" class="z-pvstatus" role="status" aria-live="polite" hidden></div>
+            <p class="z-pvstatus" id="pvp-oc-note"><b>Providers connected with an API key work only through OpenCode.</b> They run the roles whose runtime is OpenCode, and the pet when its runtime is OpenCode. To use a Claude, ChatGPT or Google plan instead, sign in under <button type="button" class="btn btn-sm" id="pvp-oc-go">Agents &amp; planner</button></p>
             <div class="pvp-grid" id="pvp-grid"></div>
             <button type="button" class="btn btn-sm" id="pvp-more" hidden>Show more</button>
             <h2 class="z-sec z-gap" id="pvp-roles-h">Roles</h2>
@@ -15008,7 +15009,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           intro.append(
             lk,
             document.createTextNode(
-              '. The runtime itself (OpenCode or Claude Code) is chosen when the fleet is set up.',
+              '. The provider also decides the runtime: claude runs on Claude Code, gemini on Antigravity, codex on Codex, and every API key provider on OpenCode.',
             ),
           );
           body.append(intro);
@@ -15807,7 +15808,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             el(
               'p',
               'pvp-note',
-              'Not possible: the router, tester, merger and the other OpenCode agents cannot run on plan models. Anthropic does not allow other tools to use a Claude plan sign-in. For those, connect Anthropic with an API key.',
+              'A Claude plan works only through Claude Code, so roles set to OpenCode cannot use it. For those, connect Anthropic (or another provider) with an API key.',
             ),
           );
           return box;
@@ -15834,6 +15835,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             step(ol, 'Create an API key and copy it. Most providers show it only once.');
             step(ol, 'Paste it in the field on the card and press Connect.');
             step(ol, 'Press Test: it sends one tiny prompt to prove the key works.');
+            step(ol, 'Choose one of its models for a role under Agents & planner. The role then runs on OpenCode: Claude Code, Codex and Antigravity do not use this key.');
             box.append(ol);
             if (p.alsoLogin)
               box.append(
@@ -16507,6 +16509,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           state.shown += 48;
           renderGrid();
         };
+        $('pvp-oc-go').onclick = function () { $('pvp-tab-agents').click(); };
         $('pvp-refresh').onclick = function () {
           load(true);
         };
