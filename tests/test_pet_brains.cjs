@@ -69,6 +69,24 @@ t('OpenCode: verify the authenticated MCP status endpoint before starting a turn
     }
   } finally { server.close(); }
 });
+t('OpenCode 2: its own status address, flag and way to delete a session', async () => {
+  const answers = [[], [{ name: 'pet', status: { status: 'connected' } }]], asked = [];
+  let last;
+  const server = http.createServer((q, s) => { asked.push(q.url.split('?')[0]); last = answers.length ? answers.shift() : last; s.end(JSON.stringify({ location: {}, data: last })); });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const connect = () => Cli.connect('http://127.0.0.1:' + server.address().port, 'secret', tmp, Promise.resolve());
+  try {
+    assert.strictEqual(await connect(), true);
+    assert.deepStrictEqual(asked, ['/api/mcp', '/api/mcp'], 'an empty list is asked again');
+    for (const l of [[{ name: 'pet', status: { status: 'failed' } }], [{ name: 'pet', status: { status: 'connected' } }, { name: 'owner', status: { status: 'connected' } }]]) {
+      answers.push(l);
+      await assert.rejects(connect(), /pet tools/);
+    }
+  } finally { server.close(); }
+  const { args, drop } = Cli.PROGRAMS.opencode;
+  assert.deepStrictEqual([true, false].map((v2) => args({ at: 'http://x', v2 })[1]), ['--server', '--attach']);
+  assert.deepStrictEqual([true, false].map((v2) => drop('ses_1', v2).includes('--standalone')), [true, false]);
+});
 t('Codex: read-only, no shell, none of the owner’s settings; the conversation goes along', async () => {
   const x = rig({ brain: 'codex' }, (r, say, end) => { say({ type: 'thread.started', thread_id: 'a' }); say({ type: 'item.completed', item: { type: 'reasoning', text: 'hm' } }); say({ type: 'item.completed', item: { type: 'agent_message', text: '[normal] All good.' } }); end(0); }); await x.b.say('first'); await wait(); await x.b.say('second'); await wait();
   const [a, b] = x.runs, l = a.args.join(' '); for (const w of ['--sandbox read-only', '--ephemeral', '--ignore-user-config', 'features.shell_tool=false', 'approval_policy=never', 'bearer_token_env_var=WV_PET_TOKEN']) assert.ok(l.includes(w), w); assert.ok(!a.args.includes('-m') && !l.includes(a.env.WV_PET_TOKEN)); assert.ok(a.text.includes('running on Codex') && b.text.includes('Owner: first') && b.text.includes('You: All good.'));

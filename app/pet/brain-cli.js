@@ -44,12 +44,12 @@ const PROGRAMS = {
   opencode: {
     label: 'OpenCode', keeps: true,
     serve: ['serve', '--hostname', '127.0.0.1', '--port', '0'],
-    args: (r) => ['run', '--attach', r.at, '--format', 'json', '--agent', 'pet', '--title', 'Workov-pet', ...(r.sid ? ['--session', r.sid] : []), ...(MODEL.test(r.model) ? ['-m', r.model] : [])],
+    args: (r) => ['run', r.v2 ? '--server' : '--attach', r.at, '--format', 'json', '--agent', 'pet', '--title', 'Workov-pet', ...(r.sid ? ['--session', r.sid] : []), ...(MODEL.test(r.model) ? ['-m', r.model] : [])],
     env: (r) => ({ OPENCODE_SERVER_PASSWORD: r.tools.secret, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...modelSettings(r.model), share: 'disabled', snapshot: false,
       mcp: { pet: { type: 'remote', url: r.url, headers: { Authorization: 'Bearer ' + r.tools.secret }, oauth: false, enabled: true, timeout: 90000 } },
       agent: { pet: { mode: 'primary', description: 'The desktop pet', prompt: r.system, permission: { '*': 'deny', skill: 'deny', 'pet_*': 'allow' } } } }) }),
     read(e) { return { sid: e.sessionID, text: e.type === 'text' && e.part && e.part.text, error: e.type === 'error' && (e.error?.message || e.error?.data?.message || e.error?.type || 'OpenCode stopped') }; },
-    drop: (sid) => ['session', 'delete', sid],
+    drop: (sid, v2) => ['session', 'delete', sid, ...(v2 ? ['--standalone'] : [])], // OpenCode 2 would start its background service for this
   },
   codex: {
     label: 'Codex', keeps: false,
@@ -63,12 +63,19 @@ const PROGRAMS = {
 
 // the first request makes OpenCode load this folder and connect to the tools; the pet's server hears when it has read their list
 async function connect(url, secret, dir, listed) {
-  const r = await fetch(`${url}/mcp?directory=${encodeURIComponent(path.resolve(dir))}`, { headers: { authorization: 'Basic ' + Buffer.from('opencode:' + secret).toString('base64') }, signal: AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error('OpenCode refused the connection (' + r.status + ')');
-  const servers = await r.json().catch(() => null);
+  const ask = async (at) => {
+    const r = await fetch(`${url}${at}?directory=${encodeURIComponent(path.resolve(dir))}`, { headers: { authorization: 'Basic ' + Buffer.from('opencode:' + secret).toString('base64') }, signal: AbortSignal.timeout(20000) });
+    return r.ok ? r.json().catch(() => null) : r.status;
+  };
+  // OpenCode 2 answers at /api/mcp with a list that fills while it connects, OpenCode 1 at /mcp once it is connected
+  let list = await ask('/api/mcp'); const v2 = Array.isArray(list?.data), until = Date.now() + 20000;
+  while (v2 && Date.now() < until && !(list?.data || []).some((x) => x.name === 'pet' && /^(connected|failed)$/.test(x.status?.status))) { await new Promise((ok) => setTimeout(ok, 200)); list = await ask('/api/mcp'); }
+  const servers = v2 ? Object.fromEntries((list?.data || []).map((x) => [x.name, x.status])) : await ask('/mcp');
+  if (typeof servers === 'number') throw new Error('OpenCode refused the connection (' + servers + ')');
   if (servers?.pet?.status !== 'connected' || Object.keys(servers).length !== 1) throw new Error('OpenCode could not connect exclusively to the pet tools.');
   let t; await Promise.race([listed, new Promise((_, no) => { t = setTimeout(() => no(new Error('OpenCode did not load the tools of the pet')), 20000); })]).finally(() => clearTimeout(t));
   await new Promise((ok) => setTimeout(ok, 250)); // it has the list; now it registers them
+  return v2;
 }
 
 function create({ dir, cfg, memory, tools, emit, start = spawn, kill = os.killTree, link = connect, timeout = WAIT }) {
@@ -79,7 +86,7 @@ function create({ dir, cfg, memory, tools, emit, start = spawn, kill = os.killTr
     return start(os.WIN ? name : exe || name, args, { cwd: dir, env: { ...base, PWD: path.resolve(dir), ...env }, shell: os.WIN, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); };
   const halt = (r) => { const p = r.p; r.p = null; r.busy = false; clearTimeout(r.timer); if (p && p.pid) Promise.resolve(kill(p.pid)).catch(() => {}); };
   const down = (r) => { r.tools.stop(); const s = r.server; r.server = null; if (s && s.pid) Promise.resolve(kill(s.pid)).catch(() => {}); };
-  function end() { const r = run; run = null; if (!r) return; r.over = true; halt(r); down(r); if (r.sid && r.prog.drop) { try { const p = launch(r.name, r.prog.drop(r.sid), {}); p.on('error', () => {}); p.stdin.end(); } catch { /* it stays in OpenCode's list */ } } }
+  function end() { const r = run; run = null; if (!r) return; r.over = true; halt(r); down(r); if (r.sid && r.prog.drop) { try { const p = launch(r.name, r.prog.drop(r.sid, r.v2), {}); p.on('error', () => {}); p.stdin.end(); } catch { /* it stays in OpenCode's list */ } } }
   async function begin(text) {
     let listed; const isListed = new Promise((ok) => { listed = ok; }), c = cfg(), { z } = require('zod'), facts = c.remember ? memory.pick(text) : [];
     const r = { name: c.brain, prog: PROGRAMS[c.brain], model: c.brain === 'codex' ? c.modelCodex : c.modelOpencode, facts, turns: 0, log: [], system: system(c, facts) };
@@ -94,7 +101,7 @@ function create({ dir, cfg, memory, tools, emit, start = spawn, kill = os.killTr
       t = setTimeout(() => no(new Error(r.prog.label + ' did not start')), 30000); p.on('error', no); p.on('close', () => no(new Error(r.prog.label + ' did not start')));
       p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => { if (out === null) return; out += d; const m = /https?:\/\/127\.0\.0\.1:\d+/.exec(out); if (m) { out = null; ok(m[0]); } });
     }).finally(() => clearTimeout(t));
-    await link(r.at, r.tools.secret, dir, isListed);
+    r.v2 = await link(r.at, r.tools.secret, dir, isListed);
   }
   let gen = 0, asked = 0, starting = null;
   // one start at a time: a question asked while the pet is still waking uses the same one
