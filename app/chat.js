@@ -277,6 +277,7 @@ function onMessage(m, fromHistory) {
 // A streamed reply used to be re-parsed and rebuilt from the first character on every frame, so a long answer flickered, lost any text
 // selection and got slower as it grew. Finished blocks (everything up to the last blank line outside a code fence) are now rendered once and
 // kept; only the still-growing tail is redrawn. The block-stop handler does one full render so the final DOM is exactly the normal one.
+let streaming = false; // the start of the message now being streamed was seen by this page
 const CONTINUES = /^\s*([-*+]|\d+[.)])\s|^\s{2,}\S|^>|^\|/;
 function streamMd(l) {
   if (!l.done) { l.done = 0; l.stable = h('div', null, null, l.el); l.stable.style.display = 'contents'; l.tail = h('div', null, null, l.el); l.tail.style.display = 'contents'; }
@@ -291,8 +292,9 @@ function streamMd(l) {
   window.renderMarkdown(t.slice(l.done), l.tail);
 }
 function onStream(ev) {
-  if (ev.type === 'message_start') { live = {}; streamed.add(ev.message.id); }
+  if (ev.type === 'message_start') { live = {}; streaming = true; streamed.add(ev.message.id); }
   else if (ev.type === 'content_block_start') {
+    if (!streaming) return; // this page joined in the middle of the message (the chat was shown again): its blocks are drawn whole as they complete, not streamed as well
     const cb = ev.content_block;
     working(cb.type === 'thinking' ? 'Thinking' : cb.type === 'tool_use' ? 'Running ' + cb.name.replace(/^mcp__/, '').replace(/__/g, ' › ') : 'Writing');
     if (cb.type === 'text') live[ev.index] = { type: 'text', text: '', el: h('div', 'md', null, turnBody()) };
@@ -305,6 +307,7 @@ function onStream(ev) {
     else if (d.type === 'input_json_delta') l.json += d.partial_json;
   } else if (ev.type === 'content_block_stop') {
     const l = live[ev.index]; if (!l) return;
+    if (l.raf) { cancelAnimationFrame(l.raf); l.raf = 0; } // a redraw still waiting would add the text a second time under the finished one
     if (l.type === 'text') { window.renderMarkdown(l.text, l.el); copyable(l.el, () => l.text); }
     else if (l.type === 'thinking') l.t.btn.lastChild.textContent = 'Thought for ' + Math.max(1, Math.round((Date.now() - l.t.started) / 1000)) + ' seconds';
     else if (l.type === 'tool') { try { toolInput(l.id, JSON.parse(l.json || '{}')); } catch { /* the final message carries the input */ } if (tools[l.id] && tools[l.id].name === 'TodoWrite') { try { todoUpdate(l.id, JSON.parse(l.json)); } catch { /* same */ } } }
@@ -391,7 +394,7 @@ async function send() {
   const wasBusy = busy; stick = true; setBusy(true);
   try { await fleetChat.say({ text, files: f }); } catch (e) { setBusy(wasBusy); h('div', 'msg-err', String((e && e.message) || e), log); bottom(); }
 }
-function resetView() { if (window.Act) Act.reset(); bgTasks = []; seenMsg = new Set(); streamed = new Set(); tools = {}; live = {}; todoCard = null; turn = null; setBusy(false); empty(); }
+function resetView() { if (window.Act) Act.reset(); bgTasks = []; seenMsg = new Set(); streamed = new Set(); tools = {}; live = {}; streaming = false; todoCard = null; turn = null; setBusy(false); empty(); }
 async function newChat() { await fleetChat.newChat(); resetView(); loadSessions(); }
 function grow() { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, document.documentElement.classList.contains('embedded') ? 320 : 200) + 'px'; }
 function closeMenu() { $('menu').classList.remove('show'); }
