@@ -12,6 +12,8 @@
 
 Work started on `51d580e` after PR #24 merged. The earlier observations below describe `3195f01`. The final PR commit `9143fad` already fixed OpenCode planner selection and continuation, shared Git worktree checks, exact ticket IDs, agent capacity reservations and Pico brief creation. Preserve these behaviors in tests. Use the unsupported Codex planner as the first single-runtime blocker.
 
+The [development preview](../../runtime-preview.md) covers the POSIX installation baseline and the shared role decision. The Codex-only scenario now stops before an unsupported planner can launch Claude. The [App probe](../../antigravity-app.md) covers only a synthetic stdio exchange. Desktop isolation, native Windows tracing, App qualification and production launch routing remain open. The next shared component is the run owner and event record in task 4.
+
 ## Global constraints
 
 - Preserve current Custom installations and the eight existing stages. A strict profile can block a requested action but cannot start another runtime. A malformed configuration blocks model work with a repair message.
@@ -49,10 +51,10 @@ Run the App feasibility check in parallel with the baseline. Pilot Codex because
 
 **Files** — Create `tests/runtime_fixture.py`, `tests/test_runtime_isolation.py` and `tests/e2e_runtime.py`. Reuse the temporary-home conventions of `tests/headless.cjs` and `tests/test_codex_runtime.py`.
 
-- [ ] Install the real hub and a managed project in a temporary home. Isolate Git config, XDG data/config, platform app data, native credential helpers and CLI-specific homes. Use a disposable base repository and bare Git origin. Never inherit a developer's real API keys.
-- [ ] Write the first regression with the planner configured to `opencode` and model `test/plan`. Verify the resolver first. Put recording stubs ahead of real programs on PATH. Invoke the installed planner with `012-hello job/briefs/012.md`. Require `opencode` and the selected model. Capture the Codex-only planner failure separately until task 6.
+- [x] Install the real hub and a managed project in a temporary home. Isolate Git config, XDG data/config, platform app data, native credential helpers and CLI-specific homes. Use a disposable base repository and bare Git origin. Never inherit a developer's real API keys.
+- [x] Write the first regression with the planner configured to `opencode` and model `test/plan`. Verify the resolver first. Put recording stubs ahead of real programs on PATH. Invoke the installed planner with `012-hello job/briefs/012.md`. Require `opencode` and the selected model. Capture the Codex-only planner failure separately until task 6.
 - [ ] In a second mode actually remove every unselected binary and SDK. Exercise normal desktop startup, settings, dashboard polling, updates, model limits and reap. Record reads and writes to synthetic credential stores using file-access instrumentation, including OS-specific account helpers. Verify that controls cannot accidentally use an absolute path, packaged SDK or parent environment.
-- [ ] Give the harness a single scenario command, `python tests/e2e_runtime.py --profile codex --mode fake`. It must build from the installed tree, use real stage hooks and set no `WV_STAGE_FAKE`. Fake only model transport, tool prerequisites and external publishing. Add profile and phase names to failures.
+- [x] Give the harness a single scenario command, `python tests/e2e_runtime.py --profile codex --mode fake`. It must build from the installed tree, use real stage hooks and set no `WV_STAGE_FAKE`. Fake only model transport, tool prerequisites and external publishing. Add profile and phase names to failures.
 
 Minimal executable trap for the POSIX fixture, run with a temporary `WV_CALLS` file and no real CLIs on PATH. Use a native fixture launcher for Windows to cover executable resolution there too.
 

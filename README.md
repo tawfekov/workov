@@ -70,6 +70,8 @@ Each role runs on one runtime, chosen on the dashboard under **Providers > Agent
 
 The desktop pet has its own choice in its settings, under **Brain**: Claude, OpenCode or Codex, and the model.
 
+Developers can [preview one runtime for all roles](docs/runtime-preview.md) without starting a model. Full ticket execution on a single runtime is still in development.
+
 ## Layered settings
 
 Which model and runtime a ticket runs with is resolved in one place, `wv-bin/wv-settings.py`, from four layers, lowest to highest:
