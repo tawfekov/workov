@@ -9,7 +9,7 @@ app uses system Node.js 22.12 or newer. It runs without a checkout, npm, Rust or
 From the repository root after building, run
 
 ```sh
-sudo apt install ./app/src-tauri/target/release/bundle/deb/Workov_0.8.12_amd64.deb
+sudo apt install ./app/src-tauri/target/release/bundle/deb/Workov_0.8.13_amd64.deb
 workov
 ```
 
@@ -54,7 +54,7 @@ Run from the repository root after `npm run dist` on Linux. The package check us
 Xvfb, xauth, Bubblewrap, D-Bus and the system Node.js executable.
 
 ```sh
-deb=app/src-tauri/target/release/bundle/deb/Workov_0.8.12_amd64.deb
+deb=app/src-tauri/target/release/bundle/deb/Workov_0.8.13_amd64.deb
 apt-get -s install "./$deb"
 python3 tests/tauri_deb.py "$deb"
 ```

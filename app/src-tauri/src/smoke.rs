@@ -1,6 +1,6 @@
 //! End-to-end assertions in the live platform WebViews. Extended checks are
 //! opt-in because they modify the disposable profile's pet settings.
-use crate::{desktop, services::call};
+use crate::services::call;
 use serde_json::{json, Value};
 use std::sync::{mpsc, Once};
 use std::time::{Duration, Instant};
@@ -40,7 +40,12 @@ fn exercise(app: &AppHandle) -> Result<(), String> {
           await window.__TAURI__.core.invoke('desktop',{method:'about:version',args:null});
           return;
         } catch { /* local-only command must be denied */ }
-        await window.__TAURI__.core.invoke('shell',{method:'about',args:null});
+        document.querySelector('#system-btn').click();
+        for (const action of ['about', 'chat', 'setup']) {
+          document.querySelector('[data-desktop-action="' + action + '"]').click();
+        }
+        document.querySelector('#sys-processes-btn').click();
+        document.querySelector('#system-close').click();
         document.querySelector('#tab-chat-btn').click();
         window.__checkedShell=true;
       })()"#,
@@ -70,7 +75,6 @@ fn exercise(app: &AppHandle) -> Result<(), String> {
         ("setup","window.fleetSetup && !document.getElementById('foot').hidden && document.body.innerText.includes('Git')"),
         ("processes","window.fleetProcesses && document.querySelector('#list .empty,#list .row')"),
     ]{
-        desktop::open(app,label)?;
         wait(app,label,check)?;
     }
     // Exercise the return from Setup all the way through Node and back to

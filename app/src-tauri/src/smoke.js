@@ -27,6 +27,34 @@
       find('.wg-next').click();
     }
     if (guide.open) throw Error();
+
+    // The closed panel has no transitions. Compare the live desktop buttons to
+    // an existing System button without persisting any theme preferences.
+    const root = document.documentElement;
+    const original = ['data-theme', 'data-mode'].map(key => [key, root.getAttribute(key)]);
+    const buttons = document.querySelectorAll('#system-panel [data-desktop-action]');
+    const reference = document.querySelector('#sys-processes-btn');
+    if (buttons.length !== 3 || !reference) throw Error();
+    try {
+      for (const style of ['andon', 'workov', 'cyberpunk']) {
+        for (const mode of ['light', 'dark']) {
+          root.dataset.theme = style === 'andon' ? mode : style;
+          root.dataset.mode = mode;
+          const expected = getComputedStyle(reference);
+          for (const button of buttons) {
+            const actual = getComputedStyle(button);
+            for (const key of ['backgroundColor', 'color', 'borderTopColor', 'borderRadius', 'fontFamily', 'fontWeight', 'minHeight']) {
+              if (actual[key] !== expected[key]) throw Error();
+            }
+          }
+        }
+      }
+    } finally {
+      for (const [key, value] of original) {
+        if (value === null) root.removeAttribute(key);
+        else root.setAttribute(key, value);
+      }
+    }
     document.title = 'WORKOV_SMOKE_OK';
   } catch {
     document.title = 'WORKOV_SMOKE_FAILED';

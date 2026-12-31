@@ -53,13 +53,27 @@
   document.addEventListener('DOMContentLoaded', () => {
     const sheet = document.querySelector('#system-panel .sheet');
     if (sheet) {
-      for (const [label, method] of [['Setup & checks','setup'], ['Open chat in a window','chat'], ['About Workov','about']]) {
+      // Share the dashboard's themed controls, including hover and focus states.
+      const actions = document.createElement('div');
+      actions.className = 'sys-actions';
+      actions.setAttribute('role', 'group');
+      actions.setAttribute('aria-label', 'Desktop actions');
+      actions.style.gridTemplateColumns = 'minmax(0, 1fr)';
+      actions.style.margin = '8px 0 0';
+      for (const [label, method] of [
+        ['Setup & checks', 'setup'],
+        ['Open chat in a new window', 'chat'],
+        ['About Workov', 'about'],
+      ]) {
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.className = 'btn';
+        btn.dataset.desktopAction = method;
         btn.textContent = label;
         btn.addEventListener('click', () => invoke(method));
-        sheet.append(btn);
+        actions.append(btn);
       }
+      sheet.insertBefore(actions, sheet.querySelector('#sys-quit'));
     }
     new MutationObserver(schedule).observe(document.body, {
       attributes:true, attributeFilter:['class','style','hidden','open'], childList:true, subtree:true
