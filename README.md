@@ -17,7 +17,12 @@ merge request.
    upgrades in place.
 3. Start Workov. The first screen checks everything and signs you in to Claude.
 4. **Add your first project:** pick the project's repository (a folder that contains `.git`). Workov creates the project's
-   fleet for you. Add more projects any time from the tray menu (**Add project…**) or the **All projects** tab.
+   fleet for you. Add more projects any time from the tray menu (**Add project…**) or the **Projects** tab.
+
+On the Board, choose **Take the tour** to practice setting up a project, picking a worker model, dispatching a draft,
+pausing and resuming workers, reviewing a change and saving a file. The examples use sample data and never start agents.
+**Save tour & exit** remembers your place in this browser or desktop profile. Use **?** or **System** in the top bar to
+resume or replay the walkthrough.
 
 The installer bundles the fleet kit (`install.sh`, the patches, the vendored worker-fleet), so nothing else needs
 downloading. Without the app, `bash install.sh <repository>` does the same from a checkout of this repository.

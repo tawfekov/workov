@@ -1,0 +1,134 @@
+/* Guided practice uses the active dashboard theme. Keep all styles inside guide controls. */
+#z-top #wv-guide-open { order: 5; border-color: transparent; }
+#z-top #wv-guide-open[hidden], #wv-guide-system[hidden], #wv-guide-invite[hidden], #wv-guide [hidden] { display: none !important; }
+#wv-guide-system { width: 100%; margin-bottom: 14px; }
+#wv-guide-invite {
+  display: flex; align-items: center; gap: 16px; margin: 0 0 20px; padding: 12px 14px 12px 20px;
+  border: 1px solid var(--line); border-left: 3px solid var(--lamp-info);
+  background: color-mix(in srgb, var(--lamp-info) 5%, var(--surface-1));
+  border-radius: var(--z-r, 4px); font: 14px/1.5 var(--font-ui); color: var(--text-2);
+}
+#wv-guide-invite > svg { flex: none; color: var(--lamp-info); }
+#wv-guide-invite > div { flex: 1; }
+#wv-guide-invite strong { color: var(--text); margin-right: 5px; }
+#wv-guide-invite #wv-guide-start { white-space: nowrap; color: var(--text); background: var(--surface-1); }
+#wv-guide-invite #wv-guide-start:hover { background: var(--surface-3); }
+#wv-guide-hide, #wv-guide .wg-close {
+  border: none; background: transparent; color: var(--text-2); cursor: pointer;
+  height: 36px; width: 36px; font: 24px/1 var(--font-ui); padding: 0; border-radius: 6px;
+}
+#wv-guide-hide:hover, #wv-guide .wg-close:hover { background: var(--surface-3); color: var(--text); }
+
+/* Keep the top bar visible above the dialog so the highlighted control is easy to find. */
+body:has(#wv-guide[open]) { overflow: hidden; }
+#wv-guide {
+  position: fixed; inset: 62px 0 0; padding: 0; margin: auto;
+  width: min(800px, 100vw - 32px); height: fit-content; max-width: none; max-height: none;
+  border: 0; overflow: visible; background: transparent; color: var(--text); font: 15px/1.55 var(--font-ui);
+}
+#wv-guide::backdrop { background: rgb(7 13 22 / 55%); }
+#wv-guide:has(.wg-spot:not([hidden]))::backdrop { background: transparent; }
+#wv-guide .wg-spot {
+  position: fixed; pointer-events: none; border-radius: 6px; outline: 2px solid var(--lamp-info);
+  box-shadow: 0 0 0 150vmax rgb(7 13 22 / 55%);
+}
+#wv-guide .wg-panel {
+  position: relative; display: flex; flex-direction: column; max-height: calc(100dvh - 82px);
+  background: var(--surface-1); border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
+  box-shadow: 0 24px 80px rgb(1 6 13 / 32%);
+}
+#wv-guide :where(h2, p) { margin: 0; color: inherit; }
+#wv-guide :is(button, select) {
+  display: inline-flex; align-items: center; justify-content: center;
+  font: 600 14px/1.25 var(--font-ui); cursor: pointer; min-height: 38px; padding: 8px 14px; border-radius: 6px;
+  background: var(--surface-1); border: 1px solid var(--line-strong); color: var(--text);
+  transition: background-color .15s, color .15s;
+}
+#wv-guide select { min-width: 0; font-weight: 500; padding-inline: 8px; }
+#wv-guide button:disabled { opacity: .46; cursor: default; }
+#wv-guide button:not(:disabled):hover { background: var(--surface-3); }
+#wv-guide :is(button,select):focus-visible, #wv-guide-invite button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#wv-guide header, #wv-guide footer {
+  display: flex; align-items: center; gap: 10px; padding: 13px 22px; background: var(--surface-1);
+  border-bottom: 1px solid var(--line); flex: none; position: static; height: auto;
+}
+#wv-guide .wg-brand {
+  display: inline-grid; place-items: center; color: var(--btn-primary-text); background: var(--btn-primary-bg);
+  width: 27px; height: 27px; border-radius: 6px; font: bold 13px/1 var(--font-mono);
+}
+#wv-guide .wg-count { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+#wv-guide .wg-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: 0; }
+#wv-guide nav {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 24px 12px;
+  background: var(--surface-2); border-right: 1px solid var(--line); overflow: auto;
+}
+#wv-guide nav button { justify-content: flex-start; gap: 10px; border: 0; padding: 11px 9px; background: none; color: var(--text-2); font-weight: 500; }
+#wv-guide nav [aria-current] { color: var(--text); background: var(--surface-1); font-weight: 650; box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
+#wv-guide .wg-num {
+  display: grid; place-items: center; width: 24px; height: 24px; color: var(--text-2);
+  font: 700 13px/1 var(--font-ui); border: 1px solid var(--line-strong); border-radius: 50%;
+}
+#wv-guide [data-complete] .wg-num { color: var(--lamp-run); border-color: currentColor; }
+#wv-guide [aria-current] .wg-num { color: var(--btn-primary-text); background: var(--btn-primary-bg); border-color: transparent; }
+#wv-guide section { min-height: 0; overflow: auto; padding: 28px 32px; overscroll-behavior: contain; }
+#wv-guide .wg-path { color: var(--text-2); font-weight: 600; font-size: 13px; }
+#wv-guide h2#wg-title { margin: 8px 0 12px; font: 700 clamp(22px, 3vw, 28px)/1.2 var(--font-ui); letter-spacing: -.025em; outline: none; }
+#wv-guide #wg-copy { min-height: 4.65em; color: var(--text-2); }
+#wv-guide .wg-try {
+  margin: 20px 0 16px; padding: 16px; border-radius: 9px;
+  background: color-mix(in srgb, var(--lamp-info) 5%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--lamp-info) 35%, var(--line));
+}
+#wv-guide .wg-kicker { color: var(--text-2); font: 650 11px/1.5 var(--font-ui); letter-spacing: .08em; text-transform: uppercase; }
+#wv-guide .wg-kicker span { margin: 0 3px; }
+#wv-guide .wg-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+#wv-guide .wg-row > div { flex: 1; min-width: 110px; }
+#wv-guide .wg-status { display: block; font-size: 13px; color: var(--text-2); }
+#wv-guide [data-tried="true"] .wg-status { color: var(--lamp-run); font-weight: 600; }
+#wv-guide .wg-feedback { margin-top: 10px; color: var(--text); font-size: 13px; }
+#wv-guide .wg-feedback:empty { display: none; }
+#wv-guide .wg-tip { font-size: 14px; color: var(--text-2); }
+#wv-guide footer { border-top: 1px solid var(--line); border-bottom: 0; }
+#wv-guide .wg-exit, #wv-guide .wg-skip { border-color: transparent; background: transparent; padding-inline: 6px; margin-right: auto; color: var(--text-2); }
+#wv-guide .wg-skip { margin-top: 4px; min-height: 30px; text-decoration: underline; font-size: 13px; }
+#wv-guide .wg-next { color: var(--btn-primary-text); background: var(--btn-primary-bg); border-color: transparent; min-width: 108px; }
+#wv-guide .wg-next:not(:disabled):hover { background: var(--btn-primary-bg); filter: brightness(.9); }
+@media (max-width: 820px), (max-height: 610px) {
+  #wv-guide .wg-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); }
+  #wv-guide nav { flex-direction: row; justify-content: space-between; padding: 6px 12px; gap: 0; border: 0; }
+  #wv-guide nav button { flex: 1; justify-content: center; padding: 4px 0; }
+  #wv-guide .wg-label { display: none; }
+  #wv-guide section { padding: 18px; }
+  #wv-guide #wg-copy { min-height: 0; }
+  #wv-guide .wg-try { margin: 14px 0; padding: 12px; }
+  #wv-guide header, #wv-guide footer { padding: 8px 12px; gap: 6px; font-size: 14px; }
+  #wv-guide .wg-next { min-width: 0; }
+  #wv-guide-invite { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 12px 14px; }
+  #wv-guide-invite > svg { display: none; }
+  #wv-guide-invite #wv-guide-start { grid-row: 2; justify-self: start; }
+  #wv-guide-hide { align-self: start; }
+}
+@media (max-width: 699px) {
+  #wv-guide { inset: 100px 0 0; width: calc(100vw - 16px); }
+  #wv-guide .wg-panel { max-height: calc(100dvh - 114px); }
+  #z-top #acts-wide.zn-acts { gap: 2px; }
+  #z-top #acts-wide :is(#auth-status, #live-badge) { min-width: 0; padding-inline: 5px; }
+}
+@media (max-width: 540px) {
+  #z-top .zn-brand .zn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #z-top .zn-right .zn-div { display: none; }
+}
+@media (max-width: 440px) {
+  #z-top #acts-wide :is(#auth-status, #live-badge) { font-size: 0; gap: 0; width: 26px; justify-content: center; }
+  #wv-guide .wg-brand { display: none; }
+  #wv-guide .wg-row select { width: 100%; }
+}
+@media (max-height: 490px) {
+  #wv-guide { inset: 0; }
+  #wv-guide .wg-panel { max-height: calc(100dvh - 12px); }
+  #wv-guide .wg-spot { display: none; }
+  #wv-guide:has(.wg-spot)::backdrop { background: rgb(7 13 22 / 55%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #wv-guide * { transition: none; }
+}

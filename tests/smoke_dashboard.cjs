@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Smoke test of a hub's dashboard: every inline script and the workspace script parse, both Python modules compile, the import resolver
+// Smoke test of a hub's dashboard: inline, workspace and quick tour scripts parse, both Python modules compile, the import resolver
 // works on a throwaway project, and quick-actions is idempotent on a copy of the dashboard. No server is started and the hub is not changed.
 // usage: node tests/smoke_dashboard.cjs [hub dir]   (default: ~/Workov/hub)
 const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm');
@@ -20,6 +20,7 @@ check('inline scripts of index.html parse', () => {
   if (!n) throw new Error('no inline scripts found');
 });
 check('workspace/app.js parses', () => new vm.Script(fs.readFileSync(path.join(dash, 'workspace', 'app.js'), 'utf8'), { filename: 'app.js' }));
+check('quick tour script parses', () => new vm.Script(fs.readFileSync(path.join(dash, 'vendor', 'workov-guide-v1.js'), 'utf8'), { filename: 'workov-guide-v1.js' }));
 for (const f of ['dashboard-server.py', 'wv_workspace.py']) {
   check(f + ' compiles', () => { const r = py(['-I', '-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8").read(),sys.argv[1],"exec")', path.join(scripts, f)]); if (r.status) throw new Error(r.stderr); });
 }
