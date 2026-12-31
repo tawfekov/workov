@@ -335,7 +335,8 @@ def main():
         in_project = any(m.search(cl) for m in marks)
         loop = re.search(r"\.claude/scripts/router-(loop|wake)\.sh\s*$|router-wake .* arm ", cl) is not None and " -c " not in cl
         orphan_browser = bool(BROWSER.search(p.get("CommandLine") or "")) and (p["ParentProcessId"] not in by or BROWSER.search(by[p["ParentProcessId"]].get("CommandLine") or "") is None) and not args
-        if in_project or loop or orphan_browser:
+        # A caller naming specific roots must not stop another hub's router.
+        if in_project or (loop and not args) or orphan_browser:
             hit[p["ProcessId"]] = p
     # a child dies with its parent: only kill the roots of each group
     for pid, p in sorted(hit.items()):

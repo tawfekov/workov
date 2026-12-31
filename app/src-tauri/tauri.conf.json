@@ -1,0 +1,85 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Workov",
+  "identifier": "app.workov.desktop",
+  "build": {
+    "frontendDist": "ui",
+    "beforeBuildCommand": "node build/stage-runtime.cjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "launcher",
+        "title": "Workov",
+        "width": 580,
+        "height": 390,
+        "minWidth": 420,
+        "minHeight": 340,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "launcher",
+          "webviews": [
+            "launcher"
+          ],
+          "permissions": [
+            "allow-connect",
+            "allow-desktop"
+          ]
+        },
+        {
+          "identifier": "workov-local",
+          "webviews": [
+            "setup",
+            "about",
+            "processes",
+            "pet",
+            "pet-settings",
+            "chat",
+            "chat-embedded",
+            "chat-workspace"
+          ],
+          "permissions": [
+            "allow-desktop"
+          ]
+        }
+      ],
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "targets": [
+      "deb"
+    ],
+    "category": "DeveloperTool",
+    "longDescription": "Workov manages local Git projects, ticket queues and AI workers from one dashboard. The desktop app includes project setup, chat, notifications and fleet controls.",
+    "publisher": "Workov contributors",
+    "homepage": "https://github.com/tawfekov/workov",
+    "license": "MIT",
+    "resources": [
+      "runtime/"
+    ],
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "depends": [
+          "bash",
+          "git",
+          "nodejs (>= 22.12.0)",
+          "python3",
+          "procps"
+        ]
+      }
+    }
+  }
+}

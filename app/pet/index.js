@@ -2,15 +2,16 @@
 // The desktop pet, main-process side: its floating window, settings window, microphone rule, and who is doing what when.
 // asleep -> (wake name or click) -> listening -> thinking -> talking -> listening ... It sleeps only when told to, and then only its name or a click wakes it.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const { BrowserWindow, ipcMain, screen, session, utilityProcess, nativeTheme } = require('electron');
 const Config = require('./config'), Words = require('./words'), { langOf } = require('./speech-core');
 const { WHERE } = require('./actions');
 
-function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {} }) {
+function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, get, act, main, chatPage, showMain, chat, addProject, log = () => {}, desktop }) {
+  // Electron owns its own windows. Tauri supplies a host for the same pet state machine.
+  const { BrowserWindow, ipcMain, screen, session, utilityProcess, nativeTheme } = desktop || require('electron');
   const dir = path.join(dataDir, 'pet'), models = modelsDir || path.join(dir, 'models'), packs = require('./packs').create(models), ME = path.join(dir, 'voice.json'), memory = require('./memory').create(path.join(dir, 'memory.json'));
   let cfg = Config.clean(cfgOf()), win = null, setWin = null, ears = null, earsOk = false, mode = 'asleep', rested = false, timer = null, light = false, asking = null, turn = 0, open = 0, thinking = false, mood = 'normal', near = false, recording = false, loud = 0, asked = null, told = '', since = 0, marks = {}, used = null, solid = false, watch = null;
-  const send = (k, d) => { if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
-  const tell = (k, d) => { if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
+  const send = (k, d) => { if (desktop) return desktop.emit('pet', k, d); if (win && !win.isDestroyed()) win.webContents.send('pet', k, d); };
+  const tell = (k, d) => { if (desktop) return desktop.emit('pet-settings', k, d); if (setWin && !setWin.isDestroyed()) setWin.webContents.send('pet', k, d); };
   // the owner's voice, as numbers it cannot be played back from; kept only on this PC
   let me = null, enrolling = false; try { const v = JSON.parse(fs.readFileSync(ME, 'utf8')); if (Array.isArray(v) && v.length > 100 && v.every(Number.isFinite)) me = v; } catch { /* not learned yet */ }
   function learned(v) { enrolling = false; me = v; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(ME, JSON.stringify(v), { mode: 0o600 }); } catch (e) { log('pet voice: ' + e.message); } send('act', 'laugh'); set('listening'); tell('enrol', 1); pushStatus(); }
@@ -40,12 +41,12 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   // ---------- states ----------
   const canHear = () => (recording || (cfg.listen && !cfg.muted)) && packs.has('ears');
-  function set(m) { const turned = (mode === 'asleep') !== (m === 'asleep'); mode = m; send('mode', m); if (turned) mouse(); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 300000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
+  function set(m) { const turned = (mode === 'asleep') !== (m === 'asleep'); mode = m; send('mode', m); if (turned && !desktop) mouse(); clearTimeout(timer); if (m === 'listening') timer = setTimeout(rest, 300000); if (ears) ears.postMessage({ kind: 'hold', data: m === 'talking' || m === 'thinking' }); }
   function sleep() { if (mode === 'asleep') return; drop(); stopTalk(); if (asking) answer(false); set('asleep'); light = false; brain.end(); stopEars(); startEars(); } // a fresh process holds only the small wake model: about 1 GB is free while it sleeps
   // awake but nobody has talked for five minutes (the big model can take half a minute to come back on a busy PC): still listening, without the big models and the Claude session. The next words bring them back.
   function rest() { if (mode !== 'listening' || light) return; if (near || recording || enrolling || packs.busy('ears') || packs.busy('voice')) { timer = setTimeout(rest, 30000); return; } light = true; brain.end(); stopEars(); startEars(); }
   function wake() { if (mode !== 'asleep') return; send('act', 'wake'); set('listening'); earMode(); warm(); }
-  function warm() { light = false; brain.warm(); if (ears) ears.postMessage({ kind: 'warm', data: { speak: cfg.speak && packs.has('voice') } }); }
+  function warm() { light = false; if (!desktop) brain.warm(); if (ears) ears.postMessage({ kind: 'warm', data: { speak: cfg.speak && packs.has('voice') } }); }
   function earMode() { if (ears) ears.postMessage({ kind: 'mode', data: !canHear() ? 'off' : mode === 'asleep' ? 'asleep' : 'awake' }); }
   function stopTalk() { turn++; open = 0; thinking = false; if (ears) ears.postMessage({ kind: 'quiet' }); send('hush'); brain.stop(); }
   // the stop button, a click while it talks, or "stop": it says nothing more and drops what it was hearing
@@ -85,7 +86,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (!typed && thinking && asked && !told && !asked.acted && Date.now() - asked.at < 10000) text = asked.text.replace(/[.…،,]+$/, '') + ' ' + text;
     if (thinking || open > 0) stopTalk();
     asked = { text, at: Date.now(), acted: false }; told = ''; thinking = true; since = Date.now(); marks = {}; const t = ++turn; set('thinking'); send('heard', text);
-    let where = ''; const w = main(); if (w && w.isVisible()) where = await Promise.race([w.webContents.executeJavaScript(WHERE).catch(() => ''), new Promise((r) => setTimeout(r, 400, ''))]);
+    let where = ''; const w = !desktop && main(); if (desktop) where = await desktop.where(); else if (w && w.isVisible()) where = await Promise.race([w.webContents.executeJavaScript(WHERE).catch(() => ''), new Promise((r) => setTimeout(r, 400, ''))]);
     if (t === turn) brain.say(text.slice(0, 2000), String(where || '').slice(0, 120));
   }
   const mark = (k) => { if (!marks[k]) { marks[k] = Date.now() - since; } };
@@ -105,7 +106,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
 
   const petApi = { cfg: () => cfg, move: (m) => send('act', m), sleep: () => { setTimeout(function wait() { if (open > 0 || thinking) setTimeout(wait, 300); else sleep(); }, 300); } };
   // front: what the owner is looking at, which is the Chat page's own view while that is open
-  const run = async (code, front) => { const v = front && chatPage ? chatPage() : null; if (v) return v.executeJavaScript(code, true); const w = main(); if (!w) throw new Error('The Workov window is not ready.'); if (w.webContents.isLoading()) await new Promise((r) => { const t = setTimeout(r, 8000); w.webContents.once('did-finish-load', () => { clearTimeout(t); setTimeout(r, 800); }); }); return w.webContents.executeJavaScript(code, true); };
+  const run = async (code, front) => { if (desktop) return desktop.drive(code, front); const v = front && chatPage ? chatPage() : null; if (v) return v.executeJavaScript(code, true); const w = main(); if (!w) throw new Error('The Workov window is not ready.'); if (w.webContents.isLoading()) await new Promise((r) => { const t = setTimeout(r, 8000); w.webContents.once('did-finish-load', () => { clearTimeout(t); setTimeout(r, 800); }); }); return w.webContents.executeJavaScript(code, true); };
   const tools = require('./actions').create({ home, get, act, run, show: showMain, chat, confirm, pet: petApi, memory, addProject });
   const mind = () => ({ opencode: 'OpenCode', codex: 'Codex' }[cfg.brain] || 'Claude');
   const brain = require('./brains').create({ sdk, claudePath, dir: path.join(dir, 'session'), cfg: () => cfg, memory, tools: (z) => tools(z), emit(kind, d) {
@@ -119,7 +120,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   // ---------- ears and voice process ----------
   function startEars() {
     if (ears || !(packs.has('ears') || packs.has('voice'))) return;
-    const p = ears = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [models], { serviceName: 'Workov pet speech', stdio: 'ignore' });
+    const p = ears = desktop ? desktop.speech(models) : utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [models], { serviceName: 'Workov pet speech', stdio: 'ignore' });
     p.on('spawn', () => { try { os.setPriority(p.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* it only starts to talk later */ } });
     p.on('message', ({ kind, data }) => {
       if (ears !== p) return; // it was told to go: its last words must not wake the pet
@@ -156,6 +157,12 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   }
   function start(asleep) {
     if (win) return;
+    if (desktop) {
+      win = desktop;
+      mode = asleep ? 'asleep' : 'listening';
+      desktop.show(cfg);
+      return;
+    }
     const all = areas(), at = all.find((a) => cfg.at && cfg.at.x >= a.x && cfg.at.x < a.x + a.width && cfg.at.y >= a.y && cfg.at.y <= a.y + a.height) || { ...screen.getPrimaryDisplay().workArea };
     win = new BrowserWindow({ x: at.x, y: at.y, width: at.width, height: at.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, title: cfg.name, webPreferences: { ...PREFS, backgroundThrottling: false } });
     win.setBounds(at); // Windows opens it at the wrong size on a screen with another scale, and the pet then stands below its own window
@@ -164,8 +171,9 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     w.webContents.on('did-finish-load', () => { if (w.isDestroyed()) return; send('start', { areas: areas(), origin: at, at: cfg.at || null, cfg, ears: canHear(), dark: nativeTheme.shouldUseDarkColors }); w.showInactive(); set(asleep ? 'asleep' : 'listening'); startEars(); earMode(); if (!asleep) warm(); });
     w.webContents.on('render-process-gone', (_e, d) => { log('pet window gone: ' + d.reason); if (!w.isDestroyed()) w.destroy(); });
   }
-  function stop() { drop(); clearTimeout(timer); light = false; rested = mode === 'asleep'; if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win && !win.isDestroyed()) win.destroy(); win = null; }
+  function stop() { drop(); clearTimeout(timer); light = false; rested = mode === 'asleep'; if (asking) answer(false); brain.end(); stopEars(); mode = 'asleep'; if (win) { if (desktop) desktop.hide(); else if (!win.isDestroyed()) win.destroy(); } win = null; }
   function settings(tab) {
+    if (desktop) { setWin = desktop; desktop.settings(tab); return; }
     if (setWin) { setWin.show(); setWin.focus(); if (tab) tell('tab', tab); return; }
     setWin = new BrowserWindow({ width: 860, height: 660, minWidth: 620, minHeight: 460, title: 'Pet settings', backgroundColor: nativeTheme.shouldUseDarkColors ? '#111214' : '#f7f7f5', icon: path.join(__dirname, '..', 'icon.png'), webPreferences: PREFS });
     setWin.removeMenu(); lock(setWin); setWin.loadFile(path.join(__dirname, 'settings.html'), { query: { tab: tab || '', dark: nativeTheme.shouldUseDarkColors ? '1' : '' } }); setWin.on('closed', () => { setWin = null; });
@@ -173,7 +181,7 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
   function change(c) {
     const was = cfg, at = cfg.at; cfg = Config.patch(cfg, c); if (at) cfg.at = at; saveCfg(cfg);
     if (cfg.enabled !== was.enabled) { if (cfg.enabled) start(); else stop(); }
-    if (win) win.setAlwaysOnTop(cfg.onTop, 'floating');
+    if (win && cfg.onTop !== was.onTop) { if (desktop) desktop.top(cfg.onTop); else win.setAlwaysOnTop(cfg.onTop, 'floating'); }
     if (['wakeName', 'wake', 'pause', 'clap', 'clapLevel', 'language', 'onlyMe'].some((k) => cfg[k] !== was[k])) earsSet();
     if (cfg.muted !== was.muted || cfg.listen !== was.listen) { if (!recording) earMode(); }
     if (['prompt', 'name', 'character', 'reply', 'remember', 'brain', 'modelClaude', 'modelOpencode', 'modelCodex'].some((k) => cfg[k] !== was[k])) brain.forget();
@@ -186,8 +194,10 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     if (cfg.enabled) startEars(); pushStatus();
   }
 
-  const S = session.fromPartition('pet'), own = (wc) => !!win && !win.isDestroyed() && wc === win.webContents || !!setWin && !setWin.isDestroyed() && wc === setWin.webContents;
-  S.setPermissionRequestHandler((wc, perm, ok, d) => ok(perm === 'media' && own(wc) && !(d.mediaTypes || []).includes('video'))); S.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && own(wc));
+  if (!desktop) {
+    const S = session.fromPartition('pet'), own = (wc) => !!win && !win.isDestroyed() && wc === win.webContents || !!setWin && !setWin.isDestroyed() && wc === setWin.webContents;
+    S.setPermissionRequestHandler((wc, perm, ok, d) => ok(perm === 'media' && own(wc) && !(d.mediaTypes || []).includes('video'))); S.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && own(wc));
+  }
   const on = {
     solid: (v) => { solid = v === true; through(); }, focus: (v) => { if (!win) return; if (v) win.focus(); else win.blur(); },
     audio: (a) => { if (ears && canHear() && a instanceof Float32Array && a.length <= 16000) ears.postMessage({ kind: 'audio', data: a }); },
@@ -201,9 +211,24 @@ function createPet({ dataDir, modelsDir, home, cfgOf, saveCfg, sdk, claudePath, 
     testBrain, status: () => { pushStatus(); findBrains(); }, addFact: (t) => { const r = memory.add(t, 'preference'); if (r && r.refused) tell('memoryNote', 'That looks like a password or key, so it was not saved.'); brain.forget(); tell('status', status()); }, removeFact: (i) => { memory.remove(String(i)); brain.forget(); tell('status', status()); }, clearFacts: () => { memory.clear(); brain.forget(); tell('status', status()); },
     test: (t) => { if (!packs.has('voice')) return; startEars(); ears.postMessage({ kind: 'speak', data: { id: 'test:1', text: String(t.text).slice(0, 200), sid: Number(t.sid) || 0, speed: cfg.rate } }); }, act: (m) => { if (!cfg.enabled) change({ enabled: true }); setTimeout(() => { if (mode === 'asleep' && m !== 'sleep') wake(); if (m === 'sleep') sleep(); else send('act', String(m)); }, win ? 0 : 1200); },
   };
-  ipcMain.on('pet', (e, k, d) => { if (mine(e) && Object.hasOwn(on, k)) { try { on[k](d); } catch (x) { log('pet ' + k + ': ' + x.message); } } });
-  const moved = () => { if (!win) return; const a = areas(); send('areas', a); const b = win.getBounds(); place(a.find((x) => x.x === b.x && x.y === b.y) || { ...screen.getPrimaryDisplay().workArea }); };
-  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, moved);
+  if (!desktop) {
+    ipcMain.on('pet', (e, k, d) => { if (mine(e) && Object.hasOwn(on, k)) { try { on[k](d); } catch (x) { log('pet ' + k + ': ' + x.message); } } });
+    const moved = () => { if (!win) return; const a = areas(); send('areas', a); const b = win.getBounds(); place(a.find((x) => x.x === b.x && x.y === b.y) || { ...screen.getPrimaryDisplay().workArea }); };
+    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, moved);
+  } else {
+    // Events specific to a WebView window are handled by Tauri, outside the Node sidecar.
+    desktop.dispatch = (key, data) => {
+      if (key === 'ready') {
+        if (!win) throw new Error('The pet is disabled.');
+        startEars(); earMode();
+        if (mode === 'listening') { set(mode); warm(); }
+        return { cfg, ears: canHear(), at: cfg.at || null, mode };
+      }
+      if (key === 'settingsClosed') { setWin = null; clearTimeout(finding); return; }
+      if (!Object.hasOwn(on, key) || ['solid', 'focus', 'area'].includes(key)) throw new Error('Unsupported pet action.');
+      return on[key](data);
+    };
+  }
   if (cfgOf() && cfgOf().at) cfg.at = cfgOf().at;
   if (cfg.enabled) start(true); // with the app it starts asleep: small, and not listening to the room
   return { settings, change, cfg: () => cfg, stop, mainHidden: () => { if (cfg.stay === 'window' && win) stop(); }, mainShown: () => { if (cfg.stay === 'window' && cfg.enabled) start(rested); }, _test: { heard, confirm, answer, brain, memory, packs, window: () => win, settingsWindow: () => setWin, mode: () => mode, tools } };

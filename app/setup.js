@@ -20,32 +20,45 @@ const claudeForget = () => { claudeCache = { at: 0, val: null, inflight: null };
 function claudeStatusAsync() {
   if (claudeCache.val && Date.now() - claudeCache.at < 60000) return Promise.resolve(claudeCache.val);
   if (claudeCache.inflight) return claudeCache.inflight;
-  claudeCache.inflight = (async () => {
+  // Missing CLI resolves synchronously. Keep this request even when its
+  // result replaces the cache before the caller gets the promise.
+  const current = claudeCache;
+  current.inflight = (async () => {
     let val;
     if (!has('claude')) val = { installed: false, loggedIn: false };
     else {
-      const r = await runAsync('claude', ['auth', 'status'], { shell: true, timeout: 15000 });
+      const r = await runAsync('claude', ['auth', 'status'], { shell: WIN, timeout: 15000 });
       try { const j = JSON.parse(r.stdout); val = { installed: true, loggedIn: !!j.loggedIn, email: j.email || '', org: j.orgName || '', plan: j.subscriptionType || '', expires: j.loginExpiresAt || '' }; } catch { val = { installed: true, loggedIn: false }; }
     }
-    claudeCache = { at: Date.now(), val, inflight: null }; return val;
+    if (claudeCache === current) claudeCache = { at: Date.now(), val, inflight: null };
+    return val;
   })();
-  return claudeCache.inflight;
+  return current.inflight;
 }
 
 // opens the browser sign-in; resolves when the CLI exits (it exits after the browser flow finishes)
 let loginProc = null;
-function claudeLogin() {
-  try { if (loginProc) loginProc.kill(); } catch { /* already gone */ }
+function stopLogin() {
+  try { loginProc?.kill(); } catch { /* already gone */ }
+}
+function claudeLogin(openExternal = (url) => require('electron').shell.openExternal(url)) {
+  stopLogin();
   return new Promise((resolve) => {
     // the CLI prints the sign-in address and opens the browser itself; if it cannot, the address is opened here as a new tab
-    const p = spawn('claude', ['auth', 'login', '--claudeai'], { shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn('claude', ['auth', 'login', '--claudeai'], { shell: WIN, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     loginProc = p;
     let opened = false;
-    const sniff = (b) => { const m = !opened && /https:\/\/[^\s"'<>\x00-\x1f]+/.exec(String(b)); if (m) { opened = true; try { require('electron').shell.openExternal(m[0]); } catch { /* the CLI's own browser launch is the fallback */ } } };
+    const sniff = (b) => {
+      const m = !opened && /https:\/\/[^\s"'<>\x00-\x1f]+/.exec(String(b));
+      if (!m) return;
+      opened = true;
+      // The CLI's own browser launch remains the fallback.
+      Promise.resolve().then(() => openExternal(m[0])).catch(() => {});
+    };
     p.stdout.on('data', sniff); p.stderr.on('data', sniff);
-    const done = () => { if (loginProc === p) loginProc = null; claudeForget(); claudeCheck.forget(); resolve(claudeStatusAsync()); };
+    const timer = setTimeout(() => { if (loginProc === p) stopLogin(); }, 5 * 60 * 1000);
+    const done = () => { clearTimeout(timer); if (loginProc === p) loginProc = null; claudeForget(); claudeCheck.forget(); resolve(claudeStatusAsync()); };
     p.on('exit', done); p.on('error', done);
-    setTimeout(() => { try { p.kill(); } catch { /* already gone */ } }, 5 * 60 * 1000);
   });
 }
 
@@ -89,7 +102,7 @@ function skip(key) {
 const googleSkip = () => skip('googleSkipped'), codexSkip = () => skip('codexSkipped');
 
 // Codex on your ChatGPT plan: `codex login status` answers from this PC, without a model call
-const codexStatus = probe(async () => { if (!has('codex')) return { ok: false, installed: false, loggedIn: false }; const r = await runAsync('codex', ['login', 'status'], { shell: true, timeout: 15000 }); return { ok: !r.err, installed: true, loggedIn: !r.err }; }, 10 * 60000);
+const codexStatus = probe(async () => { if (!has('codex')) return { ok: false, installed: false, loggedIn: false }; const r = await runAsync('codex', ['login', 'status'], { shell: WIN, timeout: 15000 }); return { ok: !r.err, installed: true, loggedIn: !r.err }; }, 10 * 60000);
 // the sign-in runs in a console window of its own and opens the browser; the start screen notices by itself
 function codexLogin() {
   codexStatus.forget();
@@ -128,4 +141,4 @@ async function checks(cfg) {
   return { items: list, ready: list.filter((x) => x.required).every((x) => x.ok), claude, offer: [!gem.loggedIn && !gem.checking && !skipped && 'google', !cx.loggedIn && !cx.checking && !cxSkipped && 'codex'].filter(Boolean) };
 }
 
-module.exports = { claudeForget, googleLogin, googleSkip, codexStatus, codexLogin, codexSkip, geminiStatus, checks, claudeStatusAsync, claudeLogin, claudeLoginCode, gitBash };
+module.exports = { claudeForget, googleLogin, googleSkip, codexStatus, codexLogin, codexSkip, geminiStatus, checks, claudeStatusAsync, claudeLogin, claudeLoginCode, stopLogin, gitBash };

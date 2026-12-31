@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// plan.cjs: run the Claude ticket writer (agent wv-planner) inside the fleet, so planning is a fleet job.
+// plan.cjs: run the ticket writer (agent wv-planner) inside the fleet, so planning is a fleet job.
 // The planner works headless in this checkout; every step it takes streams into job/logs/<NNN>-planner.log, which
 // the dashboard shows in the ticket's Logs tab, and its writer heartbeat (job/status-writer-<NNN>.json) shows it as
 // an agent on the ticket. Usage (from the fleet folder):
@@ -11,7 +11,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : null; };
-// PLANNER_RUNTIME: --model wins; else the dashboard's choice in specs/worker-fleet.config.json (models.planner).
+// PLANNER_RUNTIME: --model overrides a supported dashboard selection.
 const cliModel = opt('--model');
 const resume = opt('--resume');
 const answerFile = opt('--answer');
@@ -22,16 +22,6 @@ if (!slug || !/^\d{3,}-[a-z0-9-]+$/.test(slug) || (!briefFile && !resume)) {
 }
 if (!fs.existsSync('specs/worker-fleet.config.json')) { console.error('run it from the fleet folder'); process.exit(2); }
 const nnn = slug.split('-')[0];
-let runtime = cliModel?.includes('/') ? 'opencode' : 'claude';
-let model = cliModel || 'sonnet';
-if (!cliModel) {
-  // Resolve the runtime first. A missing OpenCode model must never send a job to Claude.
-  const setting = fs.existsSync(path.join(__dirname, 'wv-settings.cjs')) ? require('./wv-settings.cjs').setting : null;
-  const local = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8').replace(/^\uFEFF/, '')).models?.planner;
-  const selected = setting?.('models.planner.runtime', { ticket: nnn }) || local?.runtime;
-  if (selected === 'opencode') runtime = selected;
-  model = setting?.('models.planner.' + runtime + '.model', { ticket: nnn }) || local?.[runtime]?.model || (runtime === 'claude' ? 'sonnet' : '');
-}
 fs.mkdirSync('job/logs', { recursive: true });
 const logFile = path.join('job', 'logs', `${nnn}-planner.log`);
 const beatFile = path.join('job', `status-writer-${nnn}.json`);
@@ -43,6 +33,18 @@ const beat = (phase, note) => {
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   fs.writeFileSync(beatFile, JSON.stringify({ ticket: slug, phase, updatedAt: now, note, branch: null }, null, 2));
 };
+
+// Only an omitted choice gets the legacy default. Check before accepting a model override or reading an answer.
+const setting = fs.existsSync(path.join(__dirname, 'wv-settings.cjs')) ? require('./wv-settings.cjs').setting : null;
+const local = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'utf8').replace(/^\uFEFF/, '')).models?.planner;
+const selected = setting?.('models.planner.runtime', { ticket: nnn }) ?? local?.runtime ?? 'claude';
+if (selected !== 'claude' && selected !== 'opencode') {
+  launchFailure(`Unsupported planner runtime: ${clip(selected, 60)}. Choose Claude or OpenCode in planner settings.`);
+  process.exit(1);
+}
+const runtime = cliModel ? (cliModel.includes('/') ? 'opencode' : 'claude') : selected;
+const model = cliModel || setting?.('models.planner.' + runtime + '.model', { ticket: nnn })
+  || local?.[runtime]?.model || (runtime === 'claude' ? 'sonnet' : '');
 
 let prompt;
 if (resume) {

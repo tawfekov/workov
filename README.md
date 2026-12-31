@@ -12,15 +12,29 @@ merge request.
 
 ## Install
 
-1. Install the prerequisites: Git for Windows (Git Bash), Python 3, Node.js, [OpenCode](https://opencode.ai) and Claude Code.
-2. Run `Workov Setup <version>.exe`. It installs per user, shows up in the Windows app list, can start with Windows, and
-   upgrades in place.
-3. Start Workov. The first screen checks everything and signs you in to Claude.
-4. **Add your first project:** pick the project's repository (a folder that contains `.git`). Workov creates the project's
-   fleet for you. Add more projects any time from the tray menu (**Add project…**) or the **All projects** tab.
+Workov uses Tauri for its desktop app. On Debian or Ubuntu, open a terminal in the folder
+containing the downloaded package and install the matching build. For an amd64 machine, run
 
-The installer bundles the fleet kit (`install.sh`, the patches, the vendored worker-fleet), so nothing else needs
-downloading. Without the app, `bash install.sh <repository>` does the same from a checkout of this repository.
+```sh
+sudo apt install ./Workov_0.1.2_amd64.deb
+workov
+```
+
+See the [desktop build and test guide](app/README.md) to build locally or try the app without installing.
+The desktop app needs Git, Bash, Python 3 and Node.js. Install and sign in to the
+agent providers you use. On Windows, install Git for Windows with Git Bash.
+
+On first launch, **Setup & checks** checks your tools. Use **Add project** to select a
+local Git repository or **Choose hub** to connect to an existing installation. Add more
+projects from the tray menu or the **Projects** tab.
+
+On the Board, choose **Take the tour** to practice setting up a project, picking a worker model, dispatching a draft,
+pausing and resuming workers, reviewing a change and saving a file. The examples use sample data and never start agents.
+**Save tour & exit** remembers your place in this browser or desktop profile. Use **?** or **System** in the top bar to
+resume or replay the walkthrough.
+
+The app bundles the fleet kit (`install.sh`, the patches and the vendored worker-fleet).
+Without the app, run `bash install.sh <repository>` from a checkout of this repository.
 
 The installer adds shared runtime tools in `~/.wv-bin`. Use `--install-commands` to also install the global Claude
 `/task` command, Ejad profile template and OpenCode plugin. Existing personal files stay in place. Use `--no-command`
@@ -70,6 +84,8 @@ Each role runs on one runtime, chosen on the dashboard under **Providers > Agent
 
 The desktop pet has its own choice in its settings, under **Brain**: Claude, OpenCode or Codex, and the model.
 
+Developers can [preview one runtime for all roles](docs/runtime-preview.md) without starting a model. Full ticket execution on a single runtime is still in development.
+
 ## Layered settings
 
 Which model and runtime a ticket runs with is resolved in one place, `wv-bin/wv-settings.py`, from four layers, lowest to highest:
@@ -109,7 +125,8 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 ## Layout of this repository
 
 ```
-app/                the Electron app (main.js, add-project.js, processes.js, chat…)
+app/                desktop build scripts, pages and shared Node services
+app/src-tauri/      Tauri desktop app, native commands and bundle settings
 commands/           the /task command and its modes
 overlay/            agents, scripts and the permission plugin copied into every fleet
 hub-files/          finished dashboard and fleet scripts copied into each installation

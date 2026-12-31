@@ -9,7 +9,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -21,6 +21,15 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - name: Set up Rust for Tauri
+        run: rustup default stable
+      - name: Install Linux desktop build and test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev patchelf \
+            xvfb xauth dbus-daemon bubblewrap xdg-dbus-proxy
       - name: Install the app's packages
         run: cd app && npm ci --no-audit --no-fund
       - name: Install the picture library the evidence sheets use
@@ -43,12 +52,18 @@ jobs:
           bash install.sh --hub "$WORKOV_HOME/hub"
           (cd "$WORKOV_HOME/hub" && python -I .claude/scripts/selftest.py)
           python tests/e2e_stages.py "$WORKOV_HOME/hub"
-      - name: Package the desktop app
+      - name: Test Tauri desktop services
+        if: runner.os == 'Linux'
+        run: node --test tests/tauri_*.cjs
+      - name: Build Tauri and test the native commands
+        working-directory: app
         run: |
-          cd app && node make-icon.js
-          case "$RUNNER_OS" in
-            Linux) npx electron-builder --linux dir --publish never ;;
-            macOS) npx electron-builder --mac dir --publish never ;;
-            Windows) npx electron-builder --win dir --publish never ;;
-          esac
-          ls dist-installer
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npm run dist:linux
+          else
+            npm run pack
+          fi
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Launch the extracted Debian package in Xvfb
+        if: runner.os == 'Linux'
+        run: python3 tests/tauri_deb.py app/src-tauri/target/release/bundle/deb/*.deb --no-bwrap

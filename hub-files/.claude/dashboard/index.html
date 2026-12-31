@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <title>Dashboard (:3080)</title>
+    <link rel="stylesheet" href="/vendor/workov-guide-v1.css" />
     <script>
       /* Restore the saved theme before first paint, even if storage is read-only. */
       try {
@@ -4872,6 +4873,9 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         <div class="z-acts zn-acts" id="acts-wide">
           <span class="zn-div" aria-hidden="true"></span>
           <button type="button" id="wv-pause-btn" class="zn-btn zn-pause" title="Pause every worker; Resume all continues where it stopped">Pause all</button>
+          <button type="button" id="wv-guide-open" class="zn-btn zn-ic" aria-label="Workov quick tour" title="Workov quick tour" aria-haspopup="dialog" hidden>
+            <svg class="zn-i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12.4 12.2 12 12.8 12 14m0 3v.1"/></svg>
+          </button>
           <div class="zn-theme" id="zn-theme">
             <button type="button" id="zn-theme-btn" class="zn-btn zn-ic" aria-haspopup="menu" aria-expanded="false" aria-controls="zn-theme-menu" aria-label="Theme" title="Theme"><svg class="zn-i" aria-hidden="true"><use href="#zn-palette"/></svg></button>
             <div id="zn-theme-menu" class="zn-menu zn-tmenu" role="menu" aria-label="Theme" hidden>
@@ -4922,6 +4926,14 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
           <div class="z-pg-h"><h1 id="h-board">Board</h1><p>Tickets from the projects you choose, in one place.</p><span class="z-sp"></span>
             <button type="button" id="dispatch-now-btn" class="z-btn z-pri" disabled><svg class="z-i" aria-hidden="true"><use href="#zi-send"/></svg><span class="lbl">Dispatch now</span><span id="dispatch-now-count" class="n"></span></button>
           </div>
+          <aside id="wv-guide-invite" aria-label="Workov quick tour" hidden>
+            <svg viewBox="0 0 44 32" width="44" height="32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M9 23h21a7 7 0 0 0 0-14H17m4-5-5 5 5 5"/><circle cx="6" cy="23" r="3"/>
+            </svg>
+            <div><strong>New to Workov?</strong> <span>Practice a ticket from setup to delivery without starting any agents.</span></div>
+            <button type="button" class="z-btn" id="wv-guide-start" aria-haspopup="dialog">Take the tour</button>
+            <button type="button" id="wv-guide-hide" aria-label="Dismiss tour invitation" title="Dismiss tour invitation">×</button>
+          </aside>
 <!--bo:bar-->
           <div class="bo-bar">
             <div class="bo-tools">
@@ -5249,6 +5261,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
             ><span class="sr-only">Close</span>
           </button>
         </div>
+        <button type="button" class="btn" id="wv-guide-system" aria-haspopup="dialog" hidden>Workov quick tour</button>
         <div id="sys-processes" hidden style="margin: 0 0 14px">
           <button type="button" class="btn" id="sys-processes-btn" style="width: 100%">Background processes…</button>
           <div style="color: var(--text-3); font-size: 12px; margin-top: 6px">See what runs in the background and stop it if it is stuck.</div>
@@ -20981,7 +20994,7 @@ html.bo-lock{overflow:hidden}
   #z-top .zn-fleet{padding:0;width:28px;justify-content:center;gap:0;border-color:transparent;background:none}
   #z-top .zn-fleet #appbar-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 }
-@media (max-width:1199px){
+@media (max-width:1359px){
   #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]){padding:0 11px;gap:0}
   #z-top #views.zn-nav>.tab-btn:not(.active):not([aria-current=page]) .zn-chev{display:none}
@@ -21155,5 +21168,6 @@ html.bo-lock{overflow:hidden}
 })();
 </script>
 <script id="wv-paint-gate-end">document.documentElement.classList.remove("z-pre");</script>
+<script src="/vendor/workov-guide-v1.js"></script>
 </body>
 </html>

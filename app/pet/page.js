@@ -170,7 +170,7 @@ async function listen() {
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule('mic.js'); if (micFor !== want) { stream.getTracks().forEach((t) => t.stop()); c.close(); return; }
     const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0, processorOptions: { asleep } }); n.port.onmessage = (e) => api.send('audio', e.data); c.createMediaStreamSource(stream).connect(n); shut(); mic = { stream, ctx: c }; clapFeed(); // the old one stays open until now, so no word is lost when it wakes up
     stream.getAudioTracks()[0].onended = () => { if (!mic || mic.stream !== stream) return; micFor = ''; setTimeout(listen, 2000); };
-  } catch (e) { if (micFor !== want) return; shut(); micFor = 'failed'; card('I can’t hear anything', e.name === 'NotAllowedError' ? 'Windows blocks the microphone. Allow it for desktop apps in Settings, Privacy, Microphone. You can double-click me to type.' : 'No microphone was found. Plug one in, or double-click me to type.'); }
+  } catch (e) { if (micFor !== want) return; shut(); micFor = 'failed'; card('I can’t hear anything', e.name === 'NotAllowedError' ? 'Microphone access is blocked. Allow it for Workov in your system privacy settings. You can double-click me to type.' : 'No microphone was found. Plug one in, or double-click me to type.'); }
 }
 // The speech feed has noise reduction, which wipes out a clap completely. Claps get a second feed without any processing.
 async function clapFeed() {
@@ -181,7 +181,7 @@ async function clapFeed() {
     const c = new AudioContext({ sampleRate: 16000 }); raw = { stream, ctx: c }; await c.audioWorklet.addModule('mic.js'); const n = new AudioWorkletNode(c, 'pet-mic', { numberOfOutputs: 0 }); n.port.onmessage = (e) => { if (cfg.clap && (mode === 'listening' || mode === 'thinking')) api.send('raw', e.data); }; c.createMediaStreamSource(stream).connect(n);
   } catch { /* claps are for fun: speech still works */ }
 }
-navigator.mediaDevices.addEventListener('devicechange', () => { if (ears && !mic) { micFor = ''; listen(); } });
+navigator.mediaDevices?.addEventListener('devicechange', () => { if (ears && !mic) { micFor = ''; listen(); } });
 function card(title, text, acts) { show(mk('div', { class: 'ask', role: 'group', 'aria-label': title }, mk('b', { dir: 'auto' }, title), mk('span', { class: 'what', dir: 'auto' }, text), acts || null)); if (!acts) setTimeout(() => { if (bubble.textContent.startsWith(title)) hide(); }, 9000); }
 
 // ---------- orders from index.js ----------

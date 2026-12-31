@@ -18,10 +18,10 @@ const MAX_BODY = 40 * 1024 * 1024;
 // own dashboard (it sets `desktop` itself; a phone, tunnel or proxied request never gets it) and never through the phone switch
 const DESKTOP_CALLS = new Set(['accounts', 'accountSave', 'accountSwitch', 'accountRemove']);
 
-function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
+function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir, exclusive = false }) {
   const secret = crypto.randomBytes(24).toString('hex');
   const clients = new Set(), buffer = [], pending = new Map(), last = {};
-  let server = null, bridgeFile = '';
+  let server = null, bridgeFile = '', stopped = false;
 
   // everything the engine says goes here too: remembered for late joiners and sent to every open phone page
   function publish(kind, data) {
@@ -47,6 +47,7 @@ function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
   }
 
   async function run(call, args, desktop) {
+    if (stopped) throw Object.assign(new Error('Phone chat is closed.'), { status: 403 });
     if (desktop === true && DESKTOP_CALLS.has(call)) {
       const fn = ownerCalls && ownerCalls[call];
       if (!fn) throw Object.assign(new Error('The Workeve app is still starting. Try again in a moment.'), { status: 503 });
@@ -96,15 +97,40 @@ function createBridge({ calls, ownerCalls, enabled, assetDir, fleetDir }) {
   return {
     publish,
     start() {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         server = http.createServer(handler);
+        server.once('error', exclusive ? reject : () => resolve());
         server.listen(0, '127.0.0.1', () => {
-          try { bridgeFile = path.join(fleetDir(), 'job', 'chat-bridge.json'); fs.mkdirSync(path.dirname(bridgeFile), { recursive: true }); fs.rmSync(bridgeFile, { force: true }); fs.writeFileSync(bridgeFile, JSON.stringify({ port: server.address().port, secret, pid: process.pid }), { mode: 0o600 }); } catch { /* no fleet folder yet */ }
-          resolve();
+          try {
+            if (stopped) throw new Error('Phone chat is closed.');
+            bridgeFile = path.join(fleetDir(), 'job', 'chat-bridge.json');
+            fs.mkdirSync(path.dirname(bridgeFile), { recursive: true });
+            // A preview can coexist with a running Electron app. Do not steal its link.
+            if (exclusive && fs.existsSync(bridgeFile)) {
+              const { pid } = JSON.parse(fs.readFileSync(bridgeFile, 'utf8'));
+              if (!Number.isInteger(pid) || pid <= 0) throw new Error('Unknown chat owner.');
+              let alive = true;
+              try { process.kill(pid, 0); } catch (error) { if (error.code !== 'ESRCH') throw error; alive = false; }
+              if (alive) throw new Error('Another app is serving phone chat.');
+              fs.unlinkSync(bridgeFile);
+            } else if (!exclusive) fs.rmSync(bridgeFile, { force: true });
+            fs.writeFileSync(bridgeFile, JSON.stringify({ port: server.address().port, secret, pid: process.pid }), { flag: 'wx', mode: 0o600 });
+            resolve();
+          } catch (error) {
+            server.close();
+            if (exclusive) reject(error);
+            else resolve(); // Electron can start before its first hub exists.
+          }
         });
       });
     },
-    stop() { try { if (bridgeFile) fs.unlinkSync(bridgeFile); } catch { /* already gone */ } try { server.close(); } catch { /* not started */ } },
+    stop() {
+      stopped = true;
+      try { if (bridgeFile && JSON.parse(fs.readFileSync(bridgeFile, 'utf8')).secret === secret) fs.unlinkSync(bridgeFile); } catch { /* already gone */ }
+      for (const client of clients) client.end();
+      clients.clear();
+      if (server) { server.close(); server.closeAllConnections?.(); }
+    },
   };
 }
 module.exports = { createBridge };

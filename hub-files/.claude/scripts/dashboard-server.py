@@ -2021,6 +2021,18 @@ def wv_planner_state(cfg):
     return {"runtime": p.get("runtime") or "claude", "claude": (p.get("claude") or {}).get("model") or "sonnet", "opencode": (p.get("opencode") or {}).get("model") or ""}
 
 
+def wv_discovery_scope():
+    """Keep automatic queries scoped to the hub, even on a project-specific request."""
+    candidates = {*WV_CLIS, "opencode", "antigravity-cli"}
+    if os.environ.get("WORKOV_RUNTIME_PREVIEW") != "1":
+        return candidates
+    try:
+        return wv_settings_mod().runtime_discovery(_WV_BASE_ROOT, candidates)
+    except (AttributeError, ImportError, OSError, ValueError, RecursionError):
+        # A broken profile or an older shared tool cannot authorize discovery.
+        return set()
+
+
 def wv_providers():
     cfg = json.loads(wv_config_path().read_text(encoding="utf-8-sig"))
     models = cfg.get("models", {})
@@ -2032,8 +2044,15 @@ def wv_providers():
         n = Path(f).stem
         if n not in names and n != "planner" and not n.startswith("wv-"):
             roles.append({"role": n, "model": wv_agent_file_model(n), "claude": ""})
-    clis = {name: bool(shutil.which(exe)) for name, exe in WV_CLIS.items()}
-    return {"roles": roles, "models": wv_model_list(), "implementer": (models.get("worker") or {}).get("delegateCli", "none"), "clis": clis, "harness": cfg.get("harness", ""), "connected": wv_connected_ids(), "planner": wv_planner_state(cfg), "designer": wv_designer_state(cfg), "backup": (_WV_BASE_ROOT / "job" / "models-backup.json").exists(), **wv_claude_extra(cfg, roles)}
+    scope = wv_discovery_scope()
+    clis = {name: ("antigravity-cli" if name == "antigravity" else name) in scope and bool(shutil.which(exe))
+            for name, exe in WV_CLIS.items()}
+    return {"roles": roles, "models": wv_model_list() if "opencode" in scope else [],
+            "implementer": (models.get("worker") or {}).get("delegateCli", "none"),
+            "clis": clis, "harness": cfg.get("harness", ""),
+            "connected": wv_connected_ids() if "opencode" in scope else [],
+            "planner": wv_planner_state(cfg), "designer": wv_designer_state(cfg),
+            "backup": (_WV_BASE_ROOT / "job" / "models-backup.json").exists(), **wv_claude_extra(cfg, roles, scope)}
 
 
 # wv-claude-runtime: "claude (your plan)" is a provider for every agent role. A role set to Claude has models.<role>.runtime = "claude"
@@ -2154,7 +2173,7 @@ def wv_claude_hint():
     return h
 
 
-def wv_claude_extra(cfg, roles):
+def wv_claude_extra(cfg, roles, scope):
     """Adds the runtime to every role row (in place) and returns the Claude fields of /api/wv/providers."""
     models = cfg.get("models") or {}
     for r in roles:
@@ -2162,7 +2181,10 @@ def wv_claude_extra(cfg, roles):
         if r["runtime"] == "claude" and not r.get("claude"):
             r["claude"] = "sonnet"
     dicts = [k for k, v in models.items() if isinstance(v, dict)]
-    return {**wv_gemini_rows(cfg, roles), **wv_codex_rows(cfg, roles), "claudeModels": WV_CLAUDE_MODELS, "claudeInfo": wv_claude_hint(),
+    gemini = wv_gemini_rows(cfg, roles) if "antigravity-cli" in scope else {"geminiModels": [], "geminiInfo": {"skipped": True}}
+    codex = wv_codex_rows(cfg, roles) if "codex" in scope else {"codexModels": [], "codexInfo": {"skipped": True}, "codexRoles": []}
+    return {**gemini, **codex, "claudeModels": WV_CLAUDE_MODELS if "claude" in scope else [],
+            "claudeInfo": wv_claude_hint() if "claude" in scope else {"skipped": True},
             "claudeAll": bool(dicts) and all(wv_role_runtime(cfg, k) == "claude" for k in dicts),
             "claudeBackup": (_WV_BASE_ROOT / "job" / "claude-fleet-backup.json").exists()}
 
@@ -2655,29 +2677,6 @@ def wv_set_provider_key(data, provider, key):
     data.setdefault("provider", {}).setdefault(provider, {}).setdefault("options", {})["apiKey"] = key
 
 
-def wv_adopt_legacy_keys():
-    """Move keys that earlier dashboard versions saved in auth.json into the global config (opencode and opencode-go are
-    OpenCode's own integrations and are left alone)."""
-    path = wv_auth_path()
-    try:
-        legacy = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        todo = {k: v["key"] for k, v in legacy.items() if k not in ("opencode", "opencode-go") and isinstance(v, dict) and v.get("type") == "api" and v.get("key")}
-        if not todo:
-            return
-        cfg = wv_read_global_config()
-        for k, v in todo.items():
-            if not (((cfg.get("provider") or {}).get(k) or {}).get("options") or {}).get("apiKey"):
-                wv_set_provider_key(cfg, k, v)
-        wv_write_global_config(cfg)
-        for k in todo:
-            legacy.pop(k, None)
-        wv_atomic_write(path, json.dumps(legacy, indent=2))
-        _wv_invalidate_models()
-        wv_opencode_reload()
-    except Exception as e:
-        print(f"[wv] could not adopt legacy provider keys: {e}", file=sys.stderr)
-
-
 def wv_connect_provider(provider, key):
     provider, key = str(provider or "").strip(), str(key or "").strip()
     if not re.fullmatch(r"[a-z][a-z0-9._-]{1,40}", provider):
@@ -2744,14 +2743,14 @@ WV_POPULAR = ("openrouter", "anthropic", "openai", "google", "opencode", "openco
 
 
 def wv_connected_ids():
-    wv_adopt_legacy_keys()
+    """Report existing connections without migrating credentials or reloading a provider."""
     ids = set()
     try:
         ids |= {k for k, v in (wv_read_global_config().get("provider") or {}).items() if ((v or {}).get("options") or {}).get("apiKey")}
     except Exception:
         pass
     try:
-        ids |= set(json.loads(wv_auth_path().read_text(encoding="utf-8")).keys())
+        ids |= set(json.loads(wv_auth_path().read_text(encoding="utf-8-sig")).keys())
     except Exception:
         pass
     return sorted(ids) or wv_connected()
@@ -4060,12 +4059,15 @@ def wv_stage_annotate(tickets, root=None):
         root = root or str(REPO_ROOT)
         ctx = {}
         if any(str(t.get("status")) == "in-review" for t in tickets):
-            claude_ok = bool(wv_claude_status().get("loggedIn")) if os.environ.get("WV_STAGE_CLAUDE") not in ("0", "1") else os.environ.get("WV_STAGE_CLAUDE") == "1"
+            scope = wv_discovery_scope()
+            override = os.environ.get("WV_STAGE_CLAUDE")
+            claude_ok = "claude" in scope and (override == "1" if override in ("0", "1") else bool(wv_claude_status().get("loggedIn")))
             try:
-                connected = wv_connected_ids()
+                connected = wv_connected_ids() if "opencode" in scope else []
             except Exception:
                 connected = []
-            ctx["reviewOptions"] = M.review_options(cfg, claude_ok, connected, list(_wv_models_cache[1] or []))
+            models = list(_wv_models_cache[1] or []) if "opencode" in scope else []
+            ctx["reviewOptions"] = M.review_options(cfg, claude_ok, connected, models)
         M.annotate(root, tickets, ctx)
     except Exception as e:
         print(f"[wv] stage annotate failed: {e}", file=sys.stderr)
@@ -4247,6 +4249,47 @@ def wv_office_serve(handler, req_path):
 WV_ALL_ROLES = ("router", "worker", "teammate", "reviewer", "reproducer", "tester", "merger", "checker", "watchdog", "planner", "designer")
 
 
+def wv_runtime_request(query):
+    """Translate dashboard query parameters into the shared resolver's JSON request."""
+    qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(qs) - {"role", "project", "ticket", "runtime", "required"}:
+        raise ValueError("Use role, project, ticket, runtime and required for a preview.")
+    if any(len(values) != 1 for key, values in qs.items() if key != "required"):
+        raise ValueError("Only required may be repeated.")
+    request = {key: qs[key][0] for key in ("role", "project", "ticket") if key in qs}
+    if "runtime" in qs:
+        request["profile"] = {"mode": "single", "runtime": qs["runtime"][0]}
+    if "required" in qs:
+        request["required"] = qs["required"]
+    ticket = _WV_ID_RE.fullmatch(request.get("ticket", ""))
+    if ticket:
+        project = wv_project_by_prefix(ticket[1])
+        if not project or ("project" in request and request["project"] not in (project["name"], project["root"])):
+            raise ValueError("The ticket prefix must match a registered project.")
+        request.update(project=project["root"], ticket=ticket[2])
+    return request
+
+
+def wv_runtime_preview(request=None, *, query=None):
+    """Preview a role without provider discovery, sign-in or settings changes."""
+    if os.environ.get("WORKOV_RUNTIME_PREVIEW") != "1":
+        return 404, {"error": "Runtime preview is disabled."}
+    if query is not None:
+        try:
+            request = wv_runtime_request(query)
+        except ValueError as exc:
+            return 400, {"preview": True, "blockers": [{"code": "invalid_request", "message": str(exc)}]}
+    script = Path.home() / ".wv-bin" / "wv-runtime.py"
+    try:
+        result = subprocess.run([sys.executable, "-I", str(script), "resolve"], input=json.dumps(request),
+                                capture_output=True, encoding="utf-8", timeout=10, creationflags=WV_NOWIN)
+        if result.returncode in (0, 1):
+            return (200 if result.returncode == 0 else 400), json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 503, {"error": "Cannot read the runtime preview. Check the shared tools installation."}
+
+
 def wv_settings_mod():
     import importlib.util
     spec = importlib.util.spec_from_file_location("wv_settings", Path.home() / ".wv-bin" / "wv-settings.py")
@@ -4298,13 +4341,17 @@ def wv_settings_view(scope="project", project="", ticket=""):
     tickets = []
     if proj:
         tickets = sorted(d.name for d in (Path(proj["root"]) / "specs" / "tickets").glob("[0-9]*-*") if d.is_dir() and is_valid_ticket_id(d.name.split("-", 1)[0]))
+    discovery = wv_discovery_scope()
     return {
         "scope": scope, "project": proj["name"] if proj else "", "ticket": ticket or "",
         "projects": [p["name"] for p in wv_settings_projects()], "tickets": tickets,
         "roles": [{"name": r, "globalOnly": r in w.GLOBAL_ONLY_ROLES} for r in names],
         "efforts": list(w.EFFORTS),
-        "modelOptions": {"opencode": wv_model_list(), "claude": WV_CLAUDE_MODELS, "gemini": WV_GEMINI_MODELS,
-                         "codex": wv_codex_models([((models.get("worker") or {}).get("codex") or {}).get("model")])},
+        "modelOptions": {"opencode": wv_model_list() if "opencode" in discovery else [],
+                         "claude": WV_CLAUDE_MODELS if "claude" in discovery else [],
+                         "gemini": WV_GEMINI_MODELS if "antigravity-cli" in discovery else [],
+                         "codex": wv_codex_models([((models.get("worker") or {}).get("codex") or {}).get("model")])
+                         if "codex" in discovery else []},
         "layer": {"enabled": scope == "global" or (bool(layer) and layer.get("enabled", True) is not False), "exists": bool(layer), "models": layer.get("models") or {}},
         "effective": models, "sources": {k: v for k, v in res["sources"].items() if k.startswith("models.")},
         "note": "A change applies from the next agent start, never mid-run.",
@@ -4318,6 +4365,11 @@ def wv_settings_layer(req):
     try:
         proj, ticket = wv_settings_target(w, scope, project, ticket)
         models = w.clean_models(req.get("models") or {}, scope)
+        if os.environ.get("WORKOV_RUNTIME_PREVIEW") == "1":
+            # A prefixed ticket scopes REPO_ROOT to a project. Only the hub owns the profile.
+            if scope == "ticket" and wv_ctx_prefix() and wv_norm_root(proj["root"]) != wv_norm_root(REPO_ROOT):
+                raise ValueError("The ticket prefix must match the selected project.")
+            w.validate_profile_edit(str(_WV_BASE_ROOT), models)
     except ValueError as e:
         return 400, {"error": str(e)}
     enabled = req.get("enabled")
@@ -8097,10 +8149,16 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/wv/catalog":
-            cat, stale = wv_catalog("refresh=1" in (parsed.query or ""))
-            ce = wv_claude_entry()
-            ids = wv_connected_ids() + (["claude"] if ce["claudeLoggedIn"] else [])
-            self._send_json(200, {"providers": [ce] + [p for p in cat if p.get("id") != "claude"], "connected": ids, "stale": stale})
+            scope = wv_discovery_scope()
+            cat, stale = wv_catalog("refresh=1" in (parsed.query or "")) if "opencode" in scope else ([], False)
+            providers = [p for p in cat if p.get("id") != "claude"]
+            ids = wv_connected_ids() if "opencode" in scope else []
+            if "claude" in scope:
+                ce = wv_claude_entry()
+                providers.insert(0, ce)
+                if ce["claudeLoggedIn"]:
+                    ids = ids + ["claude"]
+            self._send_json(200, {"providers": providers, "connected": ids, "stale": stale})
             return
 
         if path == "/api/wv/providers":
@@ -8174,6 +8232,11 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
 
         if path.startswith("/api/office/"):
             wv_office_serve(self, path)
+            return
+
+        if path == "/api/wv/runtime":
+            code, result = wv_runtime_preview(query=parsed.query)
+            self._send_json(code, result)
             return
 
         if path == "/api/wv/settings":
@@ -8795,7 +8858,9 @@ def _wv_scoped(orig):
                 found.append((prefix, f))
             return num
 
-        self.path = _WV_ID_RE.sub(lambda m: swap(m.group(1), m.group(2), m.group(0)), self.path)
+        # Runtime previews parse only the decoded ticket parameter and check its prefix against project.
+        if self.path.partition("?")[0] != "/api/wv/runtime":
+            self.path = _WV_ID_RE.sub(lambda m: swap(m.group(1), m.group(2), m.group(0)), self.path)
         saved_rfile = self.rfile
         try:
             if self.command == "POST":
