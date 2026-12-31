@@ -1,7 +1,7 @@
 {
   "name": "workov",
   "productName": "Workov",
-  "version": "0.8.13",
+  "version": "0.1.2",
   "description": "Workov desktop for local software projects and AI worker fleets",
   "private": true,
   "license": "MIT",
