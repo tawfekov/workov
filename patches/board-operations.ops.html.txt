@@ -1,0 +1,14 @@
+          <div class="bo-oh">
+            <h2 class="z-sec" id="wv-ops-h">Fleet &amp; operations</h2>
+            <span class="bo-muted">Fleet state, workers, router, spend and delivery.</span><span class="bo-sp"></span>
+            <button type="button" id="z-ops-toggle" class="bo-btn" aria-expanded="false" aria-controls="z-ops-body"><span class="bo-tl">Show details</span><svg class="z-i bo-ch" aria-hidden="true"><use href="#zi-chev"/></svg></button>
+          </div>
+          <div class="bo-cards" id="bo-cards" role="group" aria-label="Fleet state">
+            <button type="button" class="bo-card" data-jump="wv-run" data-s="off"><span class="bo-lb">Fleet</span><b class="bo-v" id="bd-a-worker">–</b><span class="bo-sub">connecting…</span></button>
+            <button type="button" class="bo-card" data-jump="agents-h" data-s="off"><span class="bo-lb">Workers</span><b class="bo-v" id="bd-a-workers">–</b><span class="bo-sub">busy / limit</span></button>
+            <button type="button" class="bo-card" data-jump="wv-router" data-s="off"><span class="bo-lb">Router</span><b class="bo-v" id="bd-a-router">–</b><span class="bo-sub">checking…</span></button>
+            <button type="button" class="bo-card" data-jump="wv-timeline" data-s="off"><span class="bo-lb" id="bd-a-spend-lbl">Spent today</span><b class="bo-v" id="bd-a-spend">–</b><span class="bo-sub" id="bd-a-spend-sub">estimate</span></button>
+            <button type="button" class="bo-card" data-jump="paused" data-s="off"><span class="bo-lb">Paused</span><b class="bo-v" id="bd-a-paused">–</b><span class="bo-sub">tickets</span></button>
+            <button type="button" class="bo-card" data-jump="wv-router" data-s="off"><span class="bo-lb">Last dispatch</span><b class="bo-v" id="bd-a-dispatch">–</b><span class="bo-sub">–</span></button>
+          </div>
+          <div class="z-ops" id="z-ops-body" hidden>

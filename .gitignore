@@ -1,10 +1,8 @@
-# workov runtime directories & logs
-job/
-.claude/worktrees/
-__pycache__/
-*.py[cod]
+node_modules/
+*.log
 .DS_Store
-.continue
-# Regression sweep evidence (checker full mode): runtime output, never committed
-specs/regression-evidence/
-.claude/skills/router/evals/results/
+vendor/**/job/
+vendor/**/node_modules/
+app/dist-installer/
+__pycache__/
+*.pyc

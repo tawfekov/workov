@@ -1,0 +1,36 @@
+          <div class="bo-bar">
+            <div class="bo-tools">
+              <div class="bo-fm">
+                <button type="button" id="board-filters-btn" class="bo-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="board-filters-pop"><svg class="z-i" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 3h12l-4.5 5.5V13l-3 1.5V8.5z"/></svg><span class="lbl">Filters</span><span id="board-filters-n" class="bo-n" hidden></span><svg class="z-i" aria-hidden="true"><use href="#zi-chev"/></svg></button>
+                <div id="bd-scrim" class="bo-scrim" hidden></div>
+                <div id="board-filters-pop" class="bo-pop" role="dialog" aria-label="Board filters" aria-modal="false" hidden>
+                  <header class="bo-ph"><strong>Filters</strong><span class="bo-muted" id="bd-pop-sum" role="status"></span><button type="button" id="bd-pop-x" class="bo-ib" aria-label="Close filters"><svg class="z-i" aria-hidden="true"><use href="#zi-x"/></svg></button></header>
+                  <div class="bo-pb" id="bd-pop-body">
+                    <section class="bo-sec" aria-labelledby="bo-h-proj">
+                      <h3 id="bo-h-proj">Projects <span class="bo-ct" id="bd-pm-count">…</span><span class="bo-sp"></span><button type="button" class="bo-lk" id="bd-pm-all">Select all</button><button type="button" class="bo-lk" id="bd-pm-clear">Clear</button></h3>
+                      <label class="bo-search"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Find a project or group</span><input id="bd-pm-q" type="text" placeholder="Find a project or group…" autocomplete="off" spellcheck="false"></label>
+                      <div id="bd-pm-list" class="bo-plist" role="group" aria-label="Projects"></div>
+                    </section>
+                    <section class="bo-sec" aria-labelledby="bo-h-st"><h3 id="bo-h-st">Status</h3><div id="ff-status" class="bo-chips" role="group" aria-label="Status"></div></section>
+                    <section class="bo-sec" aria-labelledby="bo-h-pr"><h3 id="bo-h-pr">Priority</h3><div id="ff-prio" class="bo-chips" role="group" aria-label="Priority"></div></section>
+                    <section class="bo-sec" aria-labelledby="bo-h-sh"><h3 id="bo-h-sh">Attention</h3><div id="ff-show" class="bo-chips" role="group" aria-label="Attention"></div></section>
+                    <section class="bo-sec" aria-labelledby="bo-h-gr"><h3 id="bo-h-gr">Group by</h3>
+                      <div class="bo-seg" id="bd-group" role="group" aria-label="Group by"><button type="button" data-g="group" data-k="gb:group" aria-pressed="true">Group + status</button><button type="button" data-g="project" data-k="gb:project" aria-pressed="false">Project</button><button type="button" data-g="status" data-k="gb:status" aria-pressed="false">Status</button><button type="button" data-g="none" data-k="gb:none" aria-pressed="false">None</button></div>
+                      <p class="bo-note" id="bd-group-note" hidden>Side by side already splits the board by project.</p></section>
+                    <section class="bo-sec" aria-labelledby="bo-h-ly"><h3 id="bo-h-ly">Layout</h3>
+                      <div class="bo-seg" id="bd-layout" role="group" aria-label="Layout"><button type="button" data-bv="cols" data-k="ly:cols" aria-pressed="true">Columns</button><button type="button" data-bv="list" data-k="ly:list" aria-pressed="false">One column</button><button type="button" data-bv="split" data-k="ly:split" aria-pressed="false">Side by side</button></div></section>
+                  </div>
+                  <footer class="bo-pf"><button type="button" id="ff-clear" class="bo-btn">Clear</button><span class="bo-muted" id="bd-pm-n"></span><button type="button" id="ff-done" class="bo-btn bo-pri">Done</button></footer>
+                </div>
+              </div>
+              <label class="bo-search"><svg class="z-i" aria-hidden="true"><use href="#zi-search"/></svg><span class="z-sr">Filter tickets</span><input id="board-filter" type="text" inputmode="search" autocomplete="off" spellcheck="false" placeholder="Filter tickets…" aria-label="Filter tickets"></label>
+              <span class="bo-sp"></span>
+              <button type="button" id="bd-view" class="bo-btn bo-ghost" aria-haspopup="dialog" aria-controls="board-filters-pop" title="Change the layout and the grouping"><span class="bo-vt">Columns · Group + status</span><svg class="z-i" aria-hidden="true"><use href="#zi-chev"/></svg></button>
+            </div>
+            <div class="bo-applied">
+              <div id="bd-chips" role="group" aria-label="Applied filters"></div>
+              <button type="button" id="bd-chip-add" class="bo-lk">Choose projects</button>
+              <button type="button" id="bd-clear-all" class="bo-lk" hidden>Clear all</button>
+              <span id="bd-showing" class="bo-showing" role="status" aria-live="polite">–</span>
+            </div>
+          </div>

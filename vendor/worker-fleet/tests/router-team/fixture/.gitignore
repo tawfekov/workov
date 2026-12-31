@@ -1,0 +1,6 @@
+job/
+.claude/worktrees/
+.worker-fleet-backup/
+__pycache__/
+dist/
+node_modules/
