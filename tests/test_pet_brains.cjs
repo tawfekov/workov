@@ -1,7 +1,7 @@
 // The pet on OpenCode or Codex: which program, with which limits, what it is told, and the local tool server. No model and no real program.
 // Run: node tests/test_pet_brains.cjs
 const assert = require('node:assert'), { EventEmitter } = require('node:events'), { PassThrough } = require('node:stream'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http');
-const P = path.join(__dirname, '..', 'app', 'pet') + path.sep, C = require(P + 'config'), Cli = require(P + 'brain-cli'), Brains = require(P + 'brains'), Tools = require(P + 'tool-server'), { z } = require(require.resolve('zod', { paths: [P, path.join(P, '..', 'src-tauri')] }));
+const P = path.join(__dirname, '..', 'app', 'pet') + path.sep, C = require(P + 'config'), Cli = require(P + 'brain-cli'), Brains = require(P + 'brains'), Tools = require(P + 'tool-server'), { z } = require(require.resolve('zod', { paths: [P] }));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-brain-')); let n = 0; const T = [], t = (name, f) => T.push([name, f]), wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 // Keep real user configuration out of the fake CLI, including on developer machines.
 process.env.XDG_CONFIG_HOME = path.join(tmp, 'owner-config');

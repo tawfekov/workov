@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod dashboard;
 mod desktop;
 mod hub;
@@ -14,7 +16,7 @@ use std::path::PathBuf;
 use tauri::{Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 
-const USAGE: &str = "workov-preview [--hub /absolute/path/to/trusted/hub [--smoke-test]] [--setup | --chat | --hidden | --selftest]\n\
+const USAGE: &str = "workov [--hub /absolute/path/to/trusted/hub [--smoke-test]] [--setup | --chat | --hidden | --selftest]\n\
     Without --hub, only attach to a running dashboard. With --hub, start it if necessary.";
 
 #[derive(Default)]
@@ -243,7 +245,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("Could not run Workov Preview");
+        .expect("Could not run Workov");
     app.run(|app, event| {
         if matches!(event, RunEvent::Exit) {
             app.state::<Services>().stop();

@@ -1,7 +1,9 @@
 [package]
-name = "workov-preview"
-version = "0.1.0"
-description = "Workov desktop shell prototype"
+name = "workov"
+version = "0.8.12"
+description = "Desktop manager for Workov projects and AI worker fleets"
+authors = ["Workov contributors"]
+homepage = "https://github.com/tawfekov/workov"
 edition = "2021"
 license = "MIT"
 publish = false

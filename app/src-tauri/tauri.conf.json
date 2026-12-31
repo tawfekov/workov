@@ -1,16 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Workov Preview",
-  "identifier": "app.workov.preview",
+  "productName": "Workov",
+  "identifier": "app.workov.desktop",
   "build": {
-    "frontendDist": "ui"
+    "frontendDist": "ui",
+    "beforeBuildCommand": "node build/stage-runtime.cjs"
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
         "label": "launcher",
-        "title": "Workov Preview",
+        "title": "Workov",
         "width": 580,
         "height": 390,
         "minWidth": 420,
@@ -52,10 +53,33 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
-    ]
+    ],
+    "targets": [
+      "deb"
+    ],
+    "category": "DeveloperTool",
+    "longDescription": "Workov manages local Git projects, ticket queues and AI workers from one dashboard. The desktop app includes project setup, chat, notifications and fleet controls.",
+    "publisher": "Workov contributors",
+    "homepage": "https://github.com/tawfekov/workov",
+    "license": "MIT",
+    "resources": [
+      "runtime/"
+    ],
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "depends": [
+          "bash",
+          "git",
+          "nodejs (>= 22.12.0)",
+          "python3",
+          "procps"
+        ]
+      }
+    }
   }
 }

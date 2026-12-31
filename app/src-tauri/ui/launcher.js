@@ -12,7 +12,7 @@ async function connect() {
     await window.__TAURI__.core.invoke('connect');
   } catch (error) {
     title.textContent = 'Couldn’t open Workov';
-    message.textContent = typeof error === 'string' ? error : 'Reopen the desktop preview and try again.';
+    message.textContent = typeof error === 'string' ? error : 'Reopen Workov and try again.';
     setup.hidden = retry.hidden = false;
     retry.focus();
   }

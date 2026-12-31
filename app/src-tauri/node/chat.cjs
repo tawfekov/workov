@@ -34,7 +34,7 @@ function projects(home) {
 function osEntry(file) {
   const { Entry } = require('@napi-rs/keyring');
   const id = crypto.createHash('sha256').update(file).digest('hex');
-  return new Entry('app.workov.preview', 'claude-' + id, { linux: { store: 'secret-service' } });
+  return new Entry('app.workov.desktop', 'claude-' + id, { linux: { store: 'secret-service' } });
 }
 
 function encryptedStore(file, entry) {

@@ -103,7 +103,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
     add("about", "About Workov")?;
     divider()?;
     add("quit:all", "Quit and stop this fleet…")?;
-    add("quit", "Quit preview")?;
+    add("quit", "Quit Workov")?;
     app.manage(Tray {
         status,
         phone,

@@ -3,7 +3,7 @@ use crate::{desktop, tray};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -14,6 +14,36 @@ use tauri::{AppHandle, Manager};
 
 pub type Response = Result<Value, String>;
 const OFFLINE: &str = "The desktop helper stopped. Check Node.js and restart Workov.";
+
+// Never load helper code from the active project, hub or working directory.
+// Only development builds use the checkout. Release builds travel with the kit.
+fn service_root(_app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(debug_assertions)]
+    let kit = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("app/src-tauri must be inside the kit")
+        .to_owned();
+    #[cfg(not(debug_assertions))]
+    let kit = _app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("runtime");
+    let app_dir = kit.join("app");
+    if !app_dir.join("src-tauri/node/host.cjs").is_file()
+        || !app_dir.join("node_modules/zod/package.json").is_file()
+        || !kit.join("install.sh").is_file()
+    {
+        return Err(if cfg!(debug_assertions) {
+            "Missing desktop services. Run npm ci in app."
+        } else {
+            "The Workov runtime is missing or incomplete. Reinstall Workov."
+        }
+        .into());
+    }
+    Ok(app_dir)
+}
 
 #[derive(Default)]
 pub struct Services {
@@ -29,12 +59,11 @@ impl Services {
         if child.is_some() {
             return Ok(());
         }
-        // Never resolve host code relative to a user-selected project or hub.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = service_root(app)?;
         let mut cmd = Command::new("node");
-        cmd.current_dir(root)
-            .arg(root.join("node/host.cjs"))
-            .env("NODE_PATH", root.join("node_modules"))
+        cmd.current_dir(&root)
+            .arg(root.join("src-tauri/node/host.cjs"))
+            .env_remove("NODE_PATH")
             .env_remove("NODE_OPTIONS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -44,9 +73,9 @@ impl Services {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let mut process = cmd
-            .spawn()
-            .map_err(|_| "Install Node.js and run npm ci in app/src-tauri.")?;
+        let mut process = cmd.spawn().map_err(|_| {
+            "Workov could not start Node.js. Install Node.js 22.12 or newer on PATH."
+        })?;
         let stdout = process.stdout.take().unwrap();
         *self.pipe.lock().unwrap() = process.stdin.take();
         *child = Some(process);

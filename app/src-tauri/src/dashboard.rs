@@ -151,7 +151,7 @@ fn build(app: &AppHandle, port: u16, smoke: bool, hidden: bool) -> tauri::Result
             });
     }
     let window = WindowBuilder::new(app, "dashboard")
-        .title("Workov Preview")
+        .title("Workov")
         .inner_size(1200., 780.)
         .min_inner_size(720., 500.)
         .center()

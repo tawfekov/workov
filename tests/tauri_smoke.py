@@ -1,4 +1,4 @@
-"""Linux integration test. Run xvfb-run -a python3 tests/tauri_smoke.py /path/to/workov-preview."""
+"""Linux integration test. Run xvfb-run -a python3 tests/tauri_smoke.py /path/to/workov."""
 import argparse
 from contextlib import contextmanager
 import http.client
@@ -111,7 +111,7 @@ def smoke(binary, home, *, interactive=False):
                 if not other.probed or other.unexpected_request or (fx.hub / "job/dashboard-server.pid").exists():
                     raise AssertionError("The shell did not safely reject the other project")
         if interactive:
-            print("Opening a temporary hub. Close the preview to stop it and remove its data.", flush=True)
+            print("Opening a temporary hub. Close Workov to stop it and remove its data.", flush=True)
             fx.run("dbus-run-session", "--", binary, "--hub", fx.hub, cwd=fx.home, timeout=None)
             return
         print("PASS unrelated dashboard refused")

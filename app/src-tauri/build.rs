@@ -1,6 +1,9 @@
 use std::{fs, path::Path};
 
 fn main() {
+    // The Tauri CLI stages the complete runtime before packaging. A plain
+    // cargo run reads source files directly and needs no staging step.
+    fs::create_dir_all("runtime").unwrap();
     // Reuse the production renderers. Only the preload transport differs.
     let pages = Path::new("ui/pages");
     fs::create_dir_all(pages.join("pet")).unwrap();

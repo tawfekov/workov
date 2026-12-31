@@ -1,5 +1,5 @@
 'use strict';
-// Run with node tests/tauri_pet.cjs after npm ci in app/src-tauri.
+// Run with node tests/tauri_pet.cjs after npm ci in app.
 // No provider, network, microphone or downloaded model is used.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -65,7 +65,7 @@ async function petTest(home) {
 async function speechTest(home) {
   // Child-process transport and real native module, with no voice pack on disk.
   const worker = fork(require.resolve('../app/pet/speech-worker'), [home], {
-    env: { HOME: home, USERPROFILE: home, NODE_PATH: path.resolve(__dirname, '../app/src-tauri/node_modules') },
+    env: { HOME: home, USERPROFILE: home },
     serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   const timer = setTimeout(() => worker.kill(), 10000);
