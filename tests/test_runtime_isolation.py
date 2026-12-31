@@ -23,6 +23,10 @@ class InstalledRuntime(unittest.TestCase):
 
     def setUp(self):
         self.fx.trace.unlink(missing_ok=True)
+        # A previous poll can leave a model cache and a connected account.
+        # Require every case to exercise the installed cold-start path.
+        (self.fx.hub / "job/provider-models.json").unlink(missing_ok=True)
+        (Path(self.fx.env["XDG_DATA_HOME"]) / "opencode/auth.json").unlink(missing_ok=True)
 
     def test_install_never_launches_a_provider(self):
         self.assertEqual(self.install_calls, [])
