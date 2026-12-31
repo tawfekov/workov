@@ -73,6 +73,21 @@ class InstalledRuntime(unittest.TestCase):
         self.assertIn("PLANNER_SESSION ses_fixture", result.stdout)
         self.assertEqual(self.fx.calls(), [dict(cli="opencode", verb="run", agent="wv-planner", model="test/plan")])
 
+    def test_unsupported_planner_never_falls_back(self):
+        config = self.fx.hub / "specs/worker-fleet.config.json"
+        self.addCleanup(config.write_bytes, config.read_bytes())
+        self.fx.configure("codex", "default")
+        for extra in ([], ["--model", "sonnet"], ["--model", "test/plan"]):
+            with self.subTest(extra=extra):
+                result = self.fx.plan(*extra)
+                self.assertEqual(self.fx.calls(), [])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unsupported planner runtime: codex", result.stderr)
+                beat = self.fx.project / "job/status-writer-012.json"
+                heartbeat = json.loads(beat.read_text(encoding="utf-8"))
+                self.assertEqual(heartbeat["phase"], "waiting-user")
+                self.assertEqual(heartbeat["note"], result.stderr.strip())
+
     def test_trace_detects_an_extra_launch_and_a_silent_skip(self):
         with self.assertRaises(AssertionError):
             assert_only(self.fx.calls(), "opencode")

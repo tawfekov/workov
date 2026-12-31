@@ -197,5 +197,5 @@ print(json.dumps(server["wv_stage_action"]("012", {"op":"dispatch", "project":"s
         if code != 200 or result.get("status") != "specifying":
             raise AssertionError(f"Dispatch failed ({code}) {result}")
 
-    def plan(self):
-        return self.run("node", ".claude/scripts/plan.cjs", "012-hello", "job/briefs/012.md", check=False)
+    def plan(self, *args):
+        return self.run("node", ".claude/scripts/plan.cjs", "012-hello", "job/briefs/012.md", *args, check=False)

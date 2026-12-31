@@ -46,9 +46,10 @@ def main():
             phase = "planner"
             result = fx.plan()
             if result.returncode:
-                if "Could not start claude" in result.stderr:
-                    raise RuntimeError("installed plan.cjs attempted Claude despite resolving Codex. "
-                                       "The Codex-only planner is unsupported.")
+                if f"Unsupported planner runtime: {profile}" in result.stderr:
+                    if fx.calls()[start:]:
+                        raise AssertionError("an unsupported planner started a runtime")
+                    raise RuntimeError(f"Unsupported planner runtime: {profile}. No planner CLI launched.")
                 raise RuntimeError(f"installed plan.cjs exited {result.returncode}")
             assert_only(fx.calls()[start:], profile)
             phase = "qualification"
