@@ -40,8 +40,8 @@ class RuntimeHTTP(unittest.TestCase):
         subprocess.run([sys.executable, "-I", KIT / "patches/install-files.py", "runtime", hub, "0"],
                        check=True, capture_output=True, timeout=15)
 
-    def call(self, query="", action=None):
-        method, path, body = "GET", "/api/wv/runtime?" + query, b""
+    def call(self, query="", action=None, endpoint="runtime"):
+        method, path, body = "GET", "/api/wv/" + endpoint + "?" + query, b""
         if action is not None:
             method, path, body = "POST", "/api/action", json.dumps(action).encode()
         headers = (f"{method} {path} HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {self.token}\r\n"
@@ -56,6 +56,15 @@ class RuntimeHTTP(unittest.TestCase):
         with http.client.HTTPResponse(sock) as response:
             response.begin()
             return response.status, json.loads(response.read())
+
+    def test_codex_preview_catalog_skips_unselected_providers(self):
+        with mock.patch.object(ds, "wv_catalog", side_effect=AssertionError("unexpected catalog download")), \
+                mock.patch.object(ds, "wv_claude_entry", side_effect=AssertionError("unexpected Claude status")), \
+                mock.patch.object(ds, "wv_connected_ids", side_effect=AssertionError("unexpected OpenCode auth")):
+            status, result = self.call("refresh=1", endpoint="catalog")
+            self.assertEqual(status, 200)
+            self.assertEqual(result["connected"], [])
+            self.assertEqual(result["providers"], [])
 
     def test_prefixed_ticket_and_explicit_project_agree(self):
         expected = self.call("role=worker&project=Shop&ticket=1000&required=preview")

@@ -53,6 +53,16 @@ def validate_profile(profile):
     raise _Blocker("invalid_profile", "Set runtimeProfile to custom, unconfigured, or single with a runtime.")
 
 
+def discovery_scope(profile, candidates):
+    """Which providers may be queried during automatic dashboard polling?"""
+    validate_profile(profile)
+    if profile["mode"] == "custom":
+        return candidates
+    if profile["mode"] == "unconfigured":
+        return set()
+    return candidates.intersection({_runtime(profile["runtime"])})
+
+
 def _validate_model(runtime, model):
     if runtime == "opencode":
         if not isinstance(model, str) or len(model) > 121 or not _PROVIDER_MODEL.fullmatch(model):

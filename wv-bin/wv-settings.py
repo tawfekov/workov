@@ -170,19 +170,33 @@ def load(hub, project=None, base=None, ticket=None, *, strict=False):
     return resolve(g, p, t, kit=read_json(KIT_FILE, strict=True) if strict else None)
 
 
+def _runtime_policy():
+    spec = importlib.util.spec_from_file_location("wv_policy", HERE / "wv_runtime" / "policy.py")
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    return policy
+
+
+def _hub_profile(hub):
+    cfg = read_json(Path(hub) / "specs" / "worker-fleet.config.json", strict=True)
+    if cfg.get("enabled", True) is not True:
+        raise ValueError("Check the enabled flag in the hub settings.")
+    return cfg.get("runtimeProfile", {"mode": "custom"})
+
+
+def runtime_discovery(hub, candidates):
+    return _runtime_policy().discovery_scope(_hub_profile(hub), candidates)
+
+
 def validate_profile_edit(hub, models):
     """Keep edits consistent with an explicit experimental single-runtime profile."""
     if os.environ.get("WORKOV_RUNTIME_PREVIEW") != "1":
         return
-    cfg = read_json(Path(hub) / "specs" / "worker-fleet.config.json", strict=True)
-    if "runtimeProfile" not in cfg:
-        return
-    spec = importlib.util.spec_from_file_location("wv_policy", HERE / "wv_runtime" / "policy.py")
-    policy = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(policy)
-    policy.validate_profile(cfg["runtimeProfile"])
-    if cfg["runtimeProfile"]["mode"] == "single":
-        policy.validate_edit(models, cfg["runtimeProfile"])
+    policy = _runtime_policy()
+    profile = _hub_profile(hub)
+    policy.validate_profile(profile)
+    if profile["mode"] == "single":
+        policy.validate_edit(models, profile)
 
 
 # ---- writing the layers ----------------------------------------------------------------------------------------------------

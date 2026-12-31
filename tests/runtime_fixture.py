@@ -148,7 +148,7 @@ def audit(event, args):
             raise PermissionError("absolute executable outside fixture")
     if event == "open" and isinstance(args[0], str):
         path, mode, flags = args
-        if path.endswith(("/opencode/auth.json", "/opencode/opencode.jsonc")):
+        if path.endswith(("/opencode/auth.json", "/opencode/opencode.jsonc", "/.codex/models_cache.json")):
             access.append(["write" if flags & (os.O_WRONLY | os.O_RDWR) else "read", Path(path).name])
     if event == "os.rename" and str(args[1]).endswith(("/opencode/auth.json", "/opencode/opencode.jsonc")):
         access.append(["write", Path(args[1]).name])
@@ -164,6 +164,7 @@ settings = server["wv_settings_view"]("project", "shop")
 providers = server["wv_providers"]()
 server["wv_planners_state"]()
 server["wv_workers_state"]()
+server["wv_stage_annotate"]([{"id": "012", "status": "in-review"}])
 print(json.dumps(dict(access=access, attempts=attempts, project=settings["project"], connected=providers["connected"])))
 """)
 

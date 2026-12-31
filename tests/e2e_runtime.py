@@ -25,6 +25,7 @@ def main():
             raise RuntimeError("the baseline requires POSIX executable stubs")
         with tempfile.TemporaryDirectory(prefix="wv-runtime-") as home:
             fx = RuntimeFixture(Path(home), only=profile)
+            fx.env["WORKOV_RUNTIME_PREVIEW"] = "1"
             available = [cli for cli in CLIS if shutil.which(cli, path=fx.env["PATH"])]
             if available != [profile]:
                 raise AssertionError(f"unexpected runtime set {available}")
@@ -37,7 +38,7 @@ def main():
             poll = fx.poll()
             probes = sorted(set(poll["attempts"]).intersection(CLIS) - {profile})
             if probes:
-                print(f"[{profile}/{phase}] attempted unselected CLIs: {', '.join(probes)}", flush=True)
+                raise AssertionError(f"attempted unselected CLIs: {', '.join(probes)}")
             phase = "reap"
             fx.run("python3", "-I", fx.home / ".wv-bin/wv-sessions.py", "reap", cwd=fx.hub)
             phase = "dispatch"

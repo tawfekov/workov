@@ -73,6 +73,27 @@ class InstalledRuntime(unittest.TestCase):
         self.assertIn("PLANNER_SESSION ses_fixture", result.stdout)
         self.assertEqual(self.fx.calls(), [dict(cli="opencode", verb="run", agent="wv-planner", model="test/plan")])
 
+    def test_preview_polling_only_discovers_the_selected_runtime(self):
+        config = self.fx.hub / "specs/worker-fleet.config.json"
+        self.addCleanup(config.write_bytes, config.read_bytes())
+        data = json.loads(config.read_text(encoding="utf-8"))
+        with mock.patch.dict(self.fx.env, WORKOV_RUNTIME_PREVIEW="1"):
+            for runtime, allowed in (("codex", {"codex"}), ("claude", {"claude"}),
+                                     ("opencode", {"opencode"}), ("antigravity-cli", {"agy"}),
+                                     ("antigravity-app", set()), ("unknown", set()), (None, set())):
+                with self.subTest(runtime=runtime):
+                    self.fx.trace.unlink(missing_ok=True)
+                    data["runtimeProfile"] = ({"mode": "single", "runtime": runtime} if runtime
+                                              else {"mode": "unconfigured"})
+                    config.write_text(json.dumps(data), encoding="utf-8")
+                    result = self.fx.poll()
+                    self.assertEqual({call["cli"] for call in self.fx.calls()}, allowed)
+                    if runtime != "opencode":
+                        self.assertEqual(result["connected"], [])
+                        self.assertFalse(any(name in ("opencode.jsonc", "auth.json") for _, name in result["access"]))
+                    if runtime != "codex":
+                        self.assertNotIn(["read", "models_cache.json"], result["access"])
+
     def test_unsupported_planner_never_falls_back(self):
         config = self.fx.hub / "specs/worker-fleet.config.json"
         self.addCleanup(config.write_bytes, config.read_bytes())
