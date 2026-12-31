@@ -3,6 +3,9 @@
 A tray app that starts with Windows, keeps the dashboard and the routers running, and shows the one dashboard in its own
 window. It also hosts the chat, first-run setup, notifications, the Background processes window and **Add project…**.
 
+For the experimental desktop shell, see the [Tauri preview and disposable Linux demo](src-tauri/README.md).
+The Electron app remains the default build.
+
 ## Run it
 - Develop: `npm install`, then `npm start` (clear `ELECTRON_RUN_AS_NODE` first if you run it from VS Code's terminal: VS Code sets it).
 - Build the installer: `npm run dist` writes `dist-installer/Workov Setup <version>.exe` (NSIS, per user, no admin). It appears in
