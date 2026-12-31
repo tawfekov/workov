@@ -13,6 +13,7 @@ Pure functions plus a thin CLI, so .cjs and .sh callers shell out to it. Resolve
 """
 import argparse
 import copy
+import importlib.util
 import json
 import os
 import re
@@ -33,11 +34,15 @@ _OC_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$")
 _CL_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
-def read_json(path):
+def read_json(path, *, strict=False, optional=False):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        if strict and not (optional and isinstance(exc, FileNotFoundError) and not Path(path).is_symlink()):
+            raise ValueError(f"Cannot read {Path(path).name}. Repair the settings and retry.") from exc
         return {}
+    if strict and not isinstance(data, dict):
+        raise ValueError(f"Expected an object in {Path(path).name}.")
     return data if isinstance(data, dict) else {}
 
 
@@ -96,6 +101,15 @@ def resolve(global_cfg, project_layer=None, ticket_layer=None, kit=None):
             for k in [k for k in vals if k not in LAYERABLE]:
                 ignored.append(name + ": " + k)
                 del vals[k]
+            # Old or hand-written layers can bypass clean_models. Apply the same
+            # role restrictions on read, without erasing any stored choices.
+            if isinstance(vals.get("models"), dict):
+                models = vals["models"].copy()
+                for role in GLOBAL_ONLY_ROLES:
+                    if role in models:
+                        ignored.append(name + ": models." + role)
+                        del models[role]
+                vals["models"] = models
         effective = merge(effective, vals)
         for path, _ in _leaves(vals):
             sources[path] = name
@@ -118,24 +132,57 @@ def _norm(p):
     return os.path.normcase(os.path.abspath(str(p))) if p else ""
 
 
-def _project_entry(hub, project):
+def _project_entry(hub, project, *, base=None, strict=False):
     """The projects.json row of a project, found by its name or by its root folder (slash style and case do not matter)."""
-    data = read_json(Path(hub) / "specs" / "projects.json")
+    data = read_json(Path(hub) / "specs" / "projects.json", strict=strict, optional=True)
+    if strict and not isinstance(data.get("projects", []), list):
+        raise ValueError("Expected a project list in projects.json.")
     rows = data.get("projects") if isinstance(data.get("projects"), list) else []
-    for row in rows:
-        if isinstance(row, dict) and project and (project == row.get("name") or (row.get("root") and _norm(project) == _norm(row.get("root")))):
-            return row
-    return {}
+    roots = {_norm(project)}
+    if strict and base:
+        roots.add(_norm(base))
+    matches = [row for row in rows if isinstance(row, dict) and
+               (project == row.get("name") or (row.get("root") and _norm(row["root"]) in roots))]
+    if strict and len(matches) > 1:
+        raise ValueError("Multiple projects match this name or folder.")
+    return matches[0] if matches else {}
 
 
-def load(hub, project=None, base=None, ticket=None):
+def load(hub, project=None, base=None, ticket=None, *, strict=False):
     """Read the three layers: the hub config, the project's `fleet.settings` in specs/projects.json, the ticket's job/stage/<NNN>.json `settings`."""
-    g = read_json(Path(hub) / "specs" / "worker-fleet.config.json")
-    p = (_project_entry(hub, project).get("fleet") or {}).get("settings") if project else None
+    g = read_json(Path(hub) / "specs" / "worker-fleet.config.json", strict=strict)
+    row = _project_entry(hub, project, base=base, strict=strict) if project else {}
+    fleet = row.get("fleet", {})
+    if strict and (not isinstance(fleet, dict) or (base and row.get("root") and _norm(base) != _norm(row["root"]))):
+        raise ValueError("Check the project root and fleet settings in projects.json.")
+    p = fleet.get("settings") if isinstance(fleet, dict) else None
     t = None
     if base and ticket:
-        t = read_json(Path(base) / "job" / "stage" / (str(ticket).split("-")[0] + ".json")).get("settings")
-    return resolve(g, p, t)
+        path = Path(base) / "job" / "stage" / (str(ticket).split("-")[0] + ".json")
+        t = read_json(path, strict=strict, optional=True).get("settings")
+    if strict:
+        for layer in (g, p, t):
+            if layer is not None and (not isinstance(layer, dict) or not isinstance(layer.get("enabled", True), bool)
+                                      or not isinstance(layer.get("models", {}), dict)):
+                raise ValueError("Check the format of the runtime settings layers.")
+        if g.get("enabled") is False:
+            raise ValueError("The hub settings are disabled.")
+    return resolve(g, p, t, kit=read_json(KIT_FILE, strict=True) if strict else None)
+
+
+def validate_profile_edit(hub, models):
+    """Keep edits consistent with an explicit experimental single-runtime profile."""
+    if os.environ.get("WORKOV_RUNTIME_PREVIEW") != "1":
+        return
+    cfg = read_json(Path(hub) / "specs" / "worker-fleet.config.json", strict=True)
+    if "runtimeProfile" not in cfg:
+        return
+    spec = importlib.util.spec_from_file_location("wv_policy", HERE / "wv_runtime" / "policy.py")
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    policy.validate_profile(cfg["runtimeProfile"])
+    if cfg["runtimeProfile"]["mode"] == "single":
+        policy.validate_edit(models, cfg["runtimeProfile"])
 
 
 # ---- writing the layers ----------------------------------------------------------------------------------------------------
@@ -157,8 +204,15 @@ def _patch(layer, values, enabled):
         for k, v in src.items():
             if v is None:
                 dst.pop(k, None)
-            elif isinstance(v, dict) and isinstance(dst.get(k), dict):
-                apply(dst[k], v)
+            elif isinstance(v, dict):
+                child = dst.get(k)
+                if isinstance(child, dict):
+                    apply(child, v)
+                else:
+                    child = {}
+                    apply(child, v)
+                    if child:
+                        dst[k] = child
             else:
                 dst[k] = copy.deepcopy(v)
     apply(out, values or {})
@@ -260,7 +314,14 @@ def main(argv=None):
     w.add_argument("--enabled", choices=("true", "false"))
     a = ap.parse_args(argv)
     if a.cmd == "set":
-        vals = json.loads(a.values)
+        try:
+            vals = json.loads(a.values)
+            if not isinstance(vals, dict) or "runtimeProfile" in vals:
+                raise ValueError("Use a settings object. Only the hub can supply runtimeProfile.")
+            if "models" in vals:
+                validate_profile_edit(a.hub, vals["models"])
+        except ValueError as exc:
+            ap.error(str(exc))
         en = None if a.enabled is None else a.enabled == "true"
         layer = set_project_layer(a.hub, a.project, a.base, vals, en) if a.scope == "project" else set_ticket_layer(a.base, a.ticket, vals, en)
         print(json.dumps(layer, indent=2, ensure_ascii=False))

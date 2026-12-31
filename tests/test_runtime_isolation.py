@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.runtime_fixture import RuntimeFixture, assert_only
+from tests.runtime_fixture import KIT, RuntimeFixture, assert_only
 
 
 @unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("node"),
@@ -26,10 +26,28 @@ class InstalledRuntime(unittest.TestCase):
 
     def test_install_never_launches_a_provider(self):
         self.assertEqual(self.install_calls, [])
+        config = self.fx.hub / "specs/worker-fleet.config.json"
+        self.assertNotIn("runtimeProfile", json.loads(config.read_text(encoding="utf-8")))
         self.assertEqual(self.fx.run("git", "status", "--porcelain", cwd=self.fx.source).stdout, "")
         self.assertEqual(self.fx.run("git", "remote", "get-url", "origin").stdout.strip(), str(self.fx.origin))
         registry = json.loads((self.fx.home / ".workov/fleets.json").read_text(encoding="utf-8"))
         self.assertEqual([row["root"] for row in registry], [str(self.fx.project)])
+
+    def test_preview_install_starts_unconfigured_and_preserves_a_saved_profile(self):
+        with tempfile.TemporaryDirectory() as home:
+            fx = RuntimeFixture(Path(home))
+            fx.env["WORKOV_RUNTIME_PREVIEW"] = "1"
+            install = ("bash", "install.sh", "--hub", fx.hub)
+            fx.run(*install, cwd=KIT, timeout=240)
+            cfg = fx.hub / "specs/worker-fleet.config.json"
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            self.assertEqual(data["runtimeProfile"], {"mode": "unconfigured"})
+            data["runtimeProfile"] = {"mode": "single", "runtime": "codex"}
+            cfg.write_text(json.dumps(data), encoding="utf-8-sig")
+            before = cfg.read_bytes()
+            fx.run(*install, cwd=KIT, timeout=240)
+            self.assertEqual(cfg.read_bytes(), before)
+            self.assertEqual(fx.calls(), [])
 
     def test_dashboard_poll_does_not_move_credentials_or_reload(self):
         auth = Path(self.fx.env["XDG_DATA_HOME"]) / "opencode/auth.json"

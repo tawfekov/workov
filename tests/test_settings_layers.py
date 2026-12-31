@@ -25,6 +25,20 @@ class Resolve(unittest.TestCase):
         self.assertEqual(W.get(res, "models.worker.opencode.model"), "nvidia/ultra")
         self.assertEqual(res["sources"]["models.worker.opencode.model"], "global")
 
+    def test_global_only_roles_and_profile_cannot_be_shadowed_on_disk(self):
+        cfg = {"runtimeProfile": {"mode": "single", "runtime": "codex"},
+               "models": {role: {"codex": {"model": "hub"}} for role in W.GLOBAL_ONLY_ROLES}}
+        local = {"runtimeProfile": {"mode": "custom"},
+                 "models": {role: {"codex": {"model": "local"}} for role in W.GLOBAL_ONLY_ROLES}}
+        result = W.resolve(cfg, local, local)
+        self.assertEqual(W.get(result, "runtimeProfile.runtime"), "codex")
+        for role in W.GLOBAL_ONLY_ROLES:
+            path = "models." + role + ".codex.model"
+            self.assertEqual(W.get(result, path), "hub")
+            self.assertEqual(result["sources"][path], "global")
+            self.assertIn("ticket: models." + role, result["ignored"])
+        self.assertEqual(local["models"]["designer"]["codex"]["model"], "local")
+
     def test_precedence_ticket_over_project_over_global(self):
         res = self.r({"models": {"worker": {"opencode": {"model": "project/m"}}}}, {"models": {"worker": {"opencode": {"model": "ticket/m"}}}})
         self.assertEqual(W.get(res, "models.worker.opencode.model"), "ticket/m")
@@ -209,8 +223,11 @@ class NodeHelper(unittest.TestCase):
 
     def setUp(self):
         import shutil
+        import subprocess
         if not shutil.which("node"):
             self.skipTest("node is not installed")
+        # A version manager may use HOME to locate Node. Resolve before isolation.
+        self.node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
         self.tmp = tempfile.TemporaryDirectory()
         r = Path(self.tmp.name)
         self.home, self.hub, self.proj = r / "home", r / "hub", r / "proj"
@@ -232,7 +249,7 @@ class NodeHelper(unittest.TestCase):
         import subprocess
         code = "console.log(require(%s).setting(%s, {ticket: %s, fallback: %s}))" % tuple(json.dumps(x) for x in (self.HELPER.as_posix(), key, ticket, fallback))
         env = dict(os.environ, USERPROFILE=str(self.home), HOME=str(self.home))
-        return subprocess.run(["node", "-e", code], cwd=self.proj, env=env, capture_output=True, text=True).stdout.strip()
+        return subprocess.run([self.node, "-e", code], cwd=self.proj, env=env, capture_output=True, text=True).stdout.strip()
 
     def test_global_ticket_and_fallback(self):
         self.assertEqual(self.ask("models.reviewer.opencode.model"), "nvidia/ultra")

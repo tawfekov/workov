@@ -137,14 +137,16 @@ bash "$WF_DIR/.claude/scripts/install.sh" "$TARGET"
 # 3. models and landing (OpenCode Go by default; edit specs/worker-fleet.config.json afterwards to change)
 if [ "$DO_SETUP" = 1 ]; then
   ( cd "$TARGET" && node -e '
-    const fs = require("fs"); const f = "specs/worker-fleet.config.json"; const c = JSON.parse(fs.readFileSync(f, "utf8"));
+    const fs = require("fs"); const f = "specs/worker-fleet.config.json";
+    const readJSON = file => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    const c = readJSON(f);
     const oc = { router: "opencode-go/glm-5.3", worker: "opencode-go/kimi-k2.7-code", teammate: "opencode-go/kimi-k2.7-code",
       reviewer: "opencode-go/deepseek-v4-pro", reproducer: "opencode-go/deepseek-v4-pro", tester: "opencode-go/glm-5.3-flash",
       merger: "opencode-go/glm-5.3-flash", checker: "opencode-go/glm-5.3-flash", watchdog: "opencode-go/glm-5.3-flash" };
     // the hub already knows which providers work on this machine: a new project inherits its models (the OpenCode Go names above are only a fallback)
     try {
-      const hub = JSON.parse(fs.readFileSync(require("os").homedir() + "/.workov/hub.json", "utf8")).root;
-      const hc = JSON.parse(fs.readFileSync(hub + "/specs/worker-fleet.config.json", "utf8"));
+      const hub = readJSON(require("os").homedir() + "/.workov/hub.json").root;
+      const hc = readJSON(hub + "/specs/worker-fleet.config.json");
       for (const role of Object.keys(oc)) { const m = hc.models && hc.models[role] && hc.models[role].opencode && hc.models[role].opencode.model; if (m) oc[role] = m; }
     } catch (e) { /* no hub yet: the defaults stay */ }
     for (const [role, m] of Object.entries(oc)) c.models[role].opencode = { model: m };
@@ -153,6 +155,21 @@ if [ "$DO_SETUP" = 1 ]; then
     fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' \
     && HOME="$BUILD" USERPROFILE="$BUILD" "$PY3" -I .claude/scripts/apply-setup.py --preset custom --harness opencode --landing pr --max-workers 4 \
          --main-port 4200 --dashboard on --tunnel local --budget-usd 3 | tail -5 )
+fi
+
+# Only a new, opted-in hub starts without a runtime choice. Reinstalls
+# keep the existing profile, including the implicit Custom profile.
+if [ "$HUB_MODE" = 1 ] && [ "${WORKOV_RUNTIME_PREVIEW:-}" = 1 ] && [ ! -e "$DEST/specs/worker-fleet.config.json" ]; then
+  "$PY3" -I - "$TARGET/specs/worker-fleet.config.json" <<'PYPROFILE'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+config = json.loads(path.read_text(encoding="utf-8-sig"))
+config["runtimeProfile"] = {"mode": "unconfigured"}
+path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+PYPROFILE
 fi
 
 # 4. the Workov layer: overlay files, then patches (after setup, which regenerates agent files)

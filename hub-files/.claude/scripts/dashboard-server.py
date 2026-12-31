@@ -4224,6 +4224,47 @@ def wv_office_serve(handler, req_path):
 WV_ALL_ROLES = ("router", "worker", "teammate", "reviewer", "reproducer", "tester", "merger", "checker", "watchdog", "planner", "designer")
 
 
+def wv_runtime_request(query):
+    """Translate dashboard query parameters into the shared resolver's JSON request."""
+    qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(qs) - {"role", "project", "ticket", "runtime", "required"}:
+        raise ValueError("Use role, project, ticket, runtime and required for a preview.")
+    if any(len(values) != 1 for key, values in qs.items() if key != "required"):
+        raise ValueError("Only required may be repeated.")
+    request = {key: qs[key][0] for key in ("role", "project", "ticket") if key in qs}
+    if "runtime" in qs:
+        request["profile"] = {"mode": "single", "runtime": qs["runtime"][0]}
+    if "required" in qs:
+        request["required"] = qs["required"]
+    ticket = _WV_ID_RE.fullmatch(request.get("ticket", ""))
+    if ticket:
+        project = wv_project_by_prefix(ticket[1])
+        if not project or ("project" in request and request["project"] not in (project["name"], project["root"])):
+            raise ValueError("The ticket prefix must match a registered project.")
+        request.update(project=project["root"], ticket=ticket[2])
+    return request
+
+
+def wv_runtime_preview(request=None, *, query=None):
+    """Preview a role without provider discovery, sign-in or settings changes."""
+    if os.environ.get("WORKOV_RUNTIME_PREVIEW") != "1":
+        return 404, {"error": "Runtime preview is disabled."}
+    if query is not None:
+        try:
+            request = wv_runtime_request(query)
+        except ValueError as exc:
+            return 400, {"preview": True, "blockers": [{"code": "invalid_request", "message": str(exc)}]}
+    script = Path.home() / ".wv-bin" / "wv-runtime.py"
+    try:
+        result = subprocess.run([sys.executable, "-I", str(script), "resolve"], input=json.dumps(request),
+                                capture_output=True, encoding="utf-8", timeout=10, creationflags=WV_NOWIN)
+        if result.returncode in (0, 1):
+            return (200 if result.returncode == 0 else 400), json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 503, {"error": "Cannot read the runtime preview. Check the shared tools installation."}
+
+
 def wv_settings_mod():
     import importlib.util
     spec = importlib.util.spec_from_file_location("wv_settings", Path.home() / ".wv-bin" / "wv-settings.py")
@@ -4295,6 +4336,11 @@ def wv_settings_layer(req):
     try:
         proj, ticket = wv_settings_target(w, scope, project, ticket)
         models = w.clean_models(req.get("models") or {}, scope)
+        if os.environ.get("WORKOV_RUNTIME_PREVIEW") == "1":
+            # A prefixed ticket scopes REPO_ROOT to a project. Only the hub owns the profile.
+            if scope == "ticket" and wv_ctx_prefix() and wv_norm_root(proj["root"]) != wv_norm_root(REPO_ROOT):
+                raise ValueError("The ticket prefix must match the selected project.")
+            w.validate_profile_edit(str(_WV_BASE_ROOT), models)
     except ValueError as e:
         return 400, {"error": str(e)}
     enabled = req.get("enabled")
@@ -8153,6 +8199,11 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
             wv_office_serve(self, path)
             return
 
+        if path == "/api/wv/runtime":
+            code, result = wv_runtime_preview(query=parsed.query)
+            self._send_json(code, result)
+            return
+
         if path == "/api/wv/settings":
             qs = urllib.parse.parse_qs(parsed.query)
             try:
@@ -8772,7 +8823,9 @@ def _wv_scoped(orig):
                 found.append((prefix, f))
             return num
 
-        self.path = _WV_ID_RE.sub(lambda m: swap(m.group(1), m.group(2), m.group(0)), self.path)
+        # Runtime previews parse only the decoded ticket parameter and check its prefix against project.
+        if self.path.partition("?")[0] != "/api/wv/runtime":
+            self.path = _WV_ID_RE.sub(lambda m: swap(m.group(1), m.group(2), m.group(0)), self.path)
         saved_rfile = self.rfile
         try:
             if self.command == "POST":
