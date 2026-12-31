@@ -5,8 +5,7 @@ Writes the specs of tickets that are `specifying` but have no writer. A ticket c
 stub until its writer (.claude/scripts/plan.cjs) runs; nothing used to start that writer, so the ticket looked "being written" for
 ever. This starts the writers, zero tokens until a writer actually runs, in ticket order. Writers share the one agent limit
 (concurrency.maxParallelWorkers) with workers, designers and reviewers: a writer starts only into a free slot.
---status prints, per ticket, what the dashboard shows: writing | waiting for a slot | needs you."""
-import json
+--status prints, per ticket, what the dashboard shows: writing | waiting for a slot | needs you | no brief."""
 import os
 import re
 import subprocess
@@ -39,42 +38,47 @@ ws = importlib.util.module_from_spec(_s)
 _s.loader.exec_module(ws)
 
 
-def procs():
-    """the running plan.cjs processes; None when they cannot be listed (then nothing may be started: it could be a second writer)"""
-    if os.name != "nt":
-        lines = ws.posix_cmds()
-        return None if lines is None else [{"CommandLine": x} for x in lines if "plan.cjs" in x]
-    cmd = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'plan.cjs' } | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"
-    try:
-        d = json.loads(subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60).stdout)
-    except Exception:
-        return None  # this very query names plan.cjs, so an empty answer is a failure too
-    return d if isinstance(d, list) else [d]
+def procs(root):
+    """Use the same project-aware process inventory as slot reservation. Unknown means do not start."""
+    jobs = ws.helper_jobs(root)
+    return {num for role, num in jobs if role == "plan"} if ws.HELPERS_KNOWN else None
 
 
-def cap():
-    hub = ws.read_json(Path.home() / ".workov" / "hub.json").get("root", "")
-    c = ws.read_json(Path(hub) / "specs" / "worker-fleet.config.json").get("concurrency", {}) if hub else {}
+def pico_request(rd, num):
+    """Only recover the original Pico stub, never arbitrary content from another ticket or section."""
     try:
-        return max(1, int(c.get("maxParallelWorkers", 1)))
-    except (TypeError, ValueError):
-        return 1
+        if rd.is_symlink() or rd.stat().st_size > 32768:
+            return ""
+        text = rd.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return ""
+    match = re.match(r"# " + re.escape(num) + r": [^\n]+\n\n\*\*Status:\*\* (?:draft|specifying)\n"
+                     r"\*\*Mode:\*\* solo\n\n## What the owner asked for\n(.*?)(?=^#{1,2} |\Z)", text, re.S | re.M)
+    return match[1].strip() if match else ""
 
 
 def tickets(root):
     base = Path(root)
     board = ws.board_status(root)
     out = []
-    for d in sorted((base / "specs" / "tickets").glob("[0-9][0-9][0-9]-*")):
-        num = d.name[:3]
-        if board.get(num) != "specifying":
+    folders = {}
+    for d in (base / "specs" / "tickets").glob("[0-9]*-*"):
+        num = d.name.partition("-")[0]
+        if board.get(num) == "specifying" and d.is_dir():
+            folders.setdefault(num, []).append(d)
+    for num in sorted(folders, key=int):
+        if len(folders[num]) != 1:  # an ambiguous ID must never launch two writers into the same files
+            continue
+        d = folders[num][0]
+        if d.is_symlink() or not re.fullmatch(r"[0-9]{3,}-[a-z0-9-]+", d.name):
             continue
         brief = base / "job" / "briefs" / (num + ".md")
         hb = ws.read_json(base / "job" / ("status-writer-" + num + ".json"))
         rd = d / "rd.md"
         size = rd.stat().st_size if rd.is_file() else 0
-        out.append({"num": num, "slug": d.name, "brief": brief if brief.is_file() else None, "phase": str(hb.get("phase", "")), "size": size,
-                    "hb": bool(hb), "note": str(hb.get("note", "")), "root": root})
+        request = pico_request(rd, num) if size and not brief.exists() else ""
+        out.append({"num": num, "slug": d.name, "brief": brief if brief.is_file() or request else None, "request": request,
+                    "phase": str(hb.get("phase", "")), "size": size, "hb": bool(hb), "note": str(hb.get("note", "")), "root": root})
     return out
 
 
@@ -124,113 +128,94 @@ def limit_hit(root, num):
     return limit_text(root, num) and time.time() - log.stat().st_mtime < 5 * 3600
 
 
-def resume_with_answer(root, t, dry):
-    """A planner that ended `waiting-user` asked the owner something. The owner answers in the dashboard (it writes the ticket's
-    user-decision.md); an answer newer than the writer's heartbeat is written to job/briefs/NNN-answers.md and the planner is resumed with it
-    (plan.cjs --resume <session> --answer <file>). Returns True when it started the planner."""
+def owner_answer(root, t):
+    """Only resume a completed invocation when an answer is newer than its waiting heartbeat."""
     base = Path(root)
     dec = base / "specs" / "tickets" / t["slug"] / "user-decision.md"
     hbf = base / "job" / ("status-writer-" + t["num"] + ".json")
-    if not dec.is_file() or not hbf.is_file() or dec.stat().st_mtime <= hbf.stat().st_mtime:
-        return False
     log = base / "job" / "logs" / (t["num"] + "-planner.log")
     try:
-        ids = re.findall(r"--resume ([0-9a-f-]{36})", log.read_text(encoding="utf-8", errors="replace"))
+        if dec.stat().st_mtime <= hbf.stat().st_mtime:
+            return None
+        tail = log.read_text(encoding="utf-8", errors="replace")
+        session = re.search(r"--resume ([0-9A-Fa-f-]{36}|ses_[A-Za-z0-9_-]+)\s*\Z", tail)
+        if session:
+            text = dec.read_text(encoding="utf-8-sig", errors="replace").split("## Instructions", 1)[-1].strip()
+            if text:
+                return session[1], text
     except OSError:
-        return False
-    if not ids:
-        return False
-    text = dec.read_text(encoding="utf-8", errors="replace").split("## Instructions", 1)[-1].strip()
-    print(base.name + ": resuming the writer of " + t["slug"] + " with the owner's answer")
-    if dry:
+        pass
+    return None
+
+
+def start_writer(root, t, answer):
+    base = Path(root)
+    num = t["num"]
+    with ws.agent_slot(root, "plan", num) as available:
+        if not available:
+            return False
+        command = ["node", str(base.resolve() / ".claude/scripts/plan.cjs"), t["slug"]]
+        if answer:
+            session, text = answer
+            ans = base / "job" / "briefs" / (num + "-answers.md")
+            ans.parent.mkdir(parents=True, exist_ok=True)
+            ans.write_text("The owner's answer to your open questions (from the dashboard):\n\n" + text + "\n", encoding="utf-8")
+            command.extend(["--resume", session, "--answer", ans.relative_to(base).as_posix()])
+        else:
+            brief = t["brief"]
+            if t["request"]:
+                brief.parent.mkdir(parents=True, exist_ok=True)
+                # If an owner supplied a brief since the scan, leave it intact and rescan next pass.
+                with brief.open("x", encoding="utf-8") as f:
+                    f.write(t["request"] + "\n")
+            tries_file(t).write_text(str(tries(t) + 1), encoding="utf-8")
+            command.append(brief.relative_to(base).as_posix())
+        flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
+        with (base / "job" / ("plan-" + num + ".out")).open("a", encoding="utf-8") as log:
+            subprocess.Popen(command, cwd=root, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flags)
         return True
-    ans = base / "job" / "briefs" / (t["num"] + "-answers.md")
-    ans.write_text("The owner's answer to your open questions (from the dashboard):" + chr(10) * 2 + text + chr(10), encoding="utf-8")
-    out = open(base / "job" / ("plan-" + t["num"] + ".out"), "a", encoding="utf-8")
-    flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
-    subprocess.Popen(["node", ".claude/scripts/plan.cjs", t["slug"], "--resume", ids[-1], "--answer", str(ans.relative_to(base)).replace(chr(92), "/")], cwd=root,
-                     stdout=out, stderr=out, stdin=subprocess.DEVNULL, creationflags=flags)
-    _wait_visible(t["num"])
-    return True
 
 
 def _main():
     dry = "--dry" in sys.argv
-    items = ws.fleets()
-    plist = procs()
-    if plist is None:
-        print("the running programs cannot be listed: no writer is started")
-        return 0
-    live_writers = []
-    for p in plist:
-        m = re.search(r"plan\.cjs\s+(\d{3})-", (p.get("CommandLine") or "").replace("\\", "/"))
-        if m:
-            live_writers.append(m.group(1))
-    # a running writer counts however quiet it is (a slow model writes nothing for minutes). The command line does not name the project, so
-    # the same ticket number in two projects waits for the other one: late, but never two writers in one session
-    running = set()
-    for name, root in items:
-        for t in tickets(root):
-            if t["num"] in live_writers:
-                running.add((root, t["num"]))
     status = "--status" in sys.argv
-    # planning shares the one agent limit with building, designing and review (concurrency.maxParallelWorkers, default 4)
-    free = ws.pool_cap() - ws.slots_used()
-    for name, root in items:
+    free = None
+    for name, root in ws.fleets():
         if (Path(root) / "job" / "fleet-off").exists() and not status:
-            continue  # a switched-off project starts nothing
+            continue
+        live = procs(root)
+        if live is None:
+            print("the running programs cannot be listed: no writer is started")
+            return 0
+        if free is None and not status:
+            try:
+                free = ws.pool_cap() - ws.slots_used()
+            except RuntimeError as err:
+                print(err)
+                return 0
+        running = {(root, num) for num in live}
         paused = ws.paused_nums(root)
         for t in tickets(root):
             if t["num"] in paused and not status:
                 continue
             st = state_of(t, running)
-            if st == 'waiting for a slot' and limit_hit(root, t['num']):
-                continue
             if status:
                 print(name, t["num"], st)
                 continue
-            if st == "needs you" and t["phase"] == "waiting-user" and free > 0 and resume_with_answer(root, t, dry):
-                free -= 1  # the owner answered on the dashboard: the planner continues with the answer
+            if free <= 0:
+                break
+            answer = owner_answer(root, t) if st == "needs you" and t["phase"] == "waiting-user" else None
+            if not answer and (st != "waiting for a slot" or limit_hit(root, t["num"])):
                 continue
-            if st != "waiting for a slot" or free <= 0:
+            try:
+                if not dry and not start_writer(root, t, answer):
+                    continue
+            except (OSError, RuntimeError) as err:
+                print(name + ": could not start the writer of " + t["slug"] + ": " + str(err))
                 continue
-            print(name + ": starting the writer of " + t["slug"])
+            print(name + (": resuming" if answer else ": starting") + " the writer of " + t["slug"])
             free -= 1
-            if dry:
-                continue
-            tries_file(t).write_text(str(tries(t) + 1), encoding="utf-8")
-            log = open(Path(root) / "job" / ("plan-" + t["num"] + ".out"), "a", encoding="utf-8")
-            flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
-            subprocess.Popen(["node", ".claude/scripts/plan.cjs", t["slug"], str(t["brief"].relative_to(root)).replace("\\", "/")], cwd=root, stdout=log, stderr=log,
-                             stdin=subprocess.DEVNULL, creationflags=flags)
-            _wait_visible(t["num"])
     return 0
-
-
-def _drop_caches():
-    # the helper-job list is cached 5 s; drop it so a slot check sees a writer started a moment ago
-    import tempfile
-    t = Path(os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir())
-    for n in ("wv-helper-jobs.json", "wv-worker-procs.json"):
-        try:
-            (t / n).unlink()
-        except OSError:
-            pass
-
-
-def _wait_visible(num, seconds=40):
-    # hold the plan lock until the new writer shows in the process list, so the next pass (the router loop and the dashboard both run
-    # this script) counts it: without this two passes each saw 2 free slots and started 4 writers under a limit of 2
-    import time
-    end = time.time() + seconds
-    while time.time() < end:
-        _drop_caches()
-        try:
-            if any(n == num for _, n in ws.helper_jobs()):
-                return
-        except Exception:
-            return
-        time.sleep(2)
 
 
 def main():

@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """wv-busy.py <this-fleet-root>
 
-The machine runs one worker at a time. Prints the names of OTHER registered fleets (~/.workerov/fleets.json) that have a
+The machine runs one worker at a time. Prints the names of OTHER registered fleets (~/.workov/fleets.json) that have a
 live worker and exits 0 when there is at least one, so the calling router loop holds back new dispatches. Exits 1 and
 prints nothing when none is busy, or when this fleet is itself the one with a live worker (it is the active fleet).
 A worker counts as live when its entry in the fleet's job/router-state.json has a port that is listening."""
 import json
+import os
 import socket
 import sys
 from pathlib import Path
 
 
 def norm(p):
-    return str(p).replace("\\", "/").rstrip("/").lower()
+    return os.path.normcase(str(p)).replace("\\", "/").rstrip("/")
 
 
 def live_ports(root):
@@ -35,7 +36,7 @@ def live_ports(root):
 def main():
     me = norm(sys.argv[1]) if len(sys.argv) > 1 else ""
     try:
-        fleets = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        fleets = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8-sig"))
     except Exception:
         fleets = []
     if me and live_ports(sys.argv[1]):

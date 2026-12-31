@@ -88,7 +88,7 @@ def fleets():
         return _fleet_cache["rows"]
     rows = []
     try:
-        data = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        data = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         data = []
     for r in data if isinstance(data, list) else []:

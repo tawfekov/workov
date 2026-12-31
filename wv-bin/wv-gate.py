@@ -89,7 +89,7 @@ def finished_after(dirs, base, num, when):
     roots = [base] + [d.parents[2] for d in dirs if len(d.parents) > 2]
     for r in roots:
         beat = ws.read_json(Path(r) / "job" / "status.json")
-        if not str(beat.get("ticket", "")).startswith(num) or str(beat.get("phase", "")).lower() != "done":
+        if str(beat.get("ticket", "")).split("-", 1)[0] != num or str(beat.get("phase", "")).lower() != "done":
             continue
         try:
             at = datetime.strptime(str(beat.get("updatedAt", "")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
@@ -134,8 +134,8 @@ def gate(name, root, only, dry):
     live = live_workers()
     board = ws.board_status(root)
     blocked = []
-    for tdir in sorted((base / "specs" / "tickets").glob("[0-9][0-9][0-9]-*")):
-        num = tdir.name[:3]
+    for tdir in sorted((base / "specs" / "tickets").glob("[0-9][0-9][0-9]*-*")):
+        num = tdir.name.split("-", 1)[0]
         if (only and num != only) or board.get(num) not in ("in-progress", "in-review") or (name, num) in live:
             continue
         dirs = [tdir] + [x for x in ticket_dirs(base, num) if x != tdir]
@@ -178,14 +178,14 @@ def gate(name, root, only, dry):
         st.set_board(root, num, "blocked")
         sp = base / "job" / "router-state.json"
         state = ws.read_json(sp)
-        state["dispatched"] = [e for e in state.get("dispatched", []) or [] if not (isinstance(e, dict) and str(e.get("ticket", "")).startswith(num))]
+        state["dispatched"] = [e for e in state.get("dispatched", []) or [] if not (isinstance(e, dict) and str(e.get("ticket", "")).split("-", 1)[0] == num)]
         pend = [x for x in state.get("pendingDecisions", []) or [] if x != tdir.name]
         state["pendingDecisions"] = pend + [tdir.name]
         state["updatedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         st.write_atomic(sp, json.dumps(state, indent=2) + "\n")
         hb = base / "job" / "status.json"
         beat = ws.read_json(hb)
-        if str(beat.get("ticket", "")).startswith(num):
+        if str(beat.get("ticket", "")).split("-", 1)[0] == num:
             beat.update({"phase": "blocked", "note": "Question: " + ids + " (" + ", ".join(parts) + "); fix it and run it for real, or approve it as it is", "updatedAt": state["updatedAt"]})
             st.write_atomic(hb, json.dumps(beat, indent=2) + "\n")
     return blocked

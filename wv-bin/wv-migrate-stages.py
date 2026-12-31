@@ -70,7 +70,7 @@ def main():
     if not roots:
         roots = [str(Path.cwd())]
         try:
-            for it in json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8")):
+            for it in json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8-sig")):
                 if isinstance(it, dict) and it.get("root"):
                     roots.append(it["root"])
         except Exception:

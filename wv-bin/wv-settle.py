@@ -62,7 +62,7 @@ def stale_heartbeats(base, num):
     found = []
     for d in dirs:
         for f in list((d / "job").glob("status*.json")) if (d / "job").is_dir() else []:
-            if str(ws.read_json(f).get("ticket", "")).startswith(num):
+            if str(ws.read_json(f).get("ticket", "")).split("-", 1)[0] == num:
                 found.append(f)
     return found
 
@@ -75,9 +75,11 @@ def archive_old_results(name, root, board, dry):
     from datetime import datetime, timezone
     base = Path(root)
     state = ws.read_json(base / "job" / "router-state.json")
-    running = {str(e.get("ticket", ""))[:3] for e in state.get("dispatched", []) or [] if isinstance(e, dict)}
-    for d in sorted((base / "specs" / "tickets").glob("[0-9][0-9][0-9]-*")):
-        num = d.name[:3]
+    running = {str(e.get("ticket", "")).split("-", 1)[0] for e in state.get("dispatched", []) or [] if isinstance(e, dict)}
+    for d in sorted((base / "specs" / "tickets").glob("[0-9][0-9][0-9]*-*")):
+        num = d.name.split("-", 1)[0]
+        if not num.isdigit():
+            continue
         if board.get(num) != "ready" or num in running or num in {s["ticket"] for s in ws.live(root)}:
             continue
         old = [f for f in (d / "results.md", d / "results.json") if f.is_file()]
@@ -112,11 +114,11 @@ def settle(name, root, dry):
     done_paths = {f.get("path"): f.get("submitted") for f in forwarded if isinstance(f, dict)}
     changed = False
     cands = set(str(x) for x in state.get("pendingDecisions", []) or [])
-    for d in (base / "specs" / "tickets").glob("[0-9][0-9][0-9]-*"):
-        if board.get(d.name[:3]) in ("blocked", "specifying"):
+    for d in (base / "specs" / "tickets").glob("[0-9][0-9][0-9]*-*"):
+        if board.get(d.name.split("-", 1)[0]) in ("blocked", "specifying"):
             cands.add(d.name)
     for slug in sorted(cands):
-        num = slug[:3]
+        num = slug.split("-", 1)[0]
         dec = base / "specs" / "tickets" / slug / "user-decision.md"
         if not dec.is_file() or num in liveno:
             continue
@@ -132,11 +134,11 @@ def settle(name, root, dry):
         if dry:
             continue
         state["pendingDecisions"] = [x for x in state.get("pendingDecisions", []) or [] if x != slug]
-        state["dispatched"] = [e for e in state.get("dispatched", []) or [] if not (isinstance(e, dict) and str(e.get("ticket", "")).startswith(num))]
-        state["paused"] = [x for x in state.get("paused", []) or [] if not str(x).startswith(num)]
+        state["dispatched"] = [e for e in state.get("dispatched", []) or [] if not (isinstance(e, dict) and str(e.get("ticket", "")).split("-", 1)[0] == num)]
+        state["paused"] = [x for x in state.get("paused", []) or [] if str(x).split("-", 1)[0] != num]
         mp = base / "job" / "paused.json"  # an answered ticket is resumed in the owner's copy too
         if mp.exists():
-            mine = [x for x in ws.read_json(mp).get("paused", []) or [] if not str(x).startswith(num)]
+            mine = [x for x in ws.read_json(mp).get("paused", []) or [] if str(x).split("-", 1)[0] != num]
             mp.write_text(json.dumps({"paused": mine}, indent=2) + "\n", encoding="utf-8")
         forwarded = [f for f in forwarded if not (isinstance(f, dict) and f.get("path") == rel)]
         forwarded.append({"path": rel, "submitted": submitted})

@@ -514,16 +514,16 @@ def main():
         a heartbeat ticket 'NNN' / 'NNN-slug', a 'feat|fix|ticket/NNN-...'
         branch, or a directory named 'NNN-...' / '...-NNN' (worker-fleet-wt-001).
         Random hex agent-worktree names never identify a ticket."""
-        m = re.match(r"^(\d{3})(?:-|$)", hb_ticket or "")
+        m = re.match(r"^(\d{3,})(?:-|$)", hb_ticket or "")
         if m:
             return m.group(1)
-        m = re.match(r"^(?:feat|fix|ticket)/(\d{3})-", branch or "")
+        m = re.match(r"^(?:feat|fix|ticket)/(\d{3,})-", branch or "")
         if m:
             return m.group(1)
         name = Path(path).name
         if re.match(r"^agent-[0-9a-f]{12,}$", name):
             return ""
-        m = re.match(r"^(\d{3})-", name) or re.search(r"-(\d{3})$", name)
+        m = re.match(r"^(\d{3,})-", name) or re.search(r"-(\d{3,})$", name)
         if m:
             return m.group(1)
         return ""
@@ -732,7 +732,7 @@ def main():
             if (p / ".git").exists():
                 keep("unregistered directory carries a .git entry (possible unmerged work)")
                 continue
-            if not hb_ticket and not re.match(r"^\d{3}-", p.name):
+            if not hb_ticket and not re.match(r"^\d{3,}-", p.name):
                 keep("husk has no heartbeat and no 'NNN-' directory name")
                 continue
             foreign = husk_foreign(p)
@@ -1410,7 +1410,7 @@ def main():
                     "or merge (completed worktrees are reaped only by --reap-completed)"), None
         if hb["phase"] == "blocked":
             return "heartbeat phase is 'blocked': the worker waits for a user decision", None
-        m = re.match(r"^(\d{3})(?:-|$)", hb["raw_ticket"])
+        m = re.match(r"^(\d{3,})(?:-|$)", hb["raw_ticket"])
         status = board.get(m.group(1)) if m else None
         if status in ("done", "in-review", "awaiting-merge"):
             return ("ticket %s is '%s' on specs/tickets/BOARD.md: completed worktrees are reaped only "
@@ -2215,7 +2215,7 @@ def main():
         why = ""
         if stalled:
             phase = str(data.get("phase") or "").strip().lower()
-            m = re.match(r"^(\d{3})(?:-|$)", str(data.get("ticket") or ""))
+            m = re.match(r"^(\d{3,})(?:-|$)", str(data.get("ticket") or ""))
             status = board.get(m.group(1)) if m else None
             if phase in ("done", "failed", "blocked"):
                 why = "heartbeat phase is '%s'" % phase

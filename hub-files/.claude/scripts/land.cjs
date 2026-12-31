@@ -87,7 +87,7 @@ async function pushScreens(t, body) {
   const used = t.screens.filter((f) => body.includes(`screens/${f}`));
   if (!used.length) return body;
   const { slug } = remote();
-  const num = path.basename(t.ticketDir || 'pack').slice(0, 3);
+  const num = path.basename(t.ticketDir || 'pack').split('-')[0];
   const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
   const idx = path.join(require('node:os').tmpdir(), `wv-land-screens-${process.pid}.idx`);
   const I = { GIT_INDEX_FILE: idx };
@@ -394,7 +394,7 @@ function addTicketFiles(sha, t) {
     shEnv(I, 'git', ['update-index', '--index-info'], info.join(NL) + NL);
     const tree = shEnv(I, 'git', ['write-tree']);
     if (tree === sh('git', ['rev-parse', `${sha}^{tree}`])) return sha; // already in the branch: nothing to add
-    return shEnv({}, 'git', ['commit-tree', tree, '-p', sha, '-F', '-'], `docs(${path.basename(t.ticketDir).slice(0, 3)}): add the ticket spec and evidence${NL}`);
+    return shEnv({}, 'git', ['commit-tree', tree, '-p', sha, '-F', '-'], `docs(${path.basename(t.ticketDir).split('-')[0]}): add the ticket spec and evidence${NL}`);
   } finally {
     try { fs.unlinkSync(idx); } catch {}
   }
@@ -559,7 +559,7 @@ function markDone(nnn) {
   const file = 'specs/tickets/BOARD.md';
   if (!nnn || !fs.existsSync(file)) return;
   const text = fs.readFileSync(file, 'utf8');
-  const row = /^(\|\s*)(\d{3})(\s*\|[^|]*\|\s*)(in-progress|in-review|delivering|blocked|ready|draft)(\s*\|)/gm;
+  const row = /^(\|\s*)(\d{3,})(\s*\|[^|]*\|\s*)(in-progress|in-review|delivering|blocked|ready|draft)(\s*\|)/gmi;
   const next = text.replace(row, (m, a, n, b, status, c) => (n === nnn ? `${a}${n}${b}done${' '.repeat(Math.max(0, status.length - 4))}${c}` : m));
   if (next !== text) write(`board ${nnn} -> done`, async () => fs.writeFileSync(file, next));
 }
@@ -568,7 +568,7 @@ async function deliver(t, branch) {
   const url = await openMr(t, branch, false);
   await plane(t, url);
   await ejadHr(t, url, t.title);
-  if (t.ticketDir) markDone(path.basename(t.ticketDir).slice(0, 3));
+  if (t.ticketDir) markDone(path.basename(t.ticketDir).split('-')[0]);
   log(`MR_URL ${url}`);
 }
 

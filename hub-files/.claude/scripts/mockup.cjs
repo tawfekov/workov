@@ -34,7 +34,7 @@ if (!cliModel) {
 if (!cliModel) {
   try {
     // the layered settings (ticket > project > global), through ./wv-settings.cjs
-    const tk = (process.argv.slice(2).find((a) => /^\d{3}-/.test(a)) || '').slice(0, 3), S = require('./wv-settings.cjs').setting;
+    const tk = (process.argv.slice(2).find((a) => /^\d{3,}-/.test(a)) || '').split('-')[0], S = require('./wv-settings.cjs').setting;
     const rtc = S('models.designer.runtime', { ticket: tk }), ocm = S('models.designer.opencode.model', { ticket: tk }), clm = S('models.designer.claude.model', { ticket: tk });
     if (rtc === 'opencode' && ocm) { runtime = 'opencode'; model = ocm; }
     else if (clm) { runtime = 'claude'; model = clm; }
@@ -44,7 +44,7 @@ const resume = opt('--resume');
 const answerFile = opt('--answer');
 const suffix = opt('--suffix'); // e.g. v2: write mockup-v2.html and leave mockup.html untouched
 const [slug, briefFile] = args;
-if (!slug || !/^\d{3}-[a-z0-9-]+$/.test(slug) || false) {
+if (!slug || !/^\d{3,}-[a-z0-9-]+$/.test(slug) || false) {
   console.error(
     'usage: node .claude/scripts/mockup.cjs <NNN-slug> [brief-file] [--suffix v2] [--model sonnet] [--resume <session-id> --answer <file>]',
   );
@@ -54,7 +54,7 @@ if (!fs.existsSync('specs/worker-fleet.config.json')) {
   console.error('run it from the fleet folder');
   process.exit(2);
 }
-const nnn = slug.slice(0, 3);
+const nnn = slug.split('-')[0];
 fs.mkdirSync('job/logs', { recursive: true });
 const logFile = path.join('job', 'logs', `${nnn}-designer.log`);
 const beatFile = path.join('job', `status-designer-${nnn}.json`);

@@ -12445,7 +12445,7 @@ dialog.wv-models-dialog::backdrop { background: rgb(8 8 12 / .55); backdrop-filt
         setText(el, 'The worker is stopped and waiting for your answer.' + how);
         try {
           const res = await fetch(
-            '/api/mockup/' + encodeURIComponent(String(ticketId).slice(0, 3)),
+            '/api/mockup/' + encodeURIComponent(String(ticketId).split('-')[0]),
             { headers: getAuthHeaders() },
           );
           if (res.ok)
@@ -19350,11 +19350,11 @@ html.wvws-drag,html.wvws-drag *{user-select:none!important;-webkit-user-select:n
     var b = el('button', 'z-btn z-sm', null); b.type = 'button'; b.id = 'wsx-drawer-btn'; b.title = 'Open the workspace of this ticket';
     var u = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); u.setAttribute('class', 'z-i'); u.setAttribute('aria-hidden', 'true'); var us = document.createElementNS('http://www.w3.org/2000/svg', 'use'); us.setAttribute('href', '#zi-files'); u.append(us); b.append(u, document.createTextNode('Open workspace'));
     b.addEventListener('click', function () {
-      var tid = (document.getElementById('drawer-tid') || {}).textContent || '', proj = ((document.getElementById('z-dr-proj') || {}).textContent || '').trim(), num = (tid.match(/\d{3}/) || [''])[0];
+      var tid = (document.getElementById('drawer-tid') || {}).textContent || '', proj = ((document.getElementById('z-dr-proj') || {}).textContent || '').trim(), num = (tid.match(/\d{3,}/) || [''])[0];
       projects().then(function (rows) {
         var p = rows.filter(function (x) { return x.name === proj; })[0] || (rows.length === 1 ? rows[0] : null);
         if (!p) { var m = document.getElementById('projects-msg'); if (m) m.textContent = 'Could not tell which project this ticket belongs to.'; return; }
-        var wt = num ? (p.worktrees.filter(function (w) { return w.indexOf(num) === 0; })[0] || '') : '';
+        var wt = num ? (p.worktrees.filter(function (w) { return w.split('-')[0] === num; })[0] || '') : '';
         var back = document.getElementById('drawer-close'); if (back) back.click();
         window.wvWorkspace.open(p.name, wt);
       });

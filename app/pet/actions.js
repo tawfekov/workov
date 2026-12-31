@@ -12,7 +12,7 @@ const one = (s, n = 120) => String(s || '').replace(/[\r\n|]+/g, ' ').replace(/\
 // ---------- files: archive, restore and new drafts (the board has no action for these) ----------
 const boardFile = (root) => path.join(root, 'specs', 'tickets', 'BOARD.md');
 const store = (home) => path.join(home, '.workov', 'history', 'pet-archive.json');
-const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return d; } };
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.pet.tmp', s); fs.renameSync(f + '.pet.tmp', f); };
 const rowOf = (text, id) => text.split(/\r?\n/).find((l) => new RegExp(`^\\|\\s*${id}\\s*\\|`).test(l));
 function insertRow(text, row) { const nl = text.includes('\r\n') ? '\r\n' : '\n', lines = text.split(/\r?\n/); let at = -1; lines.forEach((l, i) => { if (/^\|\s*(\d{3,}|-{3,}|:?-+:?)\s*\|/.test(l)) at = i; }); if (at < 0) throw new Error('The board file has no ticket table.'); lines.splice(at + 1, 0, row); return lines.join(nl); }
@@ -31,11 +31,50 @@ function archiveProject(home, name) {
   const a = readJson(store(home), []); a.push({ kind: 'project', project: name, entry, at: new Date().toISOString() }); write(store(home), JSON.stringify(a, null, 1)); write(f, JSON.stringify(l.filter((p) => p !== entry), null, 2));
 }
 function draftTicket(root, title, what) {
+  if (!title.trim()) throw new Error('Provide a ticket title.');
+  if (!what.trim()) throw new Error('Provide a request for the planner.');
+  // The number and board row must come from the same snapshot, even across two app processes.
+  const lock = path.join(root, 'job', 'pico-draft.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  try {
+    fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  } catch (e) {
+    if (e.code === 'EEXIST') throw new Error('Another draft is being created in this project. Try again shortly.');
+    throw e;
+  }
+  try {
+    return publishDraft(root, title, what);
+  } finally {
+    fs.unlinkSync(lock);
+  }
+}
+function publishDraft(root, title, what) {
   const dir = path.join(root, 'specs', 'tickets'), f = boardFile(root), text = fs.readFileSync(f, 'utf8');
-  const used = [...fs.readdirSync(dir), ...text.split(/\r?\n/).map((l) => l.replace(/^\|\s*/, ''))].map((n) => Number((/^(\d{3})\b/.exec(n) || [])[1] || 0)), id = String(Math.max(0, ...used) + 1).padStart(3, '0');
+  const briefs = path.join(root, 'job', 'briefs');
+  const used = [...fs.readdirSync(dir), ...(fs.existsSync(briefs) ? fs.readdirSync(briefs) : []),
+    ...text.split(/\r?\n/).filter((l) => /^\s*\|/.test(l)).map((l) => l.replace(/^\s*\|\s*/, ''))];
+  const next = used.reduce((max, name) => Math.max(max, Number(/^(\d{3,})\b/.exec(name)?.[1] || 0)), 0) + 1;
+  if (!Number.isSafeInteger(next)) throw new Error('The board contains an invalid ticket number.');
+  const id = String(next).padStart(3, '0');
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ticket', d = path.join(dir, `${id}-${slug}`);
-  fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'rd.md'), `# ${id}: ${title}\n\n**Status:** draft\n**Mode:** solo\n\n## What the owner asked for\n\n${what}\n`);
-  write(f, insertRow(text, `| ${id} | ${title} | draft       | solo | alongside |`)); return id;
+  const brief = path.join(briefs, id + '.md'), rd = path.join(d, 'rd.md');
+  const board = insertRow(text, '| ' + id + ' | ' + title + ' | draft       | solo | alongside |');
+  // Reserve the number before publishing the row that enables Dispatch.
+  fs.mkdirSync(briefs, { recursive: true });
+  fs.writeFileSync(brief, what + '\n', { flag: 'wx' });
+  let created = false;
+  try {
+    fs.mkdirSync(d);
+    created = true;
+    fs.writeFileSync(rd, '# ' + id + ': ' + title + '\n\n**Status:** draft\n**Mode:** solo\n\n## What the owner asked for\n\n' + what + '\n');
+    if (fs.readFileSync(f, 'utf8') !== text) throw new Error('The board changed, please try again.');
+    write(f, board);
+    return id;
+  } catch (e) {
+    fs.rmSync(brief, { force: true });
+    if (created) { fs.rmSync(rd, { force: true }); fs.rmdirSync(d); }
+    throw e;
+  }
 }
 
 function create({ home, get, act, run, show, chat, confirm, pet, memory, addProject }) {
@@ -43,7 +82,7 @@ function create({ home, get, act, run, show, chat, confirm, pet, memory, addProj
   const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const project = async (name) => { const l = await projects(), k = norm(name), hit = l.filter((p) => norm(p.name) === k), near = hit.length ? hit : l.filter((p) => k && norm(p.name).includes(k)); if (near.length === 1) return near[0]; throw new Error(near.length ? 'Which one: ' + near.map((p) => p.name).slice(0, 8).join(', ') + '?' : 'No such project. Projects: ' + l.map((p) => p.name).join(', ')); };
   const ref = (p, t) => `${p.prefix}-${t.id}`;
-  const ticket = async (q) => { const l = await projects(), s = String(q).toUpperCase().trim(), all = l.flatMap((p) => p.tickets.map((t) => [p, t])); let hit = all.filter(([p, t]) => ref(p, t) === s); if (!hit.length) { const n = (/\d+/.exec(s) || [''])[0].padStart(3, '0'); hit = all.filter(([, t]) => t.id === n); } if (hit.length === 1) return hit[0]; throw new Error(hit.length ? 'Which one: ' + hit.map(([p, t]) => `${ref(p, t)} in ${p.name} (${one(t.title, 50)})`).slice(0, 8).join('; ') + '?' : 'No such ticket.'); };
+  const ticket = async (q) => { const l = await projects(), s = String(q).toUpperCase().trim(), all = l.flatMap((p) => p.tickets.map((t) => [p, t])); let hit = all.filter(([p, t]) => ref(p, t) === s); if (!hit.length && /^#?\d+$/.test(s)) { const n = s.replace(/^#/, '').padStart(3, '0'); hit = all.filter(([, t]) => t.id === n); } if (hit.length === 1) return hit[0]; throw new Error(hit.length ? 'Which one: ' + hit.map(([p, t]) => `${ref(p, t)} in ${p.name} (${one(t.title, 50)})`).slice(0, 8).join('; ') + '?' : 'No such ticket.'); };
   const ok = async (r) => { const j = r.json || {}; return r.status === 200 ? one(j.note || 'Done.', 300) : 'Workov refused: ' + one(j.error || 'no answer', 300); };
   const no = 'The owner declined.';
   const js = async (...a) => { show(); return run(driver.code(...a), true); };
@@ -53,7 +92,7 @@ function create({ home, get, act, run, show, chat, confirm, pet, memory, addProj
     { name: 'pet_move', about: 'Do a movement on the desktop. Call it every time the owner asks you to move, jump, flip, spin, walk, laugh or cry; saying it is not doing it. left and right go all the way to that side, left-bit and right-bit take a small step.', input: { move: z.enum(MOVES) }, run: ({ move }) => { pet.move(move); return 'ok'; } },
     { name: 'pet_sleep', about: 'Go to sleep, when the owner says goodbye or good night.', run: () => { pet.sleep(); return 'ok'; } },
     { name: 'open_page', about: 'Open a Workov page.', input: { page: z.enum([...Object.keys(PAGES), 'system']) }, run: async ({ page }) => { show(); await run(page === 'system' ? "document.getElementById('system-btn').click();0" : `(()=>{const b=document.querySelector('.tab-btn[data-tab="${PAGES[page]}"]');window.switchMainTab?switchMainTab('${PAGES[page]}'):b&&b.click()})();0`); return 'Opened ' + page + '.'; } },
-    { name: 'open_workspace', about: "Open a project's code workspace (files, git, terminal), or that of one ticket.", input: { project: s.optional(), ticket: s.optional() }, run: async (a) => { let p, wt = ''; if (a.ticket) { const [q, t] = await ticket(a.ticket); p = q; show(); const j = await run("fetch('/api/ws/projects',{headers:{Authorization:'Bearer '+(localStorage.getItem('worker_fleet_token')||'')}}).then(r=>r.json()).catch(()=>({}))"); const w = (j && j.projects) || []; const m = Array.isArray(w) && w.find((x) => x.name === q.name); wt = ((m && m.worktrees) || []).find((x) => String(x).startsWith(t.id)) || ''; } else p = await project(a.project); show(); await run(`window.wvWorkspace.open(${JSON.stringify(p.name)},${JSON.stringify(wt)});0`); return `Opened the workspace of ${p.name}${wt ? ', ' + wt : a.ticket ? ' (this ticket has no own worktree)' : ''}.`; } },
+    { name: 'open_workspace', about: "Open a project's code workspace (files, git, terminal), or that of one ticket.", input: { project: s.optional(), ticket: s.optional() }, run: async (a) => { let p, wt = ''; if (a.ticket) { const [q, t] = await ticket(a.ticket); p = q; show(); const j = await run("fetch('/api/ws/projects',{headers:{Authorization:'Bearer '+(localStorage.getItem('worker_fleet_token')||'')}}).then(r=>r.json()).catch(()=>({}))"); const w = (j && j.projects) || []; const m = Array.isArray(w) && w.find((x) => x.name === q.name); wt = ((m && m.worktrees) || []).find((x) => String(x).split('-')[0] === t.id) || ''; } else p = await project(a.project); show(); await run(`window.wvWorkspace.open(${JSON.stringify(p.name)},${JSON.stringify(wt)});0`); return `Opened the workspace of ${p.name}${wt ? ', ' + wt : a.ticket ? ' (this ticket has no own worktree)' : ''}.`; } },
     { name: 'open_ticket', about: 'Show a ticket.', input: { ticket: S('like EJA-028') }, run: async (a) => { const [p, t] = await ticket(a.ticket); show(); await run(`switchMainTab&&switchMainTab('kanban');openTicketDrawer(${JSON.stringify(ref(p, t))});0`); return `Opened ${ref(p, t)}: ${one(t.title)}.`; } },
     { name: 'scroll', about: 'Scroll the page or the open ticket.', input: { to: z.enum(['up', 'down', 'top', 'bottom']) }, run: async ({ to }) => { show(); await run(`(()=>{const v=(e)=>{const r=e.getBoundingClientRect();return e.scrollHeight>e.clientHeight+20&&r.width*r.height>40000&&/auto|scroll/.test(getComputedStyle(e).overflowY)};const l=[...document.querySelectorAll('#ticket-drawer .drawer-body,dialog[open] *,main,main *')].filter(v);const e=l[0]||document.scrollingElement;const h=e.clientHeight*.8;e.scrollTo({top:{up:e.scrollTop-h,down:e.scrollTop+h,top:0,bottom:e.scrollHeight}['${to}'],behavior:'smooth'})})();0`); return 'ok'; } },
     { name: 'list_projects', about: 'All projects with ticket counts.', run: async () => (await projects()).map((p) => `${p.name}: ${p.tickets.filter((t) => t.status !== 'done').length} open, ${p.runningCount} running`).join('\n') },

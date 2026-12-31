@@ -360,7 +360,7 @@ function setupChat() {
       // every project registered in ~/.workov/fleets.json with its worktrees (<project>-tickets/* and the older <project>-<id> folders), for the chat folder picker
       const projects = [];
       try {
-        const rows = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8'));
+        const rows = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8').replace(/^\uFEFF/, ''));
         for (const r of Array.isArray(rows) ? rows : []) {
           if (!r || typeof r.root !== 'string' || !fs.existsSync(r.root)) continue;
           const root = path.normalize(r.root), par = path.dirname(root), base = path.basename(root), wts = [];

@@ -2,6 +2,8 @@
 import http.client
 import http.server
 import json
+import os
+import subprocess
 import secrets
 import tempfile
 import threading
@@ -54,6 +56,27 @@ class WorkerMessages(unittest.TestCase):
             return response.status, json.loads(response.read())
         finally:
             conn.close()
+
+    def test_control_uses_the_entire_ticket_number_for_the_stop_process(self):
+        bins = Path(__file__).resolve().parents[1] / "wv-bin"
+        self.enterContext(mock.patch.dict(os.environ, {"WV_BIN_DIR": str(bins)}))
+        self.enterContext(mock.patch.object(ds, "_WV_STAGE_MOD", [None]))
+        root = self.inbox.parents[1]
+        tickets = root / "specs" / "tickets"
+        for slug in ("100-small", "1000-large"):
+            (tickets / slug).mkdir(parents=True)
+        board = "| 100 | Small | IN-PROGRESS | solo | alongside |\n| 1000 | Large | IN-PROGRESS | solo | alongside |\n"
+        (tickets / "BOARD.md").write_text(board, encoding="utf-8")
+        with mock.patch.object(subprocess, "Popen") as start:
+            for action, tid in (("pause_ticket", "1000"), ("stop_worker", "100")):
+                code, response = self.call(action, ticket="SHO-" + tid)
+                self.assertEqual(code, 200, response)
+                start.assert_called_once()
+                argv = start.call_args.args[0]
+                self.assertEqual(argv[1:], [str(bins / "wv-stop.py"), "--ticket", tid, str(root)])
+                start.reset_mock()
+                intent = root / "job/control" / (tid + ".json")
+                self.assertEqual(json.loads(intent.read_text(encoding="utf-8"))["action"], action)
 
     def test_send_and_discard_on_new_codex_run_after_claude(self):
         self.assertTrue(self.call()[1]["canMessage"])

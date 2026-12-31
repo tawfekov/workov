@@ -44,13 +44,10 @@ class DispatcherGemini(unittest.TestCase):
         calls = []
         real = DISPATCH.subprocess.Popen
         DISPATCH.subprocess.Popen = lambda cmd, **kw: calls.append((cmd, kw))
-        wt = DISPATCH.worktree_of, DISPATCH.make_worktree
-        DISPATCH.worktree_of, DISPATCH.make_worktree = lambda b, s: "C:/wt", lambda b, s: "C:/wt"
         try:
-            DISPATCH.launch_gemini("C:/proj", "012", "012-x", "Build ticket 012 solo.", {}, None, 0x00000008 | 0x00000200 | 0x08000000, "gemini-3.8-flash-high")
+            DISPATCH.launch_gemini("C:/proj", "012", "012-x", "Build ticket 012 solo.", {}, None, 0x00000008 | 0x00000200 | 0x08000000, "gemini-3.8-flash-high", "C:/wt")
         finally:
             DISPATCH.subprocess.Popen = real
-            DISPATCH.worktree_of, DISPATCH.make_worktree = wt
         cmd, kw = calls[0]
         self.assertIn("--dangerously-skip-permissions", cmd)
         self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-3.8-flash-high")

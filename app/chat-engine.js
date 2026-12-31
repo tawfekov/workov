@@ -11,7 +11,7 @@ const sdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
 // Sessions the fleet started itself (a worker, planner, designer or reviewer runs `claude -p`) are not chats. The entrypoint cannot tell them apart
 // from a chat (the app's own chat records "sdk-cli" or "sdk-ts" too), but a fleet run always starts with its ticket prompt.
 // The chat list of a project folder hides them; the list of a ticket worktree (a linked git worktree) shows them, so a ticket's agent sessions live there.
-const FLEET_PROMPT = /^\s*(Review ticket\b|Write the ticket\b|Build ticket \d{3}\b|Design the\b[^\n]*\bticket\b)|specs\/tickets\/\d{3}-[^\s`]*[\s\S]{0,200}job\/briefs\//;
+const FLEET_PROMPT = /^\s*(Review ticket\b|Write the ticket\b|Build ticket \d{3,}\b|Design the\b[^\n]*\bticket\b)|specs\/tickets\/\d{3,}-[^\s`]*[\s\S]{0,200}job\/briefs\//;
 function fleetSession(dir, id) {
   try {
     const f = path.join(require('node:os').homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), String(id) + '.jsonl');

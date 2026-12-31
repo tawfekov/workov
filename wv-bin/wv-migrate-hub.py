@@ -97,7 +97,7 @@ def norm(p):
 
 def jread(p, default=None):
     try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
+        return json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except Exception:
         return default
 

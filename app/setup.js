@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { WIN, has, python, bash: gitBash, openTerminal } = require('./platform');
+const { WIN, has, which, python, bash: gitBash, openTerminal } = require('./platform');
 // Nothing on the start screen may wait inside the main process: it asks every few seconds, and one slow program would freeze every window. So each
 // check is a background process; whoever asks meanwhile gets the same run, and a good answer is kept longer than a bad one.
 function probe(run, good, bad = 3000) { let at = 0, val = null, now = null; const f = (fresh) => { if (now) return now; if (!fresh && val && Date.now() - at < (val.ok ? good : bad)) return Promise.resolve(val); const p = now = run().then((v) => { if (now === p) { at = Date.now(); val = v; now = null; } return v; }); return p; }; f.last = () => val; f.forget = () => { val = null; now = null; }; return f; }
@@ -59,10 +59,12 @@ function claudeLoginCode(code) {
 // Gemini on your Google plan, through Antigravity CLI (agy): Gemini CLI no longer serves personal Google accounts. `agy --print /usage` answers at
 // once without spending tokens, and only succeeds when somebody is signed in
 const agyPath = () => {
+  // Use the same executable as the dashboard and worker dispatcher.
+  const exe = which('agy');
+  if (exe) return exe;
   const home = require('node:os').homedir();
   const own = path.join(home, '.gemini', 'bin', WIN ? 'agy.exe' : 'agy');
-  if (fs.existsSync(own)) return own;
-  return has('agy') ? 'agy' : '';
+  return fs.existsSync(own) ? own : '';
 };
 const geminiStatus = probe(async () => {
   const exe = agyPath(); if (!exe) return { ok: false, installed: false, loggedIn: false, email: '' };
@@ -100,7 +102,7 @@ function codexLogin() {
 // at least one project is registered (a clone under <data folder>/fleets; the hub itself is never a project)
 function hasProject() {
   try {
-    const list = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8'));
+    const list = JSON.parse(fs.readFileSync(path.join(require('node:os').homedir(), '.workov', 'fleets.json'), 'utf8').replace(/^\uFEFF/, ''));
     return (Array.isArray(list) ? list : []).some((f) => f && f.root && fs.existsSync(f.root));
   } catch { return false; }
 }

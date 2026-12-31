@@ -136,6 +136,18 @@ cp.execFileSync = function (cmd, args, opts) {
                         GIT_COMMITTER_DATE=("2026-01-02T00:00:00Z" if verb == "land" else "2026-01-03T00:00:00Z"),
                         check=check)
 
+    def test_delivery_marks_only_the_requested_long_ticket_done(self):
+        self.ticket = self.ticket.rename(self.ticket.with_name("1000-large"))
+        board = self.ticket.parent / "BOARD.md"
+        other = "| 100 | Other | IN-REVIEW | solo |"
+        board.write_text(other + "\n| 1000 | Large | DELIVERING | solo |\n", encoding="utf-8")
+        for verb in ("land", "deliver"):
+            result = self.cmd(NODE, "-r", self.shim, SCRIPTS / "land.cjs", verb, "1000", BRANCH, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = board.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(rows[0], other)
+        self.assertEqual(rows[1].split("|")[3].strip(), "done")
+
     def test_github_without_profile_or_tracker_metadata(self):
         self.env.pop("EJADTASK_PROFILE")
         self.env.update(PLANE_API_KEY="test", HR_EMAIL="test", HR_PASS="test")

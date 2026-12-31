@@ -116,7 +116,7 @@ class TicketWorktree(unittest.TestCase):
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
 
-    def launch(self):
+    def launch(self, num="012"):
         # Exercise the real Git and dispatcher paths. Intercept only worker launches.
         popen = subprocess.Popen
         workers = []
@@ -124,19 +124,51 @@ class TicketWorktree(unittest.TestCase):
         def capture(cmd, **kw):
             if cmd[0] == "git":
                 return popen(cmd, **kw)
+            self.assertTrue(Path(kw["cwd"]).samefile(kw["env"]["PWD"]))
             workers.append((cmd, kw["cwd"]))
 
         with mock.patch.object(subprocess, "Popen", capture):
-            started = DISPATCH.launch(str(self.root), "shop", "012", "012-x", False)
+            started = DISPATCH.launch(str(self.root), "shop", num, num + "-x", False)
         self.assertEqual(started, bool(workers))
         return workers
 
     def assert_refused(self):
-        self.assertEqual(self.launch(), [])
-        self.assertTrue(self.brief.exists())
-        self.assertFalse(self.prompt.exists())
-        self.assertFalse(self.ledger.exists())
-        self.assertIn("| ready |", self.board.read_text(encoding="utf-8"))
+        for runtime in ("codex", "claude", "gemini"):
+            with self.subTest(runtime=runtime), mock.patch.object(DISPATCH, "hub_cfg", return_value={"models": {"worker": {"runtime": runtime}}}), \
+                    mock.patch.object(DISPATCH, "apply_permissions") as permissions, mock.patch.object(DISPATCH, "reset_heartbeat") as heartbeat:
+                self.assertEqual(self.launch(), [])
+                permissions.assert_not_called()
+                heartbeat.assert_not_called()
+                self.assertTrue(self.brief.exists())
+                self.assertFalse(self.prompt.exists())
+                self.assertFalse(self.ledger.exists())
+                self.assertFalse((self.root / "job/logs").exists())
+                self.assertIn("| ready |", self.board.read_text(encoding="utf-8"))
+
+    def test_missing_registered_checkout_is_refused(self):
+        self.git("worktree", "add", "-b", "feat/012-x", str(self.wt))
+        shutil.rmtree(self.wt)
+        self.assert_refused()
+
+    def test_verified_worktree_is_reused_by_claude_and_antigravity(self):
+        self.git("worktree", "add", "-b", "feat/012-x", str(self.wt))
+        for runtime in ("claude", "gemini"):
+            with self.subTest(runtime=runtime), mock.patch.object(DISPATCH, "hub_cfg", return_value={"models": {"worker": {"runtime": runtime}}}):
+                (cmd, cwd), = self.launch()
+                self.assertTrue(self.wt.samefile(cwd))
+                self.assertIn("on branch feat/012-x", " ".join(cmd) if runtime == "gemini" else self.prompt.read_text(encoding="utf-8"))
+                self.assertEqual(json.loads(self.ledger.read_text())["dispatched"][0]["settings"]["runtime"], runtime)
+
+    def test_shorter_id_does_not_reuse_the_longer_ids_port_or_ledger(self):
+        other = {"ticket": "1000-x", "port": 3101, "lastPhase": "waiting"}
+        self.ledger.write_text(json.dumps({"dispatched": [other]}))
+        self.board.write_text("| 100 | X | ready | solo | now |\n| 1000 | Y | ready | solo | now |\n")
+        self.launch("100")
+        original, new = json.loads(self.ledger.read_text())["dispatched"]
+        self.assertEqual(original, other)
+        self.assertEqual((new["ticket"], new["port"]), ("100-x", 3102))
+        (cmd, _), = self.launch("1000")
+        self.assertEqual(SESSIONS.worker_of(subprocess.list2cmdline(cmd))[1], "1000")
 
     def test_failed_creation_leaves_the_ticket_ready(self):
         self.git("branch", "-m", "master")

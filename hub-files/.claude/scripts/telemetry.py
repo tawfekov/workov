@@ -260,10 +260,10 @@ def _norm_role(raw, default="other") -> str:
 # ticket attribution helpers
 # --------------------------------------------------------------------------- #
 
-_BRANCH_TICKET = re.compile(r"(?:feat|fix|ticket|wt|chore)[/_-](\d{3})(?!\d)")
-_DESC_TICKET = re.compile(r"ticket\s*#?\s*(\d{3})(?!\d)|(?<![\w/])(\d{3})-[a-z]", re.I)
-_PATH_TICKET = re.compile(r"specs/tickets/(\d{3})-")
-_DIR_TICKET = re.compile(r"(?:-wt-|/)(\d{3})(?:-[a-z][\w-]*)?(?:/|$)")
+_BRANCH_TICKET = re.compile(r"(?:feat|fix|ticket|wt|chore)[/_-](\d{3,})(?!\d)")
+_DESC_TICKET = re.compile(r"ticket\s*#?\s*(\d{3,})(?!\d)|(?<![\w/])(\d{3,})-[a-z]", re.I)
+_PATH_TICKET = re.compile(r"specs/tickets/(\d{3,})-")
+_DIR_TICKET = re.compile(r"(?:-wt-|/)(\d{3,})(?:-[a-z][\w-]*)?(?:/|$)")
 
 
 def _ticket_from_branch(branch) -> str:
@@ -370,9 +370,9 @@ def _parse_meta(path: Path):
 
 # How the first message of a session the fleet started begins (app/chat-engine.js FLEET_PROMPT knows the same sentences). Any other session the
 # Workov app started (its entrypoint is "sdk-...") is a chat.
-_FLEET_PROMPTS = ((re.compile(r"\s*Build ticket \d{3}\b"), "worker"), (re.compile(r"\s*Review ticket\b"), "reviewer"),
+_FLEET_PROMPTS = ((re.compile(r"\s*Build ticket \d{3,}\b"), "worker"), (re.compile(r"\s*Review ticket\b"), "reviewer"),
                   (re.compile(r"\s*Write the ticket\b"), "planner"), (re.compile(r"\s*Design the\b[^\n]*\bticket\b"), "designer"))
-_TICKET_FOLDER = re.compile(r"(?<!specs/tickets)[-/]\d{3}-[a-z][\w-]*(?:/|$)")
+_TICKET_FOLDER = re.compile(r"(?<!specs/tickets)[-/]\d{3,}-[a-z][\w-]*(?:/|$)")
 
 
 def _first_prompt(lines) -> str:
@@ -406,7 +406,7 @@ def _guess_claude_role(rec, path: Path, prompt: str) -> str:
     # <project>-tickets/NNN-slug): that folder is the proof, also when a command or a helper moved elsewhere
     parts = path.parts
     log_folder = parts[parts.index(".claude") + 2] if ".claude" in parts[:-3] else path.parent.name
-    if re.search(r"-\d{3}-[a-z]", log_folder) or _TICKET_FOLDER.search(str(rec.get("cwd") or "").replace("\\", "/")):
+    if re.search(r"-\d{3,}-[a-z]", log_folder) or _TICKET_FOLDER.search(str(rec.get("cwd") or "").replace("\\", "/")):
         return "worker"
     return "chat" if str(rec.get("entrypoint") or "").startswith("sdk") else "other"
 
@@ -554,7 +554,7 @@ def _opencode_v2_records(conn, root: Path, db=""):
     ).fetchall()
     by_id = {r[0]: r for r in rows}
     title_ticket = re.compile(r"(?:ticket|dispatch)\s*#?\s*0*(\d+)", re.I)
-    dir_ticket = re.compile(r"-(\d{3})-[a-z][\w-]*$")
+    dir_ticket = re.compile(r"-(\d{3,})-[a-z][\w-]*$")
 
     def ticket_of(r, depth=0):
         d = str(r[5] or "").replace("\\", "/").rstrip("/")
@@ -938,7 +938,7 @@ def _window_start(window, run_id, root: Path, now: float):
 # budget stamps (ticket 050)
 # --------------------------------------------------------------------------- #
 
-_BUDGET_KEY = re.compile(r"^(\d{3})(?:-.*)?$", re.S)
+_BUDGET_KEY = re.compile(r"^(\d{3,})(?:-.*)?$", re.S)
 
 
 def _read_budget_since(root: Path, now_ts=None) -> dict:
@@ -1083,7 +1083,7 @@ def _extra_roots(root: Path, home: Path):
     """Every other registered project folder, with the prefix its tickets carry on the board, plus the one router's neutral folder."""
     out, used = [], set()
     try:
-        fleets = json.loads((home / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        fleets = json.loads((home / ".workov" / "fleets.json").read_text(encoding="utf-8-sig"))
     except Exception:
         fleets = []
     here = str(root).replace("\\", "/").rstrip("/").lower()

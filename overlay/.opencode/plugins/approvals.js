@@ -24,7 +24,7 @@ const DENY_SHELL = [
   /\brm\s+-[a-z]*r[a-z]*f?\s+(\/|~|\.\.|[A-Za-z]:\\)/i,
   // a worktree holds the ticket's uncommitted work: only the reap scripts (which salvage first) may remove one, never a raw command
   /\bgit\s+worktree\s+(remove|prune)\b/i,
-  /\b(rm\s+-[a-z]*r[a-z]*|rmdir\s+\/s|Remove-Item\b.*-Recurse)\b.*-\d{3}-/i,
+  /\b(rm\s+-[a-z]*r[a-z]*|rmdir\s+\/s|Remove-Item\b.*-Recurse)\b.*-\d{3,}-/i,
   /\b(npm|pnpm|yarn)\s+(add|install|i)\b\s+\S/i, // new dependencies need the owner
 ];
 const ALLOW_SHELL = [

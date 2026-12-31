@@ -7,7 +7,6 @@ workers live on the computer). The router (a small model) reads a 80 KB rulebook
 dispatching; this hands it the decision, computed deterministically, as its first and only job for the cycle. Prints nothing when
 there is nothing to dispatch."""
 import importlib.util
-import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -17,16 +16,16 @@ HERE = Path(__file__).resolve().parent
 _s = importlib.util.spec_from_file_location("wv_sessions", HERE / "wv-sessions.py")
 ws = importlib.util.module_from_spec(_s)
 _s.loader.exec_module(ws)
+_stage = importlib.util.spec_from_file_location("wv_stage", HERE / "wv-stage.py")
+stage = importlib.util.module_from_spec(_stage)
+_stage.loader.exec_module(stage)
 
 
 def main():
     root = sys.argv[1]
     base = Path(root)
-    try:
-        board = (base / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8")
-    except OSError:
-        return 0
-    status = ws.board_status(root)
+    board = stage.rows(root)
+    status = {row["id"]: row["status"] for row in board}
     paused = ws.paused_nums(base)
     cap = ws.pool_cap()
     live = ws.live()
@@ -34,14 +33,14 @@ def main():
     busy = {s["ticket"] for s in live if ws.norm(s["root"]) == ws.norm(root)}
     ledger = ws.read_json(base / "job" / "router-state.json").get("dispatched", []) or []
     out = []
-    for m in re.finditer(r"^\|\s*(\d{3})\s*\|[^|]*\|\s*([a-z-]+)\s*\|[^|]*\|\s*([^|]*)\|", board, re.M):
-        num, st, runs = m.group(1), m.group(2), m.group(3)
+    for row in board:
+        num, st, runs = row["id"], row["status"], row["runs"]
         if num in paused or num in busy:
             continue
         if st == "in-progress":
             # an in-progress ticket whose worker is gone (killed, crashed) and whose ledger phase is still `building` for over
             # 3 minutes is an orphan: dispatch it again (a retry is not consumed by a worker that was cancelled)
-            ent = next((e for e in ledger if isinstance(e, dict) and str(e.get("ticket", "")).startswith(num)), None)
+            ent = next((e for e in ledger if isinstance(e, dict) and str(e.get("ticket", "")).split("-", 1)[0] == num), None)
             try:
                 age = time.time() - datetime.strptime(str(ent.get("lastPhaseAt", ""))[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
             except Exception:
@@ -50,7 +49,7 @@ def main():
                 continue
         elif st != "ready":
             continue
-        deps = re.findall(r"\b(\d{3})\b", runs) if runs.strip().lower().startswith(("waits for", "after")) else []
+        deps = stage.deps_of(runs)
         if any(status.get(d) != "done" for d in deps):
             continue
         if free <= 0:

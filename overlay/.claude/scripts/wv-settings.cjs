@@ -8,7 +8,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 function hubRoot() {
-  try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.workov', 'hub.json'), 'utf8')).root || ''; } catch { return ''; }
+  try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.workov', 'hub.json'), 'utf8').replace(/^\uFEFF/, '')).root || ''; } catch { return ''; }
 }
 
 function setting(key, { ticket, fallback, cwd = process.cwd() } = {}) {

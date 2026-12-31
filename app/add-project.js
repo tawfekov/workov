@@ -15,7 +15,7 @@ require('./workov-home').apply(); // WORKOV_HOME / WV_HUB_DIR / WV_FLEETS_DIR fo
 
 function registered(name) {
   try {
-    const list = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.workov', 'fleets.json'), 'utf8'));
+    const list = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.workov', 'fleets.json'), 'utf8').replace(/^\uFEFF/, ''));
     return (Array.isArray(list) ? list : []).find((f) => f && f.name === name) || null;
   } catch { return null; }
 }

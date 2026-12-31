@@ -17,6 +17,7 @@ Ops: dispatch design skip_design review skip_review fix skip_findings approve_de
 Events (what finished work reports; tick() derives them from files): plan_done design_done worker_done review_result deliver_result
 Side effects that start a process (designer, reviewer, PR) are hooks the caller passes in; without one the transition is still made."""
 import hashlib
+import importlib.util
 import json
 import secrets
 import stat
@@ -28,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,20 +69,29 @@ def board_path(root):
     return Path(root) / "specs" / "tickets" / "BOARD.md"
 
 
+_ROW_ID = re.compile(r"^\ufeff?[ \t]*\|[ \t]*([0-9]{3,})[ \t]*\|", re.M)
+_ROW_FIELDS = re.compile(
+    r"(?P<title>[^|\r\n]*)\|[ \t]*(?P<status>[A-Za-z-]+)(?P<pad>[ \t]*)\|"
+    r"(?P<mode>[^|\r\n]*)\|(?P<tail>[^\r\n]*)\|[ \t]*\r?$", re.M)
+
+
+def _board_matches(text):
+    """Only complete, unambiguous rows can drive transitions. Use the same spans for reads and edits."""
+    matches = {}
+    for prefix in _ROW_ID.finditer(text):
+        tid = prefix.group(1)
+        matches[tid] = None if tid in matches else _ROW_FIELDS.match(text, prefix.end())
+    return {tid: m for tid, m in matches.items() if m and m["title"].strip()}
+
+
 def rows(root):
-    out = []
     try:
         text = board_path(root).read_text(encoding="utf-8")
-    except OSError:
-        return out
-    for line in text.splitlines():
-        s = line.strip()
-        if not s.startswith("|"):
-            continue
-        parts = [p.strip() for p in s.split("|")[1:-1]]
-        if len(parts) >= 5 and re.fullmatch(r"\d{3}", parts[0]):
-            out.append({"id": parts[0], "title": parts[1], "status": parts[2].lower(), "mode": parts[3].lower(), "runs": parts[-1]})
-    return out
+    except (OSError, UnicodeError):
+        return []
+    return [{"id": tid, "title": m["title"].strip(), "status": m["status"].lower(),
+             "mode": m["mode"].strip().lower(), "runs": m["tail"].rsplit("|", 1)[-1].strip()}
+            for tid, m in _board_matches(text).items()]
 
 
 def row(root, tid):
@@ -155,18 +166,22 @@ def stage_of(status, sf=None):
 def set_status(root, tid, status, stage=None, **extra):
     """The one write path of a ticket's status. Updates the board row, the rd.md header and job/stage/<NNN>.json."""
     with _LOCK:
-        sf = load_sf(root, tid, for_edit=True)
         bp = board_path(root)
-        text = bp.read_text(encoding="utf-8")
-        new = re.sub(r"(^\|\s*" + re.escape(tid) + r"\s*\|[^|]*\|\s*)([a-z-]+)(\s*)\|",
-                     lambda m: m.group(1) + status + " " * max(1, len(m.group(2)) + len(m.group(3)) - len(status)) + "|", text, count=1, flags=re.M)
+        text = bp.read_bytes().decode("utf-8")
+        match = _board_matches(text).get(tid)
+        if not match:
+            raise ValueError(f"Expected one complete board row for ticket {tid}.")
+        sf = load_sf(root, tid, for_edit=True)
+        status = status.lower()
+        start, end = match.start("status"), match.end("pad")
+        new = text[:start] + status.ljust(max(len(status) + 1, end - start)) + text[end:]
         if new != text:
             write_atomic(bp, new)
         d = tdir(root, tid)
         if d and (d / "rd.md").is_file():
             rd = (d / "rd.md").read_bytes().decode("utf-8", "replace")
             head, sep, rest = rd.partition("\n## ")
-            h2 = re.sub(r"^(\*\*Status:\*\*\s*)[a-z-]+", lambda m: m.group(1) + status, head, count=1, flags=re.M)
+            h2 = re.sub(r"^(\ufeff?[ \t]*\*\*Status:\*\*[ \t]*)[a-z-]+", lambda m: m.group(1) + status, head, count=1, flags=re.M | re.I)
             if h2 != head:
                 write_atomic(d / "rd.md", h2 + sep + rest)
         old_stage = sf.get("stage")
@@ -178,6 +193,9 @@ def set_status(root, tid, status, stage=None, **extra):
             else:
                 stage = OF_STATUS.get(status, "draft")
         keep_ask = extra.pop("keep_ask", False)
+        finished = [key for key in ("design", "review") if key in extra
+                    and (sf.get(key) or {}).get("state") == "running"
+                    and (extra[key] or {}).get("state") != "running"]
         sf.update({"status": status, "stage": stage, "at": now()})
         if status != "delivering":
             sf.pop("approvedDelivery", None)
@@ -194,12 +212,14 @@ def set_status(root, tid, status, stage=None, **extra):
         hist.append({"at": sf["at"], "status": status, "stage": stage})
         del hist[:-30]
         save_sf(root, tid, sf)
+        for key in finished:
+            release_slot(root, "mockup" if key == "design" else key, tid)
         return True
 
 
 def deps_of(runs):
-    m = re.match(r"^\s*(?:after\s*:|waits\s+for)\s*(\d{3}(?:\s*[+,]\s*\d{3})*)", runs or "", re.I)
-    return list(dict.fromkeys(re.findall(r"\d{3}", m.group(1)))) if m else []
+    m = re.match(r"^\s*(?:after\s*:|waits\s+for)\s*([0-9]{3,}\b(?:\s*[+,]\s*[0-9]{3,}\b)*)", runs or "", re.I)
+    return list(dict.fromkeys(re.findall(r"[0-9]{3,}", m.group(1)))) if m else []
 
 
 def unmet(root, tid):
@@ -218,8 +238,18 @@ def read_rd(root, tid):
         return ""
 
 
+def _mockup_revision(rd):
+    """Changing the mockup request invalidates a skip. Status edits and unrelated addenda do not."""
+    header = re.findall(r"\*\*Mockup:\*\*([^\n]*)", rd.split("\n## ", 1)[0], re.I)
+    sections = re.findall(r"^## Mockup\b.*?(?=^## |\Z)", rd, re.M | re.S | re.I)
+    return hashlib.sha256(json.dumps([s.strip() for s in header + sections]).encode()).hexdigest()
+
+
 def mockup_required(root, tid):
     rd = read_rd(root, tid)
+    design = load_sf(root, tid).get("design") or {}
+    if design.get("state") == "skipped" and design.get("revision") == _mockup_revision(rd):
+        return False
     head = rd.split("\n## ", 1)[0]
     m = re.search(r"\*\*Mockup:\*\*\s*([A-Za-z-]+)", head)
     if m:
@@ -262,17 +292,64 @@ def _mark_mockup_approved(root, tid):
     write_atomic(p, head + sep + rest)
 
 
-def slot_free():
-    """True when one more agent (designer, reviewer, writer, worker) fits the hub's agent limit (wv-sessions.py: pool_cap - slots_used).
-    A designer or reviewer started by a button must not exceed the limit: with no free slot it is queued and tick() starts it when one frees up.
-    Fails open (True) when the count cannot be read."""
+def _sessions():
     try:
-        sp = importlib.util.spec_from_file_location("wv_sessions_slots", Path(__file__).resolve().parent / "wv-sessions.py")
+        sp = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().with_name("wv-sessions.py"))
         m = importlib.util.module_from_spec(sp)
         sp.loader.exec_module(m)
-        return m.pool_cap() - m.slots_used() >= 1
-    except Exception:
-        return True
+        return m
+    except Exception as exc:
+        raise RuntimeError(f"Cannot load the agent capacity checker ({exc}).") from exc
+
+
+def slot_free():
+    """Snapshot only. Starting a helper requires an atomic reservation."""
+    try:
+        ws = _sessions()
+        return ws.slots_used() < ws.pool_cap()
+    except Exception as exc:
+        print(f"Cannot check agent capacity: {exc}", file=sys.stderr)
+        return False
+
+
+def agent_slot(root, kind, tid):
+    return _sessions().agent_slot(root, kind, tid)
+
+
+def release_slot(root, kind, tid):
+    try:
+        _sessions().release_slot(root, kind, tid)
+    except Exception as exc:
+        print(f"Cannot release {kind} slot for ticket {tid}: {exc}", file=sys.stderr)
+
+
+def _start_helper(root, tid, stage, hooks, note, *, queued=False, by="claude", model=""):
+    """Called under _LOCK by both buttons and tick. Reserve before marking a helper running."""
+    designer = stage == "design"
+    status = "designing" if designer else "in-review"
+    kind = "mockup" if designer else "review"
+    fn = getattr(hooks, stage, None)
+    with ExitStack() as stack:
+        try:
+            available = not fn or stack.enter_context(agent_slot(root, kind, tid))
+        except Exception as exc:
+            available = False
+            note = f"Cannot check agent capacity. The {stage} is queued ({exc})."
+            print(note, file=sys.stderr)
+        else:
+            if not available:
+                note = f"All agent slots are busy. The {stage} starts as soon as one is free."
+        if available or not queued:
+            info = {"state": "running" if available else "queued", "at": now()}
+            if not designer:
+                info.update(by=by, model=model)
+            set_status(root, tid, status, stage=stage, **{stage: info})
+        if available and fn:
+            if designer:
+                fn(root, tid)
+            else:
+                fn(root, tid, by, model)
+        return 200, {"ok": True, "status": status, "note": note, "queued": not available}
 
 
 def mockup_approved(root, tid):
@@ -670,7 +747,8 @@ def event(root, tid, name, data=None, hooks=None):
                     {"op": "skip_findings", "label": "Skip", "hint": "Choose whether to deliver with the findings"}], review={"state": "findings", "by": by, "findings": n, "startedAt": started, "at": now()}, findingsText=text)
                 return 200, {"ok": True, "status": "in-review", "asked": True}
             _ask(root, tid, "review-failed", "The review did not finish" + (": " + str(data.get("text"))[:160] if data.get("text") else "") + ".", [
-                {"op": "review_again", "label": "Review again", "primary": True}, {"op": "skip_review", "label": "Skip review"}], review={"state": "failed", "by": by, "at": now()})
+                {"op": "review_again", "label": "Review again", "primary": True}, {"op": "skip_review", "label": "Skip review"}],
+                review=dict(sf["review"], state="failed", at=now()))
             return 200, {"ok": True, "status": "in-review", "asked": True}
         if name == "deliver_result" and st == "delivering" and (sf.get("deliver") or {}).get("state") == "running":
             if data.get("ok", True) and not data.get("error"):
@@ -690,38 +768,44 @@ def event(root, tid, name, data=None, hooks=None):
 
 def stop_ticket_worker(root, tid):
     """stop the processes of one ticket (worker relay, Claude, dev servers in its worktree, its OpenCode sessions) in the background"""
-    import subprocess
+    tid = str(tid)
+    if not re.fullmatch(r"[0-9]{3,}", tid):
+        return
     script = Path(__file__).with_name("wv-stop.py")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
-        subprocess.Popen([sys.executable, str(script), "--ticket", str(tid)[:3], str(root)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        subprocess.Popen([sys.executable, str(script), "--ticket", tid, str(root)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
     except OSError:
         pass
 
 
 def paused_set(root):
-    """tickets (3-digit numbers) paused in the project's ledger: the dispatcher starts no worker for them"""
+    """The ledger can hold either a numeric ID or a ticket slug."""
     mirror = read_json(Path(root) / "job" / "paused.json").get("paused") or []
-    return {str(x)[:3] for x in list(read_json(Path(root) / "job" / "router-state.json").get("paused") or []) + list(mirror)}
+    ledger = read_json(Path(root) / "job" / "router-state.json").get("paused") or []
+    return {str(x).partition("-")[0] for entries in (ledger, mirror) for x in entries}
 
 
 def set_paused(root, tid, on):
     """pause or resume one ticket: only the project's ledger list changes (zero tokens). A worker already running is not stopped."""
+    if not re.fullmatch(r"[0-9]{3,}", tid):
+        raise ValueError("Invalid ticket number.")
+
+    def update(paused):
+        keep = [str(x) for x in paused or [] if str(x).partition("-")[0] != tid]
+        if on:
+            keep.append(tid)
+        return keep
+
     sp = Path(root) / "job" / "router-state.json"
     d = read_json(sp)
-    cur = [str(x) for x in (d.get("paused") or [])]
-    keep = [x for x in cur if x[:3] != tid[:3]]
-    if on:
-        keep.append(tid[:3])
-    d["paused"] = keep
+    d["paused"] = update(d.get("paused"))
     write_atomic(sp, json.dumps(d, indent=2) + "\n")
     # a copy the router never edits: it rewrites the ledger by hand and has dropped this list before
     mp = Path(root) / "job" / "paused.json"
-    mine = [str(x) for x in (read_json(mp).get("paused") or []) if str(x)[:3] != tid[:3]]
-    if on:
-        mine.append(tid[:3])
+    mine = update(read_json(mp).get("paused"))
     write_atomic(mp, json.dumps({"paused": mine}, indent=2) + "\n")
-    return keep
+    return d["paused"]
 
 
 def act(root, tid, op, args=None, hooks=None):
@@ -743,11 +827,13 @@ def act(root, tid, op, args=None, hooks=None):
 
         if op in ("pause", "resume"):
             on = op == "pause"
+            already = on == (tid in paused_set(root))
+            if not already:
+                set_paused(root, tid, on)
             if on:
                 stop_ticket_worker(root, tid)  # a pause stops the ticket's running worker right away, never only the next start
-            if on == (tid[:3] in paused_set(root)):
+            if already:
                 return 200, {"ok": True, "paused": on, "note": "Ticket " + tid + (" is already paused; its worker was stopped if it was still running." if on else " is not paused.")}
-            set_paused(root, tid, on)
             return 200, {"ok": True, "paused": on, "note": ("Ticket " + tid + " paused: its running worker was stopped and no new one starts. Uncommitted work is saved in its worktree and under ~/.workov/history.") if on else ("Ticket " + tid + " resumed: the dispatcher can start its worker again.")}
         if op == "dispatch":
             if st == "draft":
@@ -775,14 +861,7 @@ def act(root, tid, op, args=None, hooks=None):
                 return bad("The designer is already working on ticket " + tid + ".")
             if (sf.get("design") or {}).get("state") == "queued":
                 return bad("The designer of ticket " + tid + " is already queued for a free agent slot.")
-            fn = getattr(hooks, "design", None) if hooks else None
-            if fn and not slot_free():
-                set_status(root, tid, "designing", stage="design", design={"state": "queued", "at": now()})
-                return 200, {"ok": True, "status": "designing", "note": "All agent slots are busy: the designer starts as soon as one is free."}
-            set_status(root, tid, "designing", stage="design", design={"state": "running", "at": now()})
-            if fn:
-                fn(root, tid)
-            return 200, {"ok": True, "status": "designing", "note": "The designer started."}
+            return _start_helper(root, tid, "design", hooks, "The designer started.")
         if op == "approve_design":
             if st != "designing" or (sf.get("design") or {}).get("state") != "review":
                 return bad("Ticket " + tid + " has no mockup waiting for approval.")
@@ -802,39 +881,34 @@ def act(root, tid, op, args=None, hooks=None):
             brief = Path(root) / "job" / "briefs" / (tid + "-design-changes.md")
             brief.parent.mkdir(parents=True, exist_ok=True)
             write_atomic(brief, "# Mockup changes for ticket " + tid + chr(10) * 2 + "The owner reviewed the mockup and asks for these changes. REVISE the existing `mockup.html` and `mockup-notes.md` in the ticket folder (keep everything that is not mentioned; the previous version is `mockup.prev.html`), run your screenshot check again, and update the notes (list the changes made)." + chr(10) * 2 + "## Owner's changes" + chr(10) * 2 + note[:4000] + chr(10))
-            fn = getattr(hooks, "design", None) if hooks else None
-            if fn and not slot_free():
-                set_status(root, tid, "designing", stage="design", design={"state": "queued", "at": now()})
-                return 200, {"ok": True, "status": "designing", "note": "All agent slots are busy: the designer starts as soon as one is free."}
-            set_status(root, tid, "designing", stage="design", design={"state": "running", "at": now()})
-            if fn:
-                fn(root, tid)
-            return 200, {"ok": True, "status": "designing", "note": "The designer is revising the mockup."}
+            return _start_helper(root, tid, "design", hooks, "The designer is revising the mockup.")
         if op == "skip_design":
             if st != "designing":
                 return bad("Ticket " + tid + " is '" + st + "', not in Design.")
+            if (sf.get("design") or {}).get("state") in ("running", "queued"):
+                return bad("The designer is already working on ticket " + tid + " or queued.")
             append_rd(root, tid, "Design skipped", "The owner skipped the design on " + now() + ": no mockup was made; the worker builds from this ticket alone.")
-            set_status(root, tid, "todo", stage="todo", design={"state": "skipped", "at": now()})
+            set_status(root, tid, "todo", stage="todo", design={"state": "skipped", "at": now(), "revision": _mockup_revision(read_rd(root, tid))})
             return 200, {"ok": True, "status": "todo"}
         if op in ("review", "review_again"):
             if st != "in-review":
                 return bad("Ticket " + tid + " is '" + st + "', not in Review.")
-            if (sf.get("review") or {}).get("state") in ("running", "queued"):
+            previous = sf.get("review") or {}
+            if previous.get("state") in ("running", "queued"):
                 return bad("A review of ticket " + tid + " is already running or queued.")
-            by = str(args.get("by") or (sf.get("review") or {}).get("by") or "claude")
-            model = str(args.get("model") or "")
+            if op == "review_again" and previous.get("state") != "failed":
+                return bad("No failed review to retry.")
+            choice = previous if op == "review_again" else args
+            by = str(choice.get("by") or "claude")
+            model = str(choice.get("model") or "")
+            if by not in ("claude", "model"):
+                return bad("Choose Claude or a named model.")
             if by == "claude" and not args.get("claudeOk", True):
                 return bad("Claude is not available right now. Review with another model or skip the review.")
             if by == "model" and not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._:/-]+", model):
                 return bad("Choose a model like provider/model.")
-            fn = getattr(hooks, "review", None) if hooks else None
-            if fn and not slot_free():
-                set_status(root, tid, "in-review", stage="review", review={"state": "queued", "by": by, "model": model, "at": now()}, ask=None)
-                return 200, {"ok": True, "status": "in-review", "note": "All agent slots are busy: the review starts as soon as one is free."}
-            set_status(root, tid, "in-review", stage="review", review={"state": "running", "by": by, "model": model, "at": now()}, ask=None)
-            if fn:
-                fn(root, tid, by, model)
-            return 200, {"ok": True, "status": "in-review", "note": "Review started (" + (model if by == "model" else "Claude") + ")."}
+            note = "Review started (" + (model if by == "model" else "Claude") + ")."
+            return _start_helper(root, tid, "review", hooks, note, by=by, model=model)
         if op == "skip_review":
             if st != "in-review" or (sf.get("review") or {}).get("state") not in (None, "failed"):
                 return bad("This ticket is not awaiting a review choice.")
@@ -919,11 +993,8 @@ def act(root, tid, op, args=None, hooks=None):
 # ---------------------------------------------------------------- tick + annotate
 def live_tickets(root):
     try:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().parent / "wv-sessions.py")
-        ws = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ws)
-        return {s["ticket"] for s in ws.live() if ws.norm(s["root"]) == ws.norm(root)}
+        ws = _sessions()
+        return {s["ticket"] for s in ws.live() if ws.canonical(s["root"]) == ws.canonical(root)}
     except Exception:
         return set()
 
@@ -936,14 +1007,11 @@ _GONE = {}
 def job_gone(root, tid, kind, at):
     """True when the designer or reviewer of this ticket is no longer running (the app was closed or restarted under it), seen twice
     GONE_AFTER seconds apart: its result may arrive a moment after the process ends. An unreadable process list proves nothing."""
-    import importlib.util
     key = (str(root), tid, kind, at)
     try:
-        spec = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().parent / "wv-sessions.py")
-        ws = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ws)
-        jobs = ws.helper_jobs()
-        if not ws.HELPERS_KNOWN or (kind, tid[:3]) in jobs or time.time() - _ts(at) < GONE_AFTER:
+        ws = _sessions()
+        jobs = ws.helper_jobs(root)
+        if not ws.HELPERS_KNOWN or (kind, tid) in jobs or time.time() - _ts(at) < GONE_AFTER:
             _GONE.pop(key, None)
             return False
     except Exception:
@@ -1011,16 +1079,16 @@ def tick(root, live=None, hooks=None):
             continue  # preserve this ticket and continue advancing the rest of the board
         d = tdir(root, tid)
         ev = None
-        if st == "designing" and (sf.get("design") or {}).get("state") == "queued" and hooks and getattr(hooks, "design", None) and slot_free():
-            set_status(root, tid, "designing", stage="design", design={"state": "running", "at": now()})
-            hooks.design(root, tid)
-            moved.append((tid, "queued designer started"))
-            continue
-        if st == "in-review" and (sf.get("review") or {}).get("state") == "queued" and hooks and getattr(hooks, "review", None) and slot_free():
-            rv = sf.get("review") or {}
-            set_status(root, tid, "in-review", stage="review", review={"state": "running", "by": rv.get("by"), "model": rv.get("model", ""), "at": now()})
-            hooks.review(root, tid, rv.get("by") or "claude", rv.get("model") or "")
-            moved.append((tid, "queued review started"))
+        helper = {"designing": "design", "in-review": "review"}.get(st)
+        if helper and (sf.get(helper) or {}).get("state") == "queued" and getattr(hooks, helper, None):
+            with _LOCK:
+                if load_sf(root, tid) != sf or (row(root, tid) or {}).get("status") != st:
+                    continue  # another tick or action already handled this request
+                task = sf[helper]
+                _, result = _start_helper(root, tid, helper, hooks, "", queued=True,
+                                          by=task.get("by") or "claude", model=task.get("model") or "")
+                if not result["queued"]:
+                    moved.append((tid, "queued designer started" if helper == "design" else "queued review started"))
             continue
         if st == "draft" and sf.get("status") == "specifying":
             ev = ("plan_done", {})  # the planner writes `draft` when its spec is finished
@@ -1071,19 +1139,24 @@ def tick(root, live=None, hooks=None):
 def annotate(root, tickets, ctx=None):
     """Adds stage fields to the server's ticket dicts (id, status): stage, needsYou, ask, waits, prUrl, actions."""
     ctx = ctx or {}
-    by = {t["id"]: t for t in tickets}
+    board = {r["id"]: r for r in rows(root)}
+    status_by_id = {tid: r["status"] for tid, r in board.items()}
+    status_by_id.update({t["id"]: str(t["status"]).lower() for t in tickets if t.get("status")})
+    paused = paused_set(root)
     for t in tickets:
         tid, st = t["id"], str(t.get("status", "")).lower()
         sf = load_sf(root, tid)
         stg = stage_of(st, sf)
         ask = sf.get("ask") or None
-        runs = t.get("runs") or (row(root, tid) or {}).get("runs", "")
-        st_of = {x["id"]: x["status"] for x in rows(root)}
-        waits = [d for d in deps_of(runs) if (by.get(d) or {}).get("status", st_of.get(d)) != "done"]
+        runs = t.get("runs") or board.get(tid, {}).get("runs", "")
+        waits = [d for d in deps_of(runs) if status_by_id.get(d) != "done"]
         acts = []
+        review = sf.get("review") or {}
+        # Older failed attempts did not persist the named model. Let the owner select it again.
+        missing_model = (ask and ask.get("kind") == "review-failed" and review.get("by") == "model" and not review.get("model"))
         if st in NEED:
             acts = [{"op": "retry", "label": "Retry", "primary": True}]
-        elif ask:
+        elif ask and not missing_model:
             acts = list(ask.get("choices") or [])
         elif st == "draft":
             acts = [{"op": "dispatch", "label": "Dispatch", "primary": True}]
@@ -1098,7 +1171,7 @@ def annotate(root, tickets, ctx=None):
             acts = [{"op": "review", "type": "review-menu", "label": "Review", "options": dict(ctx.get("reviewOptions") or {}, incomplete=incomplete_note(root, tid))}]
         elif st == "done":
             acts = [{"op": "note", "type": "note", "label": "Re-open with a note"}]
-        is_paused = tid[:3] in paused_set(root)
+        is_paused = tid in paused
         if is_paused:
             acts = [{"op": "resume", "label": "Resume", "primary": True}] + [a for a in acts if a.get("op") not in ("dispatch",)]
         elif st in ("ready", "in-progress", "specifying"):

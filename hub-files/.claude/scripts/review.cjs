@@ -22,7 +22,7 @@ try { const m = JSON.parse(fs.readFileSync('specs/worker-fleet.config.json', 'ut
 const model = opt('--model', cfgModel);
 const by = opt('--by', 'claude');
 const nnn = args[0];
-if (!/^\d{3}$/.test(nnn || '') || !['claude', 'fleet', 'both'].includes(by)) {
+if (!/^\d{3,}$/.test(nnn || '') || !['claude', 'fleet', 'both'].includes(by)) {
   console.error('usage: node .claude/scripts/review.cjs <NNN> [--by claude|fleet|both] [--model sonnet]');
   process.exit(2);
 }

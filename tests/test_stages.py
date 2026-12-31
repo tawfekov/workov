@@ -4,9 +4,13 @@ import json
 import os
 import tempfile
 import subprocess
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent.parent / "wv-bin"
 _s = importlib.util.spec_from_file_location("wv_stage", BIN / "wv-stage.py")
@@ -49,6 +53,15 @@ def status(root, tid):
     return S.row(str(root), tid)["status"]
 
 
+def due(root):
+    """The dispatcher's real next-cycle selection, without any launch or live account."""
+    spec = importlib.util.spec_from_file_location("wv_dispatch_stage", BIN / "wv-dispatch.py")
+    dispatch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dispatch)
+    with mock.patch.object(dispatch.ws, "live", return_value=[]), mock.patch.object(dispatch, "claude_limit_until", return_value=0):
+        return dispatch.due(root, 2)
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
                                     "-c", "commit.gpgsign=false", *args], text=True).strip()
@@ -69,7 +82,113 @@ def decision(root, tid):
     return {"choice": S.load_sf(root, tid)["ask"]["choices"][0]["choice"]}
 
 
-class Safety(unittest.TestCase):
+class StageTest(unittest.TestCase):
+    def setUp(self):
+        # Simulated helpers must not consume slots or inspect the user's running workers.
+        self.enterContext(mock.patch.object(S, "agent_slot", side_effect=lambda *args: nullcontext(True)))
+        self.enterContext(mock.patch.object(S, "release_slot"))
+
+
+class Capacity(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home)))
+        (home / ".workov").mkdir()
+        (home / ".workov/hub.json").write_text(json.dumps({"root": str(home)}))
+        (home / "specs").mkdir()
+        (home / "specs/worker-fleet.config.json").write_text('{"concurrency":{"maxParallelWorkers":1}}')
+        # Run the real count + reservation protocol with a synthetic process list.
+        self.ws = S._sessions()
+        self.enterContext(mock.patch.object(S, "_sessions", return_value=self.ws))
+        self.enterContext(mock.patch.object(self.ws, "live", return_value=[]))
+        self.helpers = self.enterContext(mock.patch.object(self.ws, "_helper_processes", return_value=[]))
+        self.r = make([("100", "in-review", "alongside"), ("1000", "designing", "alongside")])
+        self.c = Calls()
+
+    def test_occupied_or_unknown_slot_never_launches(self):
+        self.helpers.return_value = [(str(self.r), "review", "100")]
+        self.assertFalse(S.slot_free())
+        self.assertTrue(S.act(self.r, "1000", "design", hooks=self.c)[1]["queued"])
+        self.assertEqual(S.act(self.r, "1000", "design", hooks=self.c)[0], 409)
+        self.assertEqual(S.tick(self.r, live=[], hooks=self.c), [])
+        self.helpers.side_effect = RuntimeError("Cannot count agents")
+        with mock.patch.object(S.sys, "stderr") as log:
+            self.assertFalse(S.slot_free())
+            self.assertEqual(S.tick(self.r, live=[], hooks=self.c), [])
+            self.assertIn("Cannot count agents", str(log.write.call_args_list))
+        self.assertEqual(self.c.log, [])
+        self.helpers.side_effect = None
+        self.helpers.return_value = []
+        self.assertEqual(len(S.tick(self.r, live=[], hooks=self.c)), 1)
+        self.assertEqual(self.c.log, [("design", "1000")])
+
+    def test_review_and_design_share_last_slot_and_concurrent_ticks_start_once(self):
+        def together(fn):
+            gate = threading.Barrier(2, timeout=10)
+
+            def invoke(i):
+                gate.wait()
+                return fn(i)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(invoke, (0, 1)))
+
+        calls = [("100", "review", {"by": "model", "model": "provider/model"}), ("1000", "design", {})]
+        replies = together(lambda i: S.act(self.r, *calls[i], hooks=self.c))
+        self.assertEqual([code for code, _ in replies], [200, 200])
+        self.assertEqual(sum(body["queued"] for _, body in replies), 1)
+        self.assertEqual(len(self.c.log), 1)
+        self.assertEqual(S.tick(self.r, live=[], hooks=self.c), [])
+        if self.c.log[0][0] == "review":
+            S.event(self.r, "100", "review_result", {"state": "failed"})
+        else:
+            S.event(self.r, "1000", "design_done")
+        together(lambda _: S.tick(self.r, live=[], hooks=self.c))
+        self.assertCountEqual(self.c.log, [("review", "100", "model", "provider/model"), ("design", "1000")])
+
+    def test_helper_liveness_distinguishes_project_and_ticket(self):
+        self.helpers.return_value = [(str(self.r), "review", "100"), (str(self.r / "other"), "review", "1000")]
+        with mock.patch.object(S, "_GONE", {}), mock.patch.object(S.time, "time", return_value=1000) as clock:
+            self.assertFalse(S.job_gone(self.r, "1000", "review", ""))
+            self.assertFalse(S.job_gone(self.r, "100", "review", ""))
+            clock.return_value += S.GONE_AFTER + 1
+            self.assertTrue(S.job_gone(self.r, "1000", "review", ""))
+            self.assertFalse(S.job_gone(self.r, "100", "review", ""))
+
+
+class Safety(StageTest):
+    def test_incomplete_or_duplicate_board_rows_never_advance(self):
+        r = make([("1000", "TODO", "alongside")])
+        board = S.board_path(r)
+        rd = S.tdir(r, "1000") / "rd.md"
+        line = "| 1000 | Title | TODO | solo | alongside |"
+        for rows in ("| 1000 | Title | TODO |", line[:-1], line.replace("Title", ""), line + "\n" + line):
+            board.write_text(BOARD % rows)
+            before = board.read_bytes(), rd.read_bytes()
+            self.assertNotEqual(S.act(r, "1000", "dispatch")[0], 200)
+            with self.assertRaises(ValueError):
+                S.set_status(r, "1000", "ready")
+            self.assertEqual((board.read_bytes(), rd.read_bytes()), before)
+            self.assertFalse(S.sf_path(r, "1000").exists())
+
+    def test_dispatch_updates_exact_mixed_case_row_header_and_stage(self):
+        r = make([("100", "DONE", "alongside"), ("1000", "ToDo", "after: 100"),
+                  ("1001", "TODO", "after: 100, 1000")])
+        rd = S.tdir(r, "1000") / "rd.md"
+        rd.write_text("**Status:** TODO\n\n## Notes\n**Status:** TODO\n")
+        self.assertEqual(S.deps_of("waits for 1000 + 100: reason"), ["1000", "100"])
+        self.assertEqual(S.unmet(r, "1001"), ["1000"])
+        self.assertEqual(S.act(r, "1001", "dispatch")[0], 409)
+        self.assertEqual(S.act(r, "1000", "dispatch")[1]["status"], "ready")
+        self.assertEqual(S.tick(r, live=[]), [])
+        self.assertEqual(status(r, "1000"), "ready")
+        self.assertEqual(due(r), [("1000", "1000-t")])
+        self.assertEqual(rd.read_text(), "**Status:** ready\n\n## Notes\n**Status:** TODO\n")
+        self.assertEqual(S.load_sf(r, "1000")["status"], "ready")
+        self.assertIn("| 100 | Title 100 | DONE |", S.board_path(r).read_text())
+        self.assertFalse(S.sf_path(r, "100").exists())
+        self.assertEqual(S.annotate(r, S.rows(r))[-1]["waits"], ["1000"])
+
     def test_stage_bom_keeps_settings(self):
         r = make([("001", "draft", "alongside")])
         p = S.sf_path(r, "001")
@@ -248,8 +367,24 @@ class Suggest(unittest.TestCase):
         self.assertEqual(o["suggested"], "opencode-go/deepseek-v4-pro")
 
 
-class Flow(unittest.TestCase):
-    def test_pause_and_resume(self):
+class Flow(StageTest):
+    @mock.patch.object(S.subprocess, "Popen")
+    def test_pause_resume_and_stop_only_exact_ticket(self, launch):
+        r = make([("100", "in-progress", "alongside"), ("1000", "in-progress", "alongside")])
+        self.assertEqual(S.act(r, "1000", "pause")[0], 200)
+        self.assertEqual(launch.call_args.args[0][-3:], ["--ticket", "1000", str(r)])
+        self.assertEqual([t["paused"] for t in S.annotate(r, S.rows(r))], [False, True])
+        self.assertEqual(S.act(r, "100", "pause")[0], 200)
+        self.assertEqual(launch.call_args.args[0][-3:], ["--ticket", "100", str(r)])
+        self.assertEqual(S.paused_set(r), {"100", "1000"})
+        self.assertEqual(S.act(r, "100", "resume")[0], 200)
+        for ledger in ("router-state.json", "paused.json"):
+            self.assertEqual(S.read_json(r / "job" / ledger)["paused"], ["1000"])
+        S.stop_ticket_worker(r, "1000-invalid")
+        self.assertEqual(launch.call_count, 2)
+
+    @mock.patch.object(S, "stop_ticket_worker")
+    def test_pause_and_resume(self, stop):
         r = make([("001", "ready", "alongside"), ("002", "draft", "alongside")])
         rr = str(r)
         tk = [{"id": "001", "status": "ready"}, {"id": "002", "status": "draft"}]
@@ -316,6 +451,35 @@ class Flow(unittest.TestCase):
         S.act(str(r), "002", "skip_design")
         self.assertEqual(status(r, "002"), "todo")
         self.assertIn("Design skipped", S.read_rd(str(r), "002"))
+
+    def test_skip_design_applies_only_to_the_current_requirement(self):
+        r = make([("001", "designing", "alongside")], mockup="**Mockup:** required for signup")
+        self.assertEqual(S.act(r, "001", "skip_design")[0], 200)
+        self.assertEqual(S.act(r, "001", "dispatch")[1]["status"], "ready")
+        self.assertFalse(S.mockup_required(r, "001"))
+        self.assertFalse(S.mockup_approved(r, "001"))
+        self.assertEqual(due(r), [("001", "001-t")])
+        S.set_status(r, "001", "todo")
+        rd = S.tdir(r, "001") / "rd.md"
+        rd.write_text(rd.read_text().replace("signup", "checkout"))
+        self.assertEqual(S.act(r, "001", "dispatch")[1]["status"], "designing")
+
+    def test_named_model_retry_and_repeated_click(self):
+        r = make([("001", "in-review", "alongside")])
+        c = Calls()
+        self.assertEqual(S.act(r, "001", "review", {"by": "model", "model": "provider/model"})[0], 200)
+        self.assertEqual(S.event(r, "001", "review_result", {"state": "failed"})[0], 200)
+        self.assertEqual(S.act(r, "001", "review_again", hooks=c)[0], 200)
+        self.assertEqual(S.act(r, "001", "review_again", hooks=c)[0], 409)
+        self.assertEqual(c.log, [("review", "001", "model", "provider/model")])
+
+    def test_legacy_failed_model_review_offers_new_choice(self):
+        r = make([("001", "in-review", "alongside")])
+        S.set_status(r, "001", "in-review", review={"state": "failed", "by": "model"},
+                     ask={"kind": "review-failed", "choices": [{"op": "review_again"}]})
+        self.assertEqual(S.annotate(r, S.rows(r))[0]["actions"][0]["type"], "review-menu")
+        self.assertEqual(S.act(r, "001", "review_again")[0], 409)
+        self.assertEqual(S.act(r, "001", "review", {"by": "model", "model": "provider/model"})[0], 200)
 
     def test_dependency_blocks_dispatch(self):
         r = make([("001", "todo", "alongside"), ("002", "todo", "waits for 001: x")])

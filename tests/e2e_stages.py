@@ -218,6 +218,12 @@ try:
     check("review menu: Claude enabled, models listed, ONE suggested", menu and menu["options"]["claude"]["enabled"] and sum(1 for m in menu["options"]["models"] if m["suggested"]) == 1 and menu["options"]["suggested"] == "opencode-go/deepseek-v4-pro", menu)
     check("review with a model: running", act("001", "review", by="model", model="opencode-go/deepseek-v4-pro")[0] == 200 and tickets()["001"]["stageState"].get("review") == "running")
     check("second review refused while running", act("001", "review", by="claude")[0] == 409)
+    check("provider failure offers Review again", ev("001", "review_result", {"state": "failed"})[0] == 200
+          and tickets()["001"]["actions"][0]["op"] == "review_again")
+    code, body = act("001", "review_again")
+    retry = json.loads((fx / "job/stage/001.json").read_text(encoding="utf-8"))["review"]
+    check("Review again reuses the named model without extra arguments", code == 200 and retry["state"] == "running"
+          and retry["by"] == "model" and retry["model"] == "opencode-go/deepseek-v4-pro", body)
     add_screens("001")
     result = {"branch": "feat/001-tst-001", "commit": git("rev-parse", "HEAD"), "state": "clean",
               "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -262,7 +268,9 @@ try:
     tick()
     check("003 mockup required -> designing", board_status("003") == "designing")
     check("Skip design writes the note and goes to todo", act("003", "skip_design")[0] == 200 and board_status("003") == "todo" and "Design skipped" in rd("003"))
-    act("003", "dispatch")
+    code, body = act("003", "dispatch")
+    check("dispatch after Skip design reaches the worker queue", code == 200 and body.get("status") == "ready"
+          and board_status("003") == "ready", body)
     worker_starts("003")
     worker_finishes("003")
     tick()
@@ -314,6 +322,21 @@ try:
         check("Needs-you flag in %s: status blocked, card stays in %s" % (stage, stage), t["status"] == "blocked" and t["stage"] == stage and t["needsYou"], (t["status"], t["stage"]))
         act("003", "retry")
         check("Retry from %s returns to its stage" % stage, tickets()["003"]["stage"] == stage and board_status("003") != "blocked", (board_status("003"), tickets()["003"]["stage"]))
+
+    # ---- case and exact ticket IDs, including dependencies and the next tick
+    write_board([("100", "done", "alongside"), ("1000", "TODO", "alongside"), ("1001", "ToDo", "after: 1000")])
+    mk("100", "done")
+    mk("1000", "TODO")
+    mk("1001", "ToDo")
+    code, body = act("1000", "dispatch")
+    check("uppercase TODO on 1000 dispatches without changing 100", code == 200 and body.get("status") == "ready"
+          and board_status("1000") == "ready" and board_status("100") == "done" and "**Status:** ready" in rd("1000"), body)
+    tick()
+    check("ticket 1000 stays ready on the next tick", tickets().get("1000", {}).get("status") == "ready"
+          and json.loads((fx / "job/stage/1000.json").read_text(encoding="utf-8"))["status"] == "ready")
+    code, body = act("1001", "dispatch")
+    check("1001 waits for 1000 even after 100 is done", code == 409 and "1000" in body.get("error", "")
+          and tickets().get("1001", {}).get("waits") == ["1000"], body)
 
     # ---- board page
     s, page = call("GET", "/", tok=False)

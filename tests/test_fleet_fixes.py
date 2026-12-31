@@ -23,8 +23,8 @@ def load(name):
 class Sessions(unittest.TestCase):
     def test_worker_and_helper_command_lines(self):
         s = load("wv-sessions")
-        self.assertEqual(s.worker_of("claude -p Build ticket 012 solo. Project folder (work only inside it): /home/a/Shop. Ticket folder path x"), ("/home/a/shop", "012"))
-        self.assertEqual(s.worker_of("python3 -I /h/.wv-bin/wv-feed.py /home/a/My Shop/job/inbox/007.jsonl"), ("/home/a/my shop", "007"))
+        self.assertEqual(s.worker_of("claude -p Build ticket 012 solo. Project folder (work only inside it): /home/a/Shop. Ticket folder path x"), ("/home/a/shop" if os.name == "nt" else "/home/a/Shop", "012"))
+        self.assertEqual(s.worker_of("python3 -I /h/.wv-bin/wv-feed.py /home/a/My Shop/job/inbox/007.jsonl"), ("/home/a/my shop" if os.name == "nt" else "/home/a/My Shop", "007"))
         self.assertIsNone(s.worker_of("vim notes.txt"))
         self.assertEqual(s.HELPER.search('node "C:/a b/plan.cjs" 003-x').groups(), ("plan", "003"))
 
@@ -105,9 +105,25 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.p.state_of(t, set()), "waiting for a slot")
 
     def test_unknown_processes_start_nothing(self):
-        with mock.patch.object(self.p, "procs", return_value=None), mock.patch.object(self.p.subprocess, "Popen") as run, mock.patch.object(sys, "argv", ["wv-plan.py"]):
+        root = str(self.root)
+        tickets = self.root / "specs" / "tickets"
+        (tickets / "001-topic").mkdir(parents=True)
+        (tickets / "BOARD.md").write_text("| 001 | Topic | specifying | solo | alongside |\n")
+        (self.root / "job/briefs").mkdir()
+        (self.root / "job/briefs/001.md").write_text("A waiting request")
+        ticket, = self.p.tickets(root)
+        self.assertEqual(self.p.state_of(ticket, set()), "waiting for a slot")
+        with mock.patch.object(self.p.ws, "fleets", return_value=[("demo", root)]), \
+                mock.patch.object(self.p.ws, "slots_used", side_effect=RuntimeError("capacity unknown")) as slots, \
+                mock.patch.object(self.p, "procs", return_value=None) as processes, \
+                mock.patch.object(self.p, "start_writer") as start, mock.patch.object(sys, "argv", ["wv-plan.py"]):
             self.p._main()
-            run.assert_not_called()
+            processes.assert_called_once_with(root)
+            start.assert_not_called()
+            processes.return_value = set()
+            self.p._main()
+            slots.assert_called_once()
+            start.assert_not_called()
 
 
 class Gate(unittest.TestCase):

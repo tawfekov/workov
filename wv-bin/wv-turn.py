@@ -2,7 +2,7 @@
 """wv-turn.py --pick [--peek]          which project the one router works on now
 wv-turn.py <this-fleet-root> [--peek]  does this project's turn come now (the dashboard's per-project view)
 
-The one router: a single router session serves every registered project (~/.workerov/fleets.json), one project per cycle.
+The one router: a single router session serves every registered project (~/.workov/fleets.json), one project per cycle.
 --pick prints "run<TAB>name<TAB>root" for the project that has the turn, or why nothing runs (exit 1). Prints "run" and exits 0 when this project's loop should run a cycle now, otherwise prints
 why it waits and exits 1 (the loop then just sleeps, which costs nothing).
 
@@ -14,6 +14,7 @@ why it waits and exits 1 (the loop then just sleeps, which costs nothing).
 --peek only reports, it never takes the turn (the dashboard uses it).
 A worker counts as live when its entry in job/router-state.json has a port that is listening."""
 import json
+import os
 import re
 import socket
 import sys
@@ -24,14 +25,28 @@ TURN_FILE = Path.home() / ".workov" / "router-turn.json"
 
 
 def norm(p):
-    return str(p).replace("\\", "/").rstrip("/").lower()
+    return os.path.normcase(str(p)).replace("\\", "/").rstrip("/")
 
 
 def read_json(p):
     try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
+        return json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except Exception:
         return {}
+
+
+def registry():
+    path = Path.home() / ".workov" / "fleets.json"
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(rows, list):
+            raise ValueError("expected a list of projects")
+        return rows
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        print(f"Cannot read {path}: {exc}")
+        return None
 
 
 def live_workers(root):
@@ -50,10 +65,10 @@ def live_workers(root):
 def info(root):
     base = Path(root)
     try:
-        board = (base / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8")
+        board = (base / "specs" / "tickets" / "BOARD.md").read_text(encoding="utf-8-sig")
     except OSError:
         board = ""
-    status = [m.group(1) for m in re.finditer(r"^\|\s*\d{3}\s*\|[^|]*\|\s*([a-z-]+)\s*\|", board, re.M)]
+    status = [m.group(1).lower() for m in re.finditer(r"^\|\s*[0-9]{3,}\s*\|[^|]*\|\s*([a-z-]+)\s*\|", board, re.M | re.I)]
     state = read_json(base / "job" / "router-state.json")
     answered = any((base / "specs" / "tickets" / str(slug) / "user-decision.md").exists() for slug in state.get("pendingDecisions", []) or [])
     return {
@@ -66,9 +81,13 @@ def info(root):
 
 
 def pick(peek):
-    fleets = read_json(Path.home() / ".workov" / "fleets.json")
-    fleets = fleets if isinstance(fleets, list) else []
+    fleets = registry()
+    if fleets is None:
+        return 1
     items = [(str(f.get("name", "")), str(f.get("root", ""))) for f in fleets if isinstance(f, dict) and f.get("root")]
+    if not items:
+        print("no registered projects")
+        return 1
     infos = {r: info(r) for _, r in items}
     on = [(n, r) for n, r in items if not infos[r]["off"]]
     if not on:
@@ -100,8 +119,9 @@ def main():
     args = [a for a in sys.argv[1:] if a != "--peek"]
     peek = "--peek" in sys.argv
     me = args[0] if args else ""
-    fleets = read_json(Path.home() / ".workov" / "fleets.json")
-    fleets = fleets if isinstance(fleets, list) else []
+    fleets = registry()
+    if fleets is None:
+        return 1
     roots = [str(f.get("root", "")) for f in fleets if isinstance(f, dict) and f.get("root")]
     if me and norm(me) not in [norm(r) for r in roots]:
         roots.append(me)

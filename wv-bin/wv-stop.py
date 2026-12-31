@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 
 
@@ -44,7 +45,7 @@ BROWSER = re.compile(r"chrome-headless-shell|ms-playwright|agent-browser", re.I)
 
 
 def norm(p):
-    return str(p).replace("\\", "/").rstrip("/").lower()
+    return os.path.normcase(str(p)).replace("\\", "/").rstrip("/")
 
 
 def plain(p):
@@ -54,12 +55,12 @@ def plain(p):
 
 def owns(r, path):
     """path (normalised) is the project r, inside it, or in one of its ticket worktrees next to it (<project>-NNN-slug); never shop-admin for shop"""
-    return path == r or path.startswith(r + "/") or re.match(re.escape(r) + r"-\d{3}-", path) is not None
+    return path == r or path.startswith(r + "/") or re.match(re.escape(r) + r"-[0-9]{3,}-", path) is not None
 
 
 def named(folder):
     """matches a normalised command line that names this folder, or a file or ticket worktree of it"""
-    return re.compile(re.escape(folder) + r"(?:-\d{3}-[^/\s\"']*)?(?=$|[/\"'\s;,:)\]]|\.(?:\s|$))")
+    return re.compile(re.escape(folder) + r"(?:-[0-9]{3,}-[^/\s\"']*)?(?=$|[/\"'\s;,:)\]]|\.(?:\s|$))")
 
 
 def worktrees(root):
@@ -81,7 +82,7 @@ def roots(args):
     if args:
         return [plain(a) for a in args]
     try:
-        data = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        data = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8-sig"))
     except Exception:
         data = []
     return [plain(f.get("root", "")) for f in data if isinstance(f, dict) and f.get("root")]
@@ -136,7 +137,7 @@ def neutral_sessions(rs):
     spec = importlib.util.spec_from_file_location("wv_sessions", Path(__file__).resolve().parent / "wv-sessions.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return [x for x in mod.live() if any(norm(x["root"]) == norm(r) for r in rs)]
+    return [x for x in mod.live() if not x["id"].startswith("proc:") and any(norm(x["root"]) == norm(r) for r in rs)]
 
 
 def stop_sessions(rs, dry):
@@ -168,32 +169,53 @@ def stop_sessions(rs, dry):
     return n
 
 
-def salvage_worktrees(rs, dry):
-    """Uncommitted work in a ticket worktree is saved as a patch (tracked changes plus untracked files) before anything is stopped, so a
-    stop, a reap or an agent's mistake can never be the only place that work lived: ~/.workov/history/<project>/."""
+def _snapshot(wt, dry):
+    """Diff the complete working tree against HEAD without writing even stat data to the real index."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+
+    def git(*args):
+        return subprocess.run(["git", "-C", wt, *args], env=env, capture_output=True, check=True, timeout=120).stdout
+
+    if dry:
+        return git("status", "--porcelain", "--untracked-files=normal"), b""
+    with tempfile.TemporaryDirectory() as temp:
+        # Keep staged additions (including force-added files) visible, then expose untracked files to diff.
+        current = Path(wt) / os.fsdecode(git("rev-parse", "--git-path", "index")).strip()
+        private = Path(temp) / "index"
+        if current.exists():
+            shutil.copyfile(current, private)
+        env["GIT_INDEX_FILE"] = str(private)
+        options = ("--no-ext-diff", "--no-textconv", "--binary", "--full-index", "HEAD", "--")
+        staged = git("diff", "--cached", *options)
+        git("add", "--intent-to-add", "--", ".")
+        return git("diff", *options), staged
+
+
+def salvage_worktrees(rs, dry, selected=None):
+    """Apply .patch to a clean checkout for the files and .patch.index with git apply --cached for the staged state.
+    Either may be absent when that state matches HEAD. A pause supplies only its own linked checkouts."""
     from datetime import datetime
-    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
     seen = set()
     for r in rs:
-        for wt, _ in worktrees(r):
+        for wt in selected if selected is not None else [path for path, _ in worktrees(r)]:
             if norm(wt) in seen:
                 continue
             seen.add(norm(wt))
             try:
-                if not dry:  # intent-to-add writes the worktree's index: a dry run only looks
-                    subprocess.run(["git", "-C", wt, "add", "-N", "."], capture_output=True, timeout=60)
-                diff = subprocess.run(["git", "-C", wt, "-c", "core.safecrlf=false", "diff", "--ignore-cr-at-eol"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120).stdout or ""
-            except Exception:
-                continue
-            if dry and not diff.strip():
-                diff = subprocess.run(["git", "-C", wt, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60).stdout or ""
-            if not diff.strip():
-                continue
-            dest = Path.home() / ".workov" / "history" / Path(r).name / (Path(wt).name + "-" + stamp + ".patch")
-            print(("would save worktree changes: " if dry else "worktree changes saved: ") + str(dest))
-            if not dry:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(diff, encoding="utf-8")
+                diff, staged = _snapshot(wt, dry)
+                if not diff and not staged:
+                    continue
+                dest = Path.home() / ".workov" / "history" / Path(r).name / (Path(wt).name + "-" + stamp + ".patch")
+                if not dry:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                for path, data in ((dest, diff), (dest.with_suffix(".patch.index"), staged)):
+                    if data:
+                        if not dry:
+                            path.write_bytes(data)
+                        print(("would save worktree changes: " if dry else "worktree changes saved: ") + str(path))
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"could not save worktree changes in {wt}: {exc}", file=sys.stderr)
 
 
 def stop_routers(dry):
@@ -205,7 +227,7 @@ def stop_routers(dry):
     try:
         con = sqlite3.connect("file:" + db.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
         for sid, title, d in con.execute("SELECT id, title, directory FROM session_v2 WHERE agent = 'router' AND parent_id IS NULL AND time_archived IS NULL"):
-            if norm(d or "").startswith(neutral):
+            if norm(d or "") == neutral or norm(d or "").startswith(neutral + "/"):
                 print("router session " + (title or sid))
                 n += 1
                 if not dry:
@@ -236,10 +258,7 @@ def stop_ticket(root, num, dry):
     sessions), nothing of the other tickets or of the router."""
     r = norm(root)
     wts = [wt for wt, b in worktrees(root) if re.search(r"(^|/)" + re.escape(num) + r"-", b)]
-    try:
-        salvage_worktrees([root], dry)
-    except Exception:
-        pass
+    salvage_worktrees([root], dry, wts)
     plist = procs()
     by = {p["ProcessId"]: p for p in plist}
     me, pid = set(), os.getpid()
@@ -265,14 +284,14 @@ def stop_ticket(root, num, dry):
             kill(pid, plist, me)
     try:
         for x in neutral_sessions([root]):
-            if re.search(r"ticket " + re.escape(num) + r"(?!\d)", x.get("title") or ""):
+            if x["ticket"] == num:
                 print("session " + x["title"])
                 n += 1
                 if not dry:
                     subprocess.run([shutil.which("opencode") or "opencode", "session", "delete", x["id"]], capture_output=True, timeout=60)
     except Exception:
         pass
-    if wts and not dry:
+    if wts:
         n += stop_sessions(wts, dry)
     if not n:
         print("nothing of ticket " + num + " was running")
@@ -282,6 +301,9 @@ def stop_ticket(root, num, dry):
 def main():
     if "--ticket" in sys.argv:
         i = sys.argv.index("--ticket")
+        if i + 1 >= len(sys.argv) or not re.fullmatch(r"[0-9]{3,}", sys.argv[i + 1]):
+            print("expected a full ticket number after --ticket", file=sys.stderr)
+            return 2
         rest = [a for a in sys.argv[1:] if a not in ("--dry", "--ticket", sys.argv[i + 1])]
         return stop_ticket(rest[0], sys.argv[i + 1], "--dry" in sys.argv) if rest else 0
     dry = "--dry" in sys.argv

@@ -226,10 +226,14 @@ MOCKUP_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe
 PERMISSION_ID_RE = re.compile(r"^[a-z0-9-]{8,64}$")
 
 
+def _wv_under(directory, root):
+    d, base = wv_norm_root(directory or ""), wv_norm_root(root)
+    return bool(base) and (d == base or d.startswith(base + "/"))
+
+
 def wv_in_neutral(d):
     """a session in the router's neutral folder (~/Workov/router): where the one router's subagents run"""
-    neutral = _wv_loc("router").replace("\\", "/").rstrip("/").lower()
-    return str(d or "").replace("\\", "/").lower().startswith(neutral)
+    return _wv_under(d, _wv_loc("router"))
 
 
 def wv_opencode_db():
@@ -252,7 +256,7 @@ def wv_opencode_logs(ticket, tail_n):
     try:
         state = json.loads((REPO_ROOT / "job" / "router-state.json").read_text(encoding="utf-8"))
         for d in state.get("dispatched", []) or []:
-            if str(d.get("ticket", "")).startswith(ticket) and d.get("agentId"):
+            if str(d.get("ticket", "")).split("-", 1)[0] == ticket and d.get("agentId"):
                 ids.add(str(d["agentId"]))
     except Exception:
         pass
@@ -265,7 +269,7 @@ def wv_opencode_logs(ticket, tail_n):
         pat = re.compile(r"\bticket\s+0*" + str(int(ticket)) + r"\b", re.I)
         for sid, title, agent, directory in con.execute("SELECT id, title, agent, directory FROM session_v2 WHERE parent_id IS NOT NULL OR agent != 'router'"):
             d = (directory or "").replace("\\", "/")
-            if agent != "router" and title and pat.search(title) and (d == root or d.startswith(root) or wv_in_neutral(d)):
+            if agent != "router" and title and pat.search(title) and (_wv_under(d, root) or wv_in_neutral(d)):
                 ids.add(sid)
         frontier = list(ids)
         while frontier:
@@ -385,14 +389,14 @@ def _wv_db_steps(ticket, router, limit=300, base_root=None):
         other = True  # another project: its sessions are recorded under the hub folder
         if router:
             for sid, d in con.execute("SELECT id, directory FROM session_v2 WHERE agent = 'router' ORDER BY time_created DESC LIMIT 12"):
-                if (d or "").replace("\\", "/").startswith(root) or wv_in_neutral(d):
+                if _wv_under(d, root) or wv_in_neutral(d):
                     ids.add(sid)
                     break
         else:
             try:
                 state = json.loads((BASE / "job" / "router-state.json").read_text(encoding="utf-8"))
                 for d in state.get("dispatched", []) or []:
-                    if str(d.get("ticket", "")).startswith(ticket) and d.get("agentId"):
+                    if str(d.get("ticket", "")).split("-", 1)[0] == ticket and d.get("agentId"):
                         ids.add(str(d["agentId"]))
             except Exception:
                 pass
@@ -403,7 +407,7 @@ def _wv_db_steps(ticket, router, limit=300, base_root=None):
             pat = re.compile(r"\bticket\s+0*" + str(int(ticket)) + r"\b|\bdispatch\s+0*" + str(int(ticket)) + r"\b", re.I)
             for sid, title, agent, directory in con.execute("SELECT id, title, agent, directory FROM session_v2 WHERE parent_id IS NOT NULL OR agent != 'router'"):
                 d = (directory or "").replace("\\", "/")
-                if agent != "router" and title and pat.search(title) and (d == root or d.startswith(root) or wv_in_neutral(d) or "-" + str(ticket) + "-" in d or (slug_words and slug_words in title.lower())):
+                if agent != "router" and title and pat.search(title) and (_wv_under(d, root) or wv_in_neutral(d) or "-" + str(ticket) + "-" in d or (slug_words and slug_words in title.lower())):
                     ids.add(sid)
             frontier = list(ids)
             while frontier:
@@ -1107,6 +1111,41 @@ def wv_entry(tid):
     return None
 
 
+# Ticket ids are ASCII digits only (>= 3, "013"); [0-9] on purpose, so Unicode
+# digits ("\u0661\u0663\u0663") are malformed, not merely unknown.
+TICKET_ID_RE = re.compile(r"[0-9]{3,}")
+
+
+def is_valid_ticket_id(ticket_id) -> bool:
+    return isinstance(ticket_id, str) and TICKET_ID_RE.fullmatch(ticket_id) is not None
+
+
+# --- Dependency graph parsing (ticket 016) ---------------------------------------
+# The `Runs` column of the board encodes dependency edges. Normalized syntax:
+#   alongside                     -> no dependencies
+#   after: 003, 005 — reason      -> depends on 003 and 005
+# Legacy syntax parses as equivalent (backward compatible):
+#   waits for 003: reason         -> depends on 003
+#   waits for 001+005: reason     -> depends on 001 and 005
+_RUNS_AFTER_RE = re.compile(r"^after\s*:\s*([0-9]{3,}\b(?:\s*[+,]\s*[0-9]{3,}\b)*)", re.IGNORECASE)
+_RUNS_WAITS_RE = re.compile(r"^waits\s+for\s+([0-9]{3,}\b(?:\s*[+,]\s*[0-9]{3,}\b)*)", re.IGNORECASE)
+
+
+def parse_runs_deps(runs):
+    """Extract the direct dependency ticket ids from a Runs cell.
+
+    Returns [] for `alongside` and for anything unparseable: board parsing
+    is deliberately tolerant and never raises on odd input (a cyclic or
+    dangling reference is a write-time concern, not a parse-time one).
+    """
+    text = (runs or "").strip()
+    m = _RUNS_AFTER_RE.match(text) or _RUNS_WAITS_RE.match(text)
+    if not m:
+        return []
+    # Dedupe while preserving the written order.
+    return list(dict.fromkeys(re.findall(r"[0-9]{3,}", m.group(1))))
+
+
 def _wv_board_cells(line):
     """Share status normalization between the compact board readers and /api/state."""
     line = line.strip()
@@ -1137,17 +1176,26 @@ WV_FLEETS_FILE = Path.home() / ".workov" / "fleets.json"
 
 
 def wv_norm_root(p):
-    return str(p).replace("\\", "/").rstrip("/").lower()
+    return os.path.normcase(str(p)).replace("\\", "/").rstrip("/")
+
+
+def _wv_registry():
+    try:
+        rows = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list in fleets.json.")
+    return rows
 
 
 def wv_fleets():
     """Every fleet registered on this machine ([{name, root}] in ~/.workov/fleets.json); this one is always listed."""
     try:
-        items = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8-sig"))
-    except Exception:
+        items = _wv_registry()
+    except (OSError, ValueError):
         items = []
     out, seen = [], set()
-    items = items if isinstance(items, list) else []
     # wv-neutral-hub: the hub folder is a project only when it is registered in fleets.json or still holds tickets (an old install)
     hub_is_project = any(isinstance(i, dict) and wv_norm_root(i.get("root", "")) == wv_norm_root(_WV_BASE_ROOT) for i in items) or bool(wv_fleet_rows(str(_WV_BASE_ROOT)))
     for it in items + ([{"name": Path(str(_WV_BASE_ROOT)).name, "root": str(_WV_BASE_ROOT)}] if hub_is_project else []):
@@ -1190,7 +1238,7 @@ def wv_fleet_rows(root):
         if len(cells) < 4 or not is_valid_ticket_id(cells[0]) or not re.fullmatch(r"[a-z-]+", cells[2]):
             continue
         prio = cells[4].upper() if len(cells) >= 6 and re.fullmatch(r"[Pp][012]", cells[4]) else "P1"
-        deps = re.findall(r"\b(\d{3})\b", cells[-1]) if len(cells) >= 5 and cells[-1].lower().startswith("waits") else []
+        deps = parse_runs_deps(cells[-1]) if len(cells) >= 5 else []
         row = {"id": cells[0], "title": cells[1], "status": cells[2], "mode": cells[3] if re.fullmatch(r"[a-z]+", cells[3]) else "", "prio": prio, "deps": deps}
         if cells[2] == "done":
             try:
@@ -1231,11 +1279,11 @@ def wv_live_tickets():
         return _wv_live_cache[1]
     out = {}
     try:
-        sp = Path.home() / ".wv-bin" / "wv-sessions.py"
+        sp = Path(os.environ.get("WV_BIN_DIR") or Path.home() / ".wv-bin") / "wv-sessions.py"
         r = subprocess.run([sys.executable, "-I", str(sp), "live"], capture_output=True, text=True, timeout=15, creationflags=WV_NOWIN)
         for ln in (r.stdout or "").splitlines():
             parts = ln.split("\t")
-            if len(parts) >= 2 and re.fullmatch(r"\d{3}", parts[1].strip()):
+            if len(parts) >= 2 and is_valid_ticket_id(parts[1].strip()):
                 out.setdefault(parts[0].strip(), set()).add(parts[1].strip())
     except Exception:
         pass
@@ -1394,8 +1442,8 @@ def wv_project_set_status(root, tid, new_status):
     """Board row and rd.md header of a ticket of another project: the same two edits the dashboard makes for its own."""
     board = Path(root) / "specs" / "tickets" / "BOARD.md"
     text = board.read_text(encoding="utf-8")
-    new_text, n = re.subn(rf"^(\|\s*{tid}\s*\|[^|]*\|\s*)[a-z-]+(\s*\|)", lambda m: m.group(1) + new_status + "   " + m.group(2), text, count=1, flags=re.M)
-    if not n:
+    new_text, n = re.subn(rf"^(\|\s*{tid}\s*\|[^|]*\|\s*)[a-z-]+(\s*\|)", lambda m: m.group(1) + new_status + "   " + m.group(2), text, flags=re.M | re.I)
+    if n != 1:
         return False
     board.write_text(new_text, encoding="utf-8", newline="")
     d = wv_project_ticket_dir(root, tid)
@@ -1411,7 +1459,7 @@ def wv_project_action(req):
     that project's own files: no second dashboard is involved."""
     name, tid, op = str(req.get("project") or ""), str(req.get("ticket") or ""), str(req.get("op") or "")
     fleet = next((f for f in wv_fleets() if f["name"] == name), None)
-    if not fleet or not re.fullmatch(r"\d{3}", tid) or op not in ("dispatch", "pause"):
+    if not fleet or not is_valid_ticket_id(tid) or op not in ("dispatch", "pause"):
         return 400, {"error": "Unknown project, ticket or operation."}
     root = fleet["root"]
     row = next((r for r in wv_fleet_rows(root) if r["id"] == tid), None)
@@ -1437,7 +1485,7 @@ def wv_project_action(req):
 def wv_project_ticket(project, tid):
     """A ticket of another project in exactly the shape /api/ticket/<id> has, so the one dashboard's drawer shows it."""
     fleet = next((f for f in wv_fleets() if f["name"] == project), None)
-    if not fleet or not re.fullmatch(r"\d{3}", str(tid)):
+    if not fleet or not is_valid_ticket_id(str(tid)):
         return 404, {"error": "Unknown project or ticket."}
     row = next((r for r in wv_fleet_rows(fleet["root"]) if r["id"] == tid), None)
     d = wv_project_ticket_dir(fleet["root"], tid)
@@ -1469,7 +1517,7 @@ def wv_project_ticket(project, tid):
 
 def wv_project_evidence(project, tid, name):
     fleet = next((f for f in wv_fleets() if f["name"] == project), None)
-    d = wv_project_ticket_dir(fleet["root"], tid) if fleet and re.fullmatch(r"\d{3}", str(tid)) else None
+    d = wv_project_ticket_dir(fleet["root"], tid) if fleet and is_valid_ticket_id(str(tid)) else None
     if not d or "/" in name or chr(92) in name or name.startswith("."):
         return None
     f = d / "evidence" / name
@@ -1635,10 +1683,25 @@ def wv_review(tid, by):
     why = wv_stage_mod().incomplete_note(REPO_ROOT, tid, fresh=True)
     if why:
         return 409, {"error": why}
-    wv_review_state_file(tid).write_text(json.dumps({"ticket": tid, "branch": branch, "commit": wv_branch_head(branch), "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
-    log = open(REPO_ROOT / "job" / f"review-{tid}.out", "ab")
-    subprocess.Popen(["node", ".claude/scripts/review.cjs", tid, "--by", by], cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                     creationflags=WV_DETACH if os.name == "nt" else 0, start_new_session=(os.name != "nt"))
+    try:
+        kind = "review-both" if by == "both" else "review"
+        with wv_stage_mod().agent_slot(REPO_ROOT, kind, tid) as available:
+            if not available:
+                return 409, {"error": "Not enough agent slots. Choose one reviewer or retry when capacity is available."}
+            record = {"ticket": tid, "branch": branch, "commit": wv_branch_head(branch), "by": by,
+                      "state": "running", "startedAt": utc_now_iso()}
+            with open(REPO_ROOT / "job" / f"review-{tid}.out", "ab") as log:
+                wv_review_state_file(tid).write_text(json.dumps(record), encoding="utf-8")
+                cmd = ["node", str(REPO_ROOT / ".claude/scripts/review.cjs"), tid, "--by", by]
+                try:
+                    subprocess.Popen(cmd, cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                     creationflags=WV_DETACH if os.name == "nt" else 0, start_new_session=(os.name != "nt"))
+                except OSError:
+                    record["state"] = "failed"
+                    wv_review_state_file(tid).write_text(json.dumps(record), encoding="utf-8")
+                    raise
+    except (OSError, RuntimeError) as exc:
+        return 503, {"error": str(exc)}
     return 200, {"ok": True, "started": True, "note": "Claude review started; follow it in the ticket's Logs tab."}
 
 
@@ -3107,7 +3170,6 @@ def wv_agent_models():
     except Exception:
         return out
     try:
-        root = str(REPO_ROOT).replace("\\", "/").rstrip("/").lower()
         now = time.time()
         rows = con.execute("SELECT id, parent_id, title, agent, model, time_updated, directory FROM session_v2 WHERE time_updated >= ? ORDER BY time_updated DESC", (int((now - 6 * 3600) * 1000),)).fetchall()
         by_id = {r[0]: r for r in rows}
@@ -3121,7 +3183,7 @@ def wv_agent_models():
                 return ticket_of(parent, depth + 1) if parent else None
             return None
         for r in rows:
-            if not ((r[6] or "").replace("\\", "/").lower().startswith(root) or wv_in_neutral(r[6])):
+            if not (_wv_under(r[6], REPO_ROOT) or wv_in_neutral(r[6])):
                 continue
             agent, model, ago = r[3] or "agent", wv_session_model(r[4]), int(now - (r[5] or 0) / 1000)
             if not model:
@@ -3151,7 +3213,7 @@ def wv_board_sync_once():
         ledger = json.loads((REPO_ROOT / "job" / "router-state.json").read_text(encoding="utf-8"))
     except Exception:
         return []
-    listed = {str(d.get("ticket", ""))[:3] for d in (ledger.get("dispatched") or []) if isinstance(d, dict)}
+    listed = {str(d.get("ticket", "")).split("-", 1)[0] for d in (ledger.get("dispatched") or []) if isinstance(d, dict)}
     rows = [r for r in wv_board() if r["status"] == "ready" and r["id"] in listed]
     if not rows:
         return []
@@ -3282,7 +3344,7 @@ def wv_failover_detect(st):
         ledger = json.loads((REPO_ROOT / "job" / "router-state.json").read_text(encoding="utf-8"))
         for d in ledger.get("dispatched") or []:
             death = (d or {}).get("lastDeath") or {}
-            key = str(d.get("ticket", ""))[:3] + "@" + str(death.get("at", ""))
+            key = str(d.get("ticket", "")).split("-", 1)[0] + "@" + str(death.get("at", ""))
             if death.get("class") == "provider-limit" and key not in st["handled"]:
                 at = datetime.strptime(str(death.get("at"))[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
                 if time.time() - at < 900:
@@ -3499,7 +3561,7 @@ def wv_pool_usage():
     try:
         if _WV_POOL["mod"] is None:
             import importlib.util as _iu
-            spec = _iu.spec_from_file_location("wv_sessions", Path.home() / ".wv-bin" / "wv-sessions.py")
+            spec = _iu.spec_from_file_location("wv_sessions", Path(os.environ.get("WV_BIN_DIR") or Path.home() / ".wv-bin") / "wv-sessions.py")
             mod = _iu.module_from_spec(spec)
             spec.loader.exec_module(mod)
             _WV_POOL["mod"] = mod
@@ -3842,16 +3904,18 @@ def wv_chat_asset(name):
 # The decisions live in ~/.wv-bin/wv-stage.py (zero model tokens, also used by wv-settle / wv-dispatch / wv-adopt). This block only
 # starts the processes a transition needs (designer, reviewer, pull request) and answers the one dashboard action `wv_stage`.
 _WV_STAGE_MOD = [None]
+_WV_STAGE_LOAD_LOCK = threading.Lock()
 
 
 def wv_stage_mod():
-    if _WV_STAGE_MOD[0] is None:
-        import importlib.util as _iu
-        base = Path(os.environ.get("WV_BIN_DIR") or (Path.home() / ".wv-bin"))
-        spec = _iu.spec_from_file_location("wv_stage", base / "wv-stage.py")
-        mod = _iu.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _WV_STAGE_MOD[0] = mod
+    with _WV_STAGE_LOAD_LOCK:
+        if _WV_STAGE_MOD[0] is None:
+            import importlib.util as _iu
+            base = Path(os.environ.get("WV_BIN_DIR") or (Path.home() / ".wv-bin"))
+            spec = _iu.spec_from_file_location("wv_stage", base / "wv-stage.py")
+            mod = _iu.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _WV_STAGE_MOD[0] = mod
     return _WV_STAGE_MOD[0]
 
 
@@ -3895,7 +3959,7 @@ class _WvStageHooks:
                 M.event(root, tid, "design_done")
             else:
                 M.set_status(root, tid, "designing", stage="design", design={"state": "failed", "at": M.now()})
-        cmd = ["node", ".claude/scripts/mockup.cjs", d.name]
+        cmd = ["node", str(Path(root) / ".claude/scripts/mockup.cjs"), d.name]
         if Path(root, "job", "briefs", tid + "-design-changes.md").is_file():  # wv-design-changes
             cmd.append("job/briefs/" + tid + "-design-changes.md")
         _wv_stage_run(root, cmd, tid + "-designer-run.log", done)
@@ -3910,7 +3974,7 @@ class _WvStageHooks:
             return
         sfile = Path(root) / "job" / ("review-" + tid + ".json")
         sfile.write_text(json.dumps({"ticket": tid, "branch": M.ticket_branch(root, tid), "commit": "", "by": by, "state": "running", "startedAt": utc_now_iso()}), encoding="utf-8")
-        cmd = ["node", ".claude/scripts/review.cjs", tid, "--by", "claude" if by == "claude" else "fleet"] + (["--fleet-model", model] if by == "model" else [])
+        cmd = ["node", str(Path(root) / ".claude/scripts/review.cjs"), tid, "--by", "claude" if by == "claude" else "fleet"] + (["--fleet-model", model] if by == "model" else [])
 
         def done(rc, out):
             rv = M.read_json(sfile)
@@ -4193,10 +4257,10 @@ def wv_settings_mod():
 
 def wv_settings_projects():
     try:
-        rows = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        rows = _wv_registry()
     except (OSError, ValueError):
         return []
-    return [r for r in rows if isinstance(r, dict) and r.get("name") and r.get("root")] if isinstance(rows, list) else []
+    return [r for r in rows if isinstance(r, dict) and r.get("name") and r.get("root")]
 
 
 def wv_settings_target(w, scope, project, ticket):
@@ -4209,7 +4273,7 @@ def wv_settings_target(w, scope, project, ticket):
         if not proj:
             raise ValueError("Unknown project.")
     if scope == "ticket":
-        if not re.fullmatch(r"\d{3}(-[a-z0-9-]+)?", ticket or "") or not list((Path(proj["root"]) / "specs" / "tickets").glob(ticket.split("-")[0] + "-*")):
+        if not re.fullmatch(r"[0-9]{3,}(-[a-z0-9-]+)?", ticket or "") or not list((Path(proj["root"]) / "specs" / "tickets").glob(ticket.split("-")[0] + "-*")):
             raise ValueError("Unknown ticket.")
         ticket = ticket.split("-")[0]
     return proj, ticket
@@ -4233,7 +4297,7 @@ def wv_settings_view(scope="project", project="", ticket=""):
     names = list(WV_ALL_ROLES) + sorted(k for k in set(models) | set((layer.get("models") or {})) if k not in WV_ALL_ROLES)
     tickets = []
     if proj:
-        tickets = sorted(d.name for d in (Path(proj["root"]) / "specs" / "tickets").glob("[0-9][0-9][0-9]-*") if d.is_dir())
+        tickets = sorted(d.name for d in (Path(proj["root"]) / "specs" / "tickets").glob("[0-9]*-*") if d.is_dir() and is_valid_ticket_id(d.name.split("-", 1)[0]))
     return {
         "scope": scope, "project": proj["name"] if proj else "", "ticket": ticket or "",
         "projects": [p["name"] for p in wv_settings_projects()], "tickets": tickets,
@@ -4273,11 +4337,11 @@ def wv_settings_layer(req):
 def wv_project_fleet(req):
     """Switch one project's fleet on (remove its job/fleet-off) or off (write it). Only projects the app knows."""
     try:
-        rows = json.loads((Path.home() / ".workov" / "fleets.json").read_text(encoding="utf-8"))
+        rows = _wv_registry()
     except (OSError, ValueError):
-        rows = []
+        return 503, {"error": "Cannot read fleets.json. Check the project registry."}
     name = str(req.get("project") or "")
-    proj = next((r for r in rows if isinstance(r, dict) and r.get("name") == name and r.get("root")), None) if isinstance(rows, list) else None
+    proj = next((r for r in rows if isinstance(r, dict) and r.get("name") == name and r.get("root")), None)
     if not proj or not (Path(proj["root"]) / "specs").is_dir():
         return 404, {"error": "Unknown project."}
     marker = Path(proj["root"]) / "job" / "fleet-off"
@@ -4309,9 +4373,9 @@ def wv_agent_used():
     for p in wv_settings_projects():
         st = w.read_json(Path(p["root"]) / "job" / "router-state.json")
         for e in st.get("dispatched") or []:
-            if not isinstance(e, dict) or not str(e.get("ticket", ""))[:3].isdigit():
+            if not isinstance(e, dict) or not is_valid_ticket_id(str(e.get("ticket", "")).split("-", 1)[0]):
                 continue
-            num = str(e["ticket"])[:3]
+            num = str(e["ticket"]).split("-", 1)[0]
             sett = e.get("settings") if isinstance(e.get("settings"), dict) else {}
             model, runtime = e.get("model") or sett.get("model") or "", sett.get("runtime") or ""
             if not model:
@@ -4329,9 +4393,9 @@ def wv_project_group(req):
     if group.lower() == "other":
         group = ""
     try:
-        rows = json.loads(WV_FLEETS_FILE.read_text(encoding="utf-8-sig"))
+        rows = _wv_registry()
     except (OSError, ValueError):
-        rows = []
+        return 503, {"error": "Cannot read fleets.json. Check the project registry."}
     hit = False
     for r in rows if isinstance(rows, list) else []:
         if isinstance(r, dict) and r.get("name") == name and r.get("root"):
@@ -4678,15 +4742,6 @@ CONTROL_DIR = _CtxPath("job", "control")
 CONTROL_ACTIONS = ("pause_ticket", "resume_ticket", "stop_worker", "rerun_checker", "approve_merge")
 
 
-# Ticket ids are ASCII digits only (>= 3, "013"); [0-9] on purpose, so Unicode
-# digits ("\u0661\u0663\u0663") are malformed, not merely unknown.
-TICKET_ID_RE = re.compile(r"[0-9]{3,}")
-
-
-def is_valid_ticket_id(ticket_id) -> bool:
-    return isinstance(ticket_id, str) and TICKET_ID_RE.fullmatch(ticket_id) is not None
-
-
 def resolve_ticket_dir(ticket_id):
     """Resolve a ticket id to its specs/tickets/NNN-* DIRECTORY, or None.
 
@@ -4773,12 +4828,13 @@ def get_answers() -> dict:
         if isinstance(f, dict):
             parts = str(f.get("path", "")).replace("\\", "/").split("/")
             if len(parts) >= 2 and str(f.get("submitted", "")):
-                fwd[parts[-2][:3]] = max(fwd.get(parts[-2][:3], ""), str(f["submitted"]))
+                num = parts[-2].split("-", 1)[0]
+                fwd[num] = max(fwd.get(num, ""), str(f["submitted"]))
     now = time.time()
     for p in glob.glob(str(REPO_ROOT / "specs" / "tickets" / "*" / "user-decision.md")):
         try:
             txt = Path(p).read_text(encoding="utf-8")
-            num = Path(p).parent.name[:3]
+            num = Path(p).parent.name.split("-", 1)[0]
             m = re.search(r"\*\*Submitted:\*\*\s*(\S+)", txt)
             at = m.group(1) if m else ""
             body = txt.split("## Instructions", 1)[-1].strip()
@@ -5849,32 +5905,6 @@ def set_rd_header_status(rd_path, new_status: str) -> bool:
     return False
 
 
-# --- Dependency graph parsing (ticket 016) ---------------------------------------
-# The `Runs` column of the board encodes dependency edges. Normalized syntax:
-#   alongside                     -> no dependencies
-#   after: 003, 005 — reason      -> depends on 003 and 005
-# Legacy syntax parses as equivalent (backward compatible):
-#   waits for 003: reason         -> depends on 003
-#   waits for 001+005: reason     -> depends on 001 and 005
-_RUNS_AFTER_RE = re.compile(r"^after\s*:\s*(\d{3}(?:\s*[+,]\s*\d{3})*)", re.IGNORECASE)
-_RUNS_WAITS_RE = re.compile(r"^waits\s+for\s+(\d{3}(?:\s*[+,]\s*\d{3})*)", re.IGNORECASE)
-
-
-def parse_runs_deps(runs):
-    """Extract the direct dependency ticket ids from a Runs cell.
-
-    Returns [] for `alongside` and for anything unparseable: board parsing
-    is deliberately tolerant and never raises on odd input (a cyclic or
-    dangling reference is a write-time concern, not a parse-time one).
-    """
-    text = (runs or "").strip()
-    m = _RUNS_AFTER_RE.match(text) or _RUNS_WAITS_RE.match(text)
-    if not m:
-        return []
-    # Dedupe while preserving the written order.
-    return list(dict.fromkeys(re.findall(r"\d{3}", m.group(1))))
-
-
 def parse_board_md():
     """Parse specs/tickets/BOARD.md rows.
 
@@ -6512,14 +6542,14 @@ def get_worker_statuses():
     # wv-agents-live: live worker sessions that have no heartbeat row yet, and no stale finished rows
     try:
         import importlib.util as _iu
-        _spec = _iu.spec_from_file_location("wv_sessions", Path.home() / ".wv-bin" / "wv-sessions.py")
+        _spec = _iu.spec_from_file_location("wv_sessions", Path(os.environ.get("WV_BIN_DIR") or Path.home() / ".wv-bin") / "wv-sessions.py")
         _m = _iu.module_from_spec(_spec)
         _spec.loader.exec_module(_m)
         hub_name = next((x["name"] for x in wv_fleets() if wv_norm_root(x["root"]) == wv_norm_root(_WV_BASE_ROOT)), "")
         have = set()
         for w in rows:
             if w.get("role") != "writer":
-                mm = re.search(r"(\d{3})", str(w.get("ticket", "")))
+                mm = re.search(r"([0-9]{3,})", str(w.get("ticket", "")))
                 have.add(((w.get("project") or hub_name), mm.group(1) if mm else ""))
         nowms = time.time() * 1000
         for sx in _m.live():
@@ -6537,7 +6567,7 @@ def get_worker_statuses():
     # so it never had a row: show every review that is running now (its process is alive and job/review-NNN.json says running)
     try:
         import importlib.util as _iu2
-        _sp2 = _iu2.spec_from_file_location("wv_sessions", Path.home() / ".wv-bin" / "wv-sessions.py")
+        _sp2 = _iu2.spec_from_file_location("wv_sessions", Path(os.environ.get("WV_BIN_DIR") or Path.home() / ".wv-bin") / "wv-sessions.py")
         _m2 = _iu2.module_from_spec(_sp2)
         _sp2.loader.exec_module(_m2)
         running = {n for (k, n) in _m2.helper_jobs() if k == "review"}
@@ -8128,7 +8158,7 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
                 return
             t = (qs.get("ticket", [""])[0] or "").strip()
             base_root = None
-            pm = re.fullmatch(r"([A-Z]{2,3})-(\d{3})", t)
+            pm = re.fullmatch(r"([A-Z]{2,3})-([0-9]{3,})", t)
             if pm:  # another project's ticket as the board names it (ADM-001): that project's folder, not the hub's
                 pre = wv_prefixes()
                 base_root = next((f["root"] for f in wv_fleets() if pre.get(wv_norm_root(f["root"])) == pm.group(1)), None)
@@ -8709,8 +8739,8 @@ class FleetControlHandler(http.server.BaseHTTPRequestHandler):
 # code as a local ticket, with REPO_ROOT and the files derived from it pointing at that project's folder for the duration
 # of that one request, in that request's thread only. So the drawer, its tabs, evidence, logs, mockups, dispatch, pause,
 # stop, review, deliver and every other ticket action work for every project in exactly the same way.
-_WV_ID_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,3})-(\d{3})(?!\d)")
-_WV_BODY_ID_RE = re.compile(r'("ticket"\s*:\s*")([A-Z]{2,3})-(\d{3})(")')
+_WV_ID_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,3})-([0-9]{3,})(?!\d)")
+_WV_BODY_ID_RE = re.compile(r'("ticket"\s*:\s*")([A-Z]{2,3})-([0-9]{3,})(")')
 
 
 def wv_ctx_prefix():
@@ -8844,7 +8874,7 @@ def _wv_same_folder(a, b):
     try:
         return os.path.samefile(a, b)
     except OSError:
-        return str(a).replace(chr(92), "/").rstrip("/").lower() == str(b).replace(chr(92), "/").rstrip("/").lower()
+        return wv_norm_root(a) == wv_norm_root(b)
 
 
 def run_server(port: int = 3080):
