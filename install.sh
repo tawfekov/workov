@@ -192,8 +192,6 @@ else
   files add "$TARGET" "${WV_PROJECT_NAME:-}"
 fi
 
-if command -v opencode >/dev/null; then ( cd "$TARGET" && opencode reload >/dev/null 2>&1 ) || true; fi
-
 echo
 echo "wv-fleet installed into $TARGET"
 if [ "$DO_COMMAND" = 1 ]; then

@@ -1,0 +1,107 @@
+"""Regression tests of the shipped installation, using only disposable model CLIs."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.runtime_fixture import RuntimeFixture, assert_only
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("node"),
+                     "requires the Bash installer and POSIX stubs")
+class InstalledRuntime(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.fx = RuntimeFixture(Path(tmp.name))
+        cls.fx.install()
+        cls.install_calls = cls.fx.calls()
+
+    def setUp(self):
+        self.fx.trace.unlink(missing_ok=True)
+
+    def test_install_never_launches_a_provider(self):
+        self.assertEqual(self.install_calls, [])
+        self.assertEqual(self.fx.run("git", "status", "--porcelain", cwd=self.fx.source).stdout, "")
+        self.assertEqual(self.fx.run("git", "remote", "get-url", "origin").stdout.strip(), str(self.fx.origin))
+        registry = json.loads((self.fx.home / ".workov/fleets.json").read_text(encoding="utf-8"))
+        self.assertEqual([row["root"] for row in registry], [str(self.fx.project)])
+
+    def test_dashboard_poll_does_not_move_credentials_or_reload(self):
+        auth = Path(self.fx.env["XDG_DATA_HOME"]) / "opencode/auth.json"
+        config = Path(self.fx.env["XDG_CONFIG_HOME"]) / "opencode/opencode.jsonc"
+        auth.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps({"fixture": {"type": "api", "key": "synthetic-only"}})
+        auth.write_text(original, encoding="utf-8")
+        result = self.fx.poll()
+        self.assertEqual(result["project"], "shop")
+        self.assertIn("fixture", result["connected"])
+        self.assertIn(["read", "auth.json"], result["access"])
+        self.assertFalse([entry for entry in result["access"] if entry[0] == "write"])
+        self.assertEqual(auth.read_text(encoding="utf-8"), original)
+        self.assertFalse(config.exists())
+        self.assertNotIn("reload", [call["verb"] for call in self.fx.calls()])
+
+    def test_opencode_planner(self):
+        self.fx.configure("opencode", "test/plan")
+        self.fx.dispatch()
+        self.assertEqual(self.fx.calls(), [])
+        result = self.fx.plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PLANNER_SESSION ses_fixture", result.stdout)
+        self.assertEqual(self.fx.calls(), [dict(cli="opencode", verb="run", agent="wv-planner", model="test/plan")])
+
+    def test_trace_detects_an_extra_launch_and_a_silent_skip(self):
+        with self.assertRaises(AssertionError):
+            assert_only(self.fx.calls(), "opencode")
+        self.fx.run("opencode", "models")
+        assert_only(self.fx.calls(), "opencode")
+        self.assertEqual(self.fx.run("claude", "auth", "status", check=False).returncode, 86)
+        with self.assertRaisesRegex(AssertionError, "claude"):
+            assert_only(self.fx.calls(), "opencode")
+
+    def test_installed_design_hook_waits_for_owner_review(self):
+        self.fx.configure("opencode", "test/design")
+        ticket = self.fx.project / "specs/tickets/013-retry"
+        ticket.mkdir()
+        (ticket / "rd.md").write_text("# Retry\n\n**Mockup:** required\n", encoding="utf-8")
+        with (ticket.parent / "BOARD.md").open("a", encoding="utf-8") as board:
+            board.write("\n| 013 | Retry | designing | solo | alongside |\n")
+        # Remain in the hub process until the real asynchronous callback records the outcome.
+        design = self.fx.dashboard("""
+code, body = server["wv_stage_action"]("013", {"op":"design", "project":"shop"})
+assert code == 200 and not body.get("queued"), body
+root = Path(os.environ["WORKOV_HOME"]) / "fleets/shop"
+deadline = time.monotonic() + 15
+while time.monotonic() < deadline:
+    design = server["wv_stage_mod"]().load_sf(root, "013")["design"]
+    if design["state"] != "running":
+        break
+    time.sleep(.05)
+print(json.dumps(design))
+""")
+        self.assertEqual(design["state"], "review")
+        self.assertTrue((ticket / "mockup.html").is_file())
+        self.assertEqual(self.fx.calls(), [dict(cli="opencode", verb="run", agent="wv-designer", model="test/design")])
+
+    def test_only_selected_stub_is_available(self):
+        with tempfile.TemporaryDirectory() as home:
+            with mock.patch.dict(os.environ, OPENAI_API_KEY="sentinel", WV_STAGE_FAKE="1"):
+                fx = RuntimeFixture(Path(home), only="codex")
+            self.assertNotIn("OPENAI_API_KEY", fx.env)
+            self.assertNotIn("WV_STAGE_FAKE", fx.env)
+            self.assertEqual(shutil.which("codex", path=fx.env["PATH"]), str(fx.bin / "codex"))
+            for cli in ("claude", "opencode", "agy"):
+                self.assertIsNone(shutil.which(cli, path=fx.env["PATH"]))
+            fx.run("node", "-e", """
+const assert = require("node:assert/strict")
+const { spawnSync } = require("node:child_process")
+assert.throws(() => spawnSync("/bin/echo", ["escape"]), /outside fixture/)
+assert.throws(() => spawnSync("echo", [], {env:{PATH:"/bin"}}), /outside fixture/)
+assert.throws(() => require.resolve("@anthropic-ai/claude-agent-sdk"), {code:"MODULE_NOT_FOUND"})
+assert.throws(() => require.resolve("@opencode-ai/sdk"), {code:"MODULE_NOT_FOUND"})
+""", cwd=fx.home)

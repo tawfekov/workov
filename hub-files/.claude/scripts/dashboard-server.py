@@ -2655,29 +2655,6 @@ def wv_set_provider_key(data, provider, key):
     data.setdefault("provider", {}).setdefault(provider, {}).setdefault("options", {})["apiKey"] = key
 
 
-def wv_adopt_legacy_keys():
-    """Move keys that earlier dashboard versions saved in auth.json into the global config (opencode and opencode-go are
-    OpenCode's own integrations and are left alone)."""
-    path = wv_auth_path()
-    try:
-        legacy = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        todo = {k: v["key"] for k, v in legacy.items() if k not in ("opencode", "opencode-go") and isinstance(v, dict) and v.get("type") == "api" and v.get("key")}
-        if not todo:
-            return
-        cfg = wv_read_global_config()
-        for k, v in todo.items():
-            if not (((cfg.get("provider") or {}).get(k) or {}).get("options") or {}).get("apiKey"):
-                wv_set_provider_key(cfg, k, v)
-        wv_write_global_config(cfg)
-        for k in todo:
-            legacy.pop(k, None)
-        wv_atomic_write(path, json.dumps(legacy, indent=2))
-        _wv_invalidate_models()
-        wv_opencode_reload()
-    except Exception as e:
-        print(f"[wv] could not adopt legacy provider keys: {e}", file=sys.stderr)
-
-
 def wv_connect_provider(provider, key):
     provider, key = str(provider or "").strip(), str(key or "").strip()
     if not re.fullmatch(r"[a-z][a-z0-9._-]{1,40}", provider):
@@ -2744,14 +2721,14 @@ WV_POPULAR = ("openrouter", "anthropic", "openai", "google", "opencode", "openco
 
 
 def wv_connected_ids():
-    wv_adopt_legacy_keys()
+    """Report existing connections without migrating credentials or reloading a provider."""
     ids = set()
     try:
         ids |= {k for k, v in (wv_read_global_config().get("provider") or {}).items() if ((v or {}).get("options") or {}).get("apiKey")}
     except Exception:
         pass
     try:
-        ids |= set(json.loads(wv_auth_path().read_text(encoding="utf-8")).keys())
+        ids |= set(json.loads(wv_auth_path().read_text(encoding="utf-8-sig")).keys())
     except Exception:
         pass
     return sorted(ids) or wv_connected()
