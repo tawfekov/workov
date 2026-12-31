@@ -116,7 +116,8 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 ## Layout of this repository
 
 ```
-app/                the Electron app (main.js, add-project.js, processes.js, chat…)
+app/                Electron app and shared desktop services
+app/src-tauri/      Tauri desktop preview and Linux demo instructions
 commands/           the /task command and its modes
 overlay/            agents, scripts and the permission plugin copied into every fleet
 hub-files/          finished dashboard and fleet scripts copied into each installation

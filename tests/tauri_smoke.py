@@ -80,7 +80,7 @@ def launch(fx, binary, *, reject=False):
     auth = fx.hub / "job/dashboard-auth.json"
     credentials = json.loads(auth.read_text()).values() if auth.exists() else []
     secrets = [v for v in credentials if isinstance(v, str) and v]
-    safe = [line for line in log if "token" not in line.lower() and "://" not in line and not any(s in line for s in secrets)]
+    safe = [line for line in log if not line.startswith("Xlib:") and "token" not in line.lower() and "://" not in line and not any(s in line for s in secrets)]
     raise AssertionError(f"Unexpected shell result (exit {result.returncode}, expected rejection={reject})\n"
                          + "\n".join(safe)[-1400:])
 
@@ -96,7 +96,7 @@ def smoke(binary, home, *, interactive=False):
             fx.env[key] = os.environ[key]
     (fx.home / "run").mkdir(mode=0o700)
     fx.env.update(XDG_RUNTIME_DIR=str(fx.home / "run"), GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
-                  LANG="C.UTF-8", WORKOV_RUNTIME_PREVIEW="1")
+                  LANG="C.UTF-8", WORKOV_RUNTIME_PREVIEW="1", WORKOV_TAURI_FIXTURE="1", WV_NO_AUTOSTART="1")
     config = fx.hub / "specs/worker-fleet.config.json"
     cfg = json.loads(config.read_text(encoding="utf-8-sig"))
     cfg["runtimeProfile"] = {"mode": "unconfigured"}
@@ -115,8 +115,14 @@ def smoke(binary, home, *, interactive=False):
             fx.run("dbus-run-session", "--", binary, "--hub", fx.hub, cwd=fx.home, timeout=None)
             return
         print("PASS unrelated dashboard refused")
+        fx.env["WORKOV_TAURI_FULL_SMOKE"] = "1"
         launch(fx, binary)
+        del fx.env["WORKOV_TAURI_FULL_SMOKE"]
+        print("PASS native setup, chat, permissions, processes, about and pet windows")
         pid = dashboard_pid(fx, port)
+        status = fx.run(binary, "--hub", fx.hub, "--selftest", cwd=fx.home)
+        if json.loads(status.stdout).get("port") != port:
+            raise AssertionError("The headless self-test reported a different port")
         print("PASS installed dashboard started and kept running after exit")
         launch(fx, binary)
         if dashboard_pid(fx, port) != pid:

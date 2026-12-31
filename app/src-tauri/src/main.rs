@@ -1,22 +1,30 @@
+mod dashboard;
+mod desktop;
 mod hub;
+mod pet;
+mod services;
+mod smoke;
+mod tray;
 
-use hub::{allows_navigation, Hub};
+use hub::Hub;
+use serde_json::json;
+use services::Services;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    webview::{NewWindowResponse, PageLoadEvent},
-    Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{Manager, RunEvent, WebviewWindow, WindowEvent};
+use tauri_plugin_window_state::StateFlags;
 
-const USAGE: &str = "workov-preview [--hub /absolute/path/to/trusted/hub [--smoke-test]]\n\
+const USAGE: &str = "workov-preview [--hub /absolute/path/to/trusted/hub [--smoke-test]] [--setup | --chat | --hidden | --selftest]\n\
     Without --hub, only attach to a running dashboard. With --hub, start it if necessary.";
 
 #[derive(Default)]
 struct Options {
     hub: Option<PathBuf>,
     smoke: bool,
+    hidden: bool,
+    chat: bool,
+    setup: bool,
+    selftest: bool,
 }
 
 impl Options {
@@ -32,104 +40,95 @@ impl Options {
                     options.hub = Some(path);
                 }
                 Some("--smoke-test") => options.smoke = true,
+                Some("--hidden") => options.hidden = true,
+                Some("--setup") => options.setup = true,
+                Some("--chat") => options.chat = true,
+                Some("--selftest") => options.selftest = true,
                 _ => return Err(USAGE),
             }
         }
-        if options.smoke && options.hub.is_none() {
+        if (options.smoke && options.hub.is_none())
+            || [
+                options.setup,
+                options.chat,
+                options.hidden,
+                options.smoke,
+                options.selftest,
+            ]
+            .iter()
+            .filter(|x| **x)
+            .count()
+                > 1
+        {
             return Err(USAGE);
         }
         Ok(options)
     }
 }
 
-fn open_dashboard(launcher: &WebviewWindow, port: u16, smoke: bool) -> Result<(), String> {
-    let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-    let mut builder = WebviewWindowBuilder::new(
-        launcher.app_handle(),
-        "dashboard",
-        WebviewUrl::External(url),
-    )
-    .title("Workov Preview")
-    .inner_size(1200., 780.)
-    .min_inner_size(720., 500.)
-    .center()
-    .incognito(true)
-    .on_navigation(move |url| allows_navigation(url, port))
-    .on_new_window(|_, _| NewWindowResponse::Deny);
-    if smoke {
-        // Exercise the real page without giving the remote WebView an IPC permission.
-        builder = builder
-            .on_page_load(move |window, payload| {
-                if matches!(payload.event(), PageLoadEvent::Finished)
-                    && allows_navigation(payload.url(), port)
-                    && window.eval(include_str!("smoke.js")).is_err()
-                {
-                    window.app_handle().exit(1);
-                }
-            })
-            .on_document_title_changed(|window, title| match title.as_str() {
-                "WORKOV_SMOKE_OK" => {
-                    println!("WORKOV_SMOKE_OK");
-                    window.app_handle().exit(0);
-                }
-                "WORKOV_SMOKE_FAILED" => {
-                    eprintln!("Dashboard or quick tour did not render.");
-                    window.app_handle().exit(1);
-                }
-                _ => {}
-            });
+fn initialize(app: &tauri::AppHandle) -> Result<(), String> {
+    let options = app.state::<Options>();
+    let path = Hub::path(options.hub.as_deref())?;
+    let services = app.state::<Services>();
+    services.start(app)?;
+    let dir = std::env::var_os("WV_TEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or(app.path().app_config_dir().map_err(|e| e.to_string())?);
+    let flags = services.call("host:init", json!({"hub":path,"dataDir":dir}))?;
+    tray::flags(app, &flags);
+    if options.chat {
+        desktop::open(app, "chat")?;
     }
-    builder
-        .build()
-        .map_err(|_| "Could not open the dashboard window.")?;
-    launcher
-        .destroy()
-        .map_err(|_| "Could not close the launcher.".into())
+    if !options.setup {
+        match Hub::connect(&path, options.hub.is_some()) {
+            Ok(hub) => return dashboard::activate(app, hub, options.hub.is_some(), false),
+            Err(error) if options.hub.is_some() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if !options.chat {
+        desktop::open(app, "setup")?;
+    }
+    if let Some(window) = app.get_window("launcher") {
+        let _ = window.hide();
+    }
+    Ok(())
 }
 
 #[tauri::command]
-async fn connect(window: WebviewWindow, options: tauri::State<'_, Options>) -> Result<(), String> {
+async fn connect(window: WebviewWindow) -> Result<(), String> {
     if window.label() != "launcher" {
-        return Err("Only the launcher can connect to a hub.".into());
+        return Err("Only the launcher can connect.".into());
     }
-    let path = options.hub.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || Hub::connect(path.as_deref()))
+    let app = window.app_handle().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || initialize(&app))
         .await
-        .unwrap_or_else(|_| Err("The dashboard check stopped unexpectedly.".into()))
-        .and_then(|port| open_dashboard(&window, port, options.smoke));
+        .map_err(|_| "Startup interrupted.")?;
     if let Err(message) = &result {
-        if options.smoke {
+        if window.state::<Options>().smoke {
             eprintln!("{message}");
             window.app_handle().exit(1);
+        } else {
+            let _ = window.show();
         }
     }
     result
 }
 
-fn install_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Workov", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit preview", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
-    TrayIconBuilder::new()
-        .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("Workov Preview")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => {
-                if let Some(window) = app
-                    .get_webview_window("dashboard")
-                    .or_else(|| app.get_webview_window("launcher"))
-                {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .build(app)?;
-    Ok(())
+fn selftest(options: &Options) {
+    let result = Hub::path(options.hub.as_deref()).and_then(|path| Hub::connect(&path, false));
+    let ok = result.is_ok();
+    println!(
+        "{}",
+        match result {
+            Ok(hub) =>
+                json!({"selftest":true,"fleet":hub.root,"port":hub.port,"dashboard":"reachable"}),
+            Err(error) => json!({"selftest":true,"dashboard":"unavailable","error":error}),
+        }
+    );
+    if !ok {
+        std::process::exit(1);
+    }
 }
 
 fn main() {
@@ -145,28 +144,112 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(2);
     });
+    if options.selftest {
+        return selftest(&options);
+    }
     let smoke = options.smoke;
-    tauri::Builder::default()
+    let demo = std::env::var_os("WORKOV_TAURI_FIXTURE").is_some();
+    let mut builder = tauri::Builder::default();
+    if !smoke && !demo {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if args.iter().any(|arg| arg == "--chat") {
+                    let _ = desktop::open(&app, "chat");
+                } else if args.iter().any(|arg| arg == "--setup") {
+                    let _ = desktop::open(&app, "setup");
+                } else {
+                    desktop::show(&app);
+                }
+            });
+        }));
+    }
+    let mut login = vec!["--hidden".to_owned()];
+    if let Some(path) = &options.hub {
+        login.extend(["--hub".to_owned(), path.display().to_string()]);
+    }
+    let app = builder
         .manage(options)
-        .invoke_handler(tauri::generate_handler![connect])
+        .manage(Services::default())
+        .manage(dashboard::Session::default())
+        .plugin(tauri_plugin_autostart::Builder::new().args(login).build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .with_filter(|label| {
+                    matches!(
+                        label,
+                        "dashboard" | "chat" | "setup" | "processes" | "pet-settings"
+                    )
+                })
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            connect,
+            desktop::desktop,
+            dashboard::shell
+        ])
         .setup(move |app| {
-            if install_tray(app).is_err() {
+            if tray::install(app).is_err() {
                 eprintln!("The desktop tray is unavailable.");
+            }
+            if !app.state::<Options>().hidden {
+                app.get_window("launcher").unwrap().show()?;
             }
             if smoke {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(55));
-                    eprintln!("The dashboard smoke test timed out.");
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    eprintln!("Desktop smoke test timed out.");
                     handle.exit(1);
                 });
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                match window.label() {
+                    "dashboard"
+                        if !demo
+                            && !smoke
+                            && window.app_handle().tray_by_id("workov").is_some() =>
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        desktop::pet_event(window.app_handle(), "pet:mainHidden");
+                    }
+                    "dashboard" | "launcher" => window.app_handle().exit(0),
+                    "pet-settings" => desktop::pet_event(window.app_handle(), "pet:settingsClosed"),
+                    "pet" => {
+                        api.prevent_close();
+                        let handle = window.app_handle().clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let _ = services::call(&handle, "pet:toggle", json!(false));
+                        });
+                    }
+                    "setup" | "chat"
+                        if window.get_window("dashboard").is_none()
+                            && window
+                                .get_window("launcher")
+                                .is_some_and(|w| !w.is_visible().unwrap_or_default()) =>
+                    {
+                        window.app_handle().exit(0)
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .build(tauri::generate_context!())
         .expect("Could not run Workov Preview");
+    app.run(|app, event| {
+        if matches!(event, RunEvent::Exit) {
+            app.state::<Services>().stop();
+        }
+    });
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

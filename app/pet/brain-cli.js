@@ -81,7 +81,7 @@ function create({ dir, cfg, memory, tools, emit, start = spawn, kill = os.killTr
   const down = (r) => { r.tools.stop(); const s = r.server; r.server = null; if (s && s.pid) Promise.resolve(kill(s.pid)).catch(() => {}); };
   function end() { const r = run; run = null; if (!r) return; r.over = true; halt(r); down(r); if (r.sid && r.prog.drop) { try { const p = launch(r.name, r.prog.drop(r.sid), {}); p.on('error', () => {}); p.stdin.end(); } catch { /* it stays in OpenCode's list */ } } }
   async function begin(text) {
-    let listed; const isListed = new Promise((ok) => { listed = ok; }), c = cfg(), { z } = await import('zod'), facts = c.remember ? memory.pick(text) : [];
+    let listed; const isListed = new Promise((ok) => { listed = ok; }), c = cfg(), { z } = require('zod'), facts = c.remember ? memory.pick(text) : [];
     const r = { name: c.brain, prog: PROGRAMS[c.brain], model: c.brain === 'codex' ? c.modelCodex : c.modelOpencode, facts, turns: 0, log: [], system: system(c, facts) };
     r.tools = Tools.create({ tools: tools(z), z, onCall: () => { if (!r.over) emit('acted'); }, onList: () => listed() }); r.url = await r.tools.start(); fs.mkdirSync(dir, { recursive: true });
     if (r.prog.serve) try { await serve(r, isListed); } catch (e) { down(r); throw e; }

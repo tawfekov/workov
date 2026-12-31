@@ -42,10 +42,13 @@ function family(all, pid) {
   const out = [], seen = new Set(); const go = (id) => { if (seen.has(id)) return; seen.add(id); for (const p of all) if (p.ParentProcessId === id) go(p.ProcessId); out.push(id); };
   go(pid); return out;
 }
-async function killTree(pid) {
+async function killTree(pid, expectedStart) {
+  const changed = { ok: false, error: 'That process has already ended or changed.' };
+  if (WIN && expectedStart && !(await snapshot()).some(p => p.ProcessId === pid && p.Start === expectedStart)) return changed;
   if (WIN) return new Promise((ok) => execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 20000 }, (err) => ok(err ? { ok: false, error: String(err.message || err).slice(0, 200) } : { ok: true })));
   try {
     const was = await snapshot(), ids = family(was, pid).filter((i) => i > 1 && i !== process.pid), born = new Map(was.map((p) => [p.ProcessId, p.Start]));
+    if (expectedStart && born.get(pid) !== expectedStart) return changed;
     const hit = (list, sig) => { for (const i of list) try { process.kill(i, sig); } catch { /* already gone */ } };
     const alive = async () => { const now = new Map((await snapshot()).map((p) => [p.ProcessId, p.Start])); return ids.filter((i) => now.has(i) && now.get(i) === born.get(i)); }; // same id and same start: never a new process that got the number
     hit(ids, 'SIGTERM'); let left = ids;

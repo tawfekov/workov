@@ -21,9 +21,8 @@ function registered(name) {
 }
 
 // Runs the installer for one repository. Resolves { ok, root, log } where root is the new fleet home.
-function install({ app, bash, repo, name, logFile }) {
+function install({ app, kit = kitDir(app), bash, repo, name, logFile }) {
   return new Promise((resolve) => {
-    const kit = kitDir(app);
     const script = path.join(kit, 'install.sh');
     if (!fs.existsSync(script)) return resolve({ ok: false, error: 'The fleet kit is missing from this installation (' + script + ').', log: logFile });
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -41,9 +40,9 @@ function install({ app, bash, repo, name, logFile }) {
 }
 
 // Creates the NEUTRAL hub (dashboard, router loop, shared config, auth token; no tickets, not a project) with `install.sh --hub <dir>`.
-function installHub({ app, bash, dir, logFile }) {
+function installHub({ app, kit = kitDir(app), bash, dir, logFile }) {
   return new Promise((resolve) => {
-    const script = path.join(kitDir(app), 'install.sh');
+    const script = path.join(kit, 'install.sh');
     if (!fs.existsSync(script)) return resolve({ ok: false, error: 'The fleet kit is missing from this installation (' + script + ').', log: logFile });
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     const out = fs.openSync(logFile, 'a');

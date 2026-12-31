@@ -3,8 +3,9 @@
 A tray app that starts with Windows, keeps the dashboard and the routers running, and shows the one dashboard in its own
 window. It also hosts the chat, first-run setup, notifications, the Background processes window and **Add project…**.
 
-For the experimental desktop shell, see the [Tauri preview and disposable Linux demo](src-tauri/README.md).
-The Electron app remains the default build.
+The [Tauri desktop preview](src-tauri/README.md) runs setup, project management,
+chat, notifications, fleet controls and the pet from source. It includes a disposable
+Linux demo. The instructions below cover the default Electron build.
 
 ## Run it
 - Develop: `npm install`, then `npm start` (clear `ELECTRON_RUN_AS_NODE` first if you run it from VS Code's terminal: VS Code sets it).

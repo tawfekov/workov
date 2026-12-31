@@ -107,13 +107,14 @@ struct Identity {
     port: u16,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Hub {
-    root: PathBuf,
-    port: u16,
+    pub root: PathBuf,
+    pub port: u16,
 }
 
 impl Hub {
-    fn locate(explicit: Option<&Path>) -> Result<Self, String> {
+    pub fn path(explicit: Option<&Path>) -> Result<PathBuf, String> {
         let configured = |key| {
             env::var_os(key)
                 .filter(|s| !s.is_empty())
@@ -127,6 +128,10 @@ impl Hub {
                 configured("WORKOV_HOME"),
             )?,
         };
+        Ok(path)
+    }
+
+    fn locate(path: &Path) -> Result<Self, String> {
         if !path.is_absolute() || !path.join(CONFIG).is_file() {
             return Err(format!("No installed Workov hub found at {}. Install a hub first or pass its absolute path with --hub.", path.display()));
         }
@@ -234,8 +239,8 @@ impl Hub {
         Ok(())
     }
 
-    pub fn connect(explicit: Option<&Path>) -> Result<u16, String> {
-        let hub = Self::locate(explicit)?;
+    pub fn connect(path: &Path, trusted: bool) -> Result<Self, String> {
+        let hub = Self::locate(path)?;
         let registered = env::home_dir().and_then(|home| registered_port(&home, &hub.root));
         if let Some(port) = registered.filter(|&port| port != hub.port) {
             let existing = Self {
@@ -243,23 +248,23 @@ impl Hub {
                 port,
             };
             match existing.running() {
-                Ok(true) => return Ok(port),
+                Ok(true) => return Ok(existing),
                 Ok(false) => {}
                 // A stale record should not block an already healthy hub.
                 // Never start a new one after an ambiguous response.
-                Err(_) if hub.running()? => return Ok(hub.port),
+                Err(_) if hub.running()? => return Ok(hub),
                 Err(error) => return Err(error),
             }
         }
         if !hub.running()? {
             // Discovery is read-only. Only a trusted folder supplied by the
             // owner on the command line can authorize executing its scripts.
-            if explicit.is_none() {
+            if !trusted {
                 return Err(format!("Start the dashboard in {} or relaunch with --hub and the path to this trusted installation.", hub.root.display()));
             }
             hub.start()?;
         }
-        Ok(hub.port)
+        Ok(hub)
     }
 }
 

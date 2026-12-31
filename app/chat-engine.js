@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 let sdkPromise = null;
-const sdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
+const defaultSdk = () => (sdkPromise ||= import('@anthropic-ai/claude-agent-sdk'));
 
 // Sessions the fleet started itself (a worker, planner, designer or reviewer runs `claude -p`) are not chats. The entrypoint cannot tell them apart
 // from a chat (the app's own chat records "sdk-cli" or "sdk-ts" too), but a fleet run always starts with its ticket prompt.
@@ -38,7 +38,7 @@ const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image
 // and the link to the VS Code extension (--ide, connects only while an editor with the extension is open)
 const TERMINAL_EXTRAS = () => ({ env: { ...process.env, CLAUDE_CODE_ARTIFACT: '1' }, extraArgs: { chrome: null, ide: null } });
 
-function createEngine({ send: out, cwd, claudePath }) {
+function createEngine({ send: out, cwd, claudePath, sdk = defaultSdk, warmup = true }) {
   let state = { cwd, model: '', permissionMode: 'default', sessionId: '' };
   // A run is one live Claude session with its own query, queue and transcript. Only `cur` is shown; a run that is left while it is
   // still working (another chat opened, New chat) keeps going in `bg` and can be switched back to with everything it said meanwhile.
@@ -203,7 +203,7 @@ function createEngine({ send: out, cwd, claudePath }) {
     state.sessionId = run.sessionId; state.cwd = run.cwd; state.model = run.model; state.permissionMode = run.permissionMode;
   }
 
-  setTimeout(() => { if (!cur.running && !cur.meta) warmMeta(); }, 1500);
+  if (warmup) setTimeout(() => { if (!cur.running && !cur.meta) warmMeta(); }, 1500);
   return {
     state: () => ({ ...state, running: cur.running, hasLog: cur.log.length > 0 }),
     // the page asks for this when it (re)loads: it gets the visible run's transcript again, so a reload never looks like a stop
@@ -249,7 +249,7 @@ function createEngine({ send: out, cwd, claudePath }) {
       send('state', { ...state });
     },
     // another folder or a new chat leaves the shown run as it is (a working one keeps working) and opens a fresh one
-    async setCwd(dir) { detach(); state.cwd = dir; cur.cwd = dir; send('state', { ...state }); warmMeta(); },
+    async setCwd(dir) { detach(); state.cwd = dir; cur.cwd = dir; send('state', { ...state }); if (warmup) warmMeta(); },
     newChat() { const m = cur.meta; detach(); if (m && !cur.meta) { cur.meta = m; send('meta', m); } },
     // stop the shown run for good
     reset() { abortRun(cur); cur = newRun(); state.sessionId = ''; },

@@ -16,13 +16,15 @@ function rows(r) {
   const list = $('list'); list.replaceChildren();
   for (const it of r.items) {
     if (r.ready && !force && (it.ok || !r.offer.includes(it.id))) continue; // ready: only the optional accounts may still be shown, once
-    const row = h('div', 'step ' + (it.ok ? 'ok' : 'bad') + (it.id === 'claude' ? ' primary' : ''), null, list); row.setAttribute('role', 'listitem');
+    const optional = !it.required && !!r.guidance;
+    const row = h('div', 'step ' + (it.ok ? 'ok' : optional ? '' : 'bad') + (it.id === 'claude' && !optional ? ' primary' : ''), null, list);
+    row.setAttribute('role', 'listitem');
     h('span', 'mark', it.ok ? '✓' : it.required ? '!' : '–', row);
     const info = h('div', 'info', null, row), t = h('b', null, it.name, info); if (!it.required) h('span', 'opt', 'optional', t);
     h('span', null, it.ok ? it.detail : it.hint + (it.detail ? ' · ' + it.detail : ''), info);
     if (!it.ok) {
       const label = { 'claude-login': 'Sign in to Claude', link: 'Get it', 'google-login': 'Connect to Google', 'codex-login': 'Connect to ChatGPT', 'pick-fleet': 'Choose folder', 'add-project': 'Add a project' }[it.action];
-      const b = h('button', 'btn' + (it.id === 'claude' ? ' primary' : ''), label, row); b.type = 'button';
+      const b = h('button', 'btn' + (it.id === 'claude' && !optional ? ' primary' : ''), label, row); b.type = 'button';
       b.onclick = async () => {
         if (busy) return; busy = true; b.disabled = true;
         if (it.action === 'google-login' || it.action === 'codex-login') { /* handled below */ }
@@ -41,7 +43,7 @@ function rows(r) {
 }
 async function launch() {
   if (launching) return; launching = true; clearInterval(timer);
-  $('title').textContent = 'Starting ' + window.APP_NAME; $('lead').textContent = 'Starting the dashboard, router and phone link…'; $('bar').hidden = false;
+  $('title').textContent = 'Starting ' + window.APP_NAME; $('lead').textContent = 'Opening the dashboard…'; $('bar').hidden = false;
   const r = await fleetSetup.launch();
   if (r && r.ok) return; // the window is already moving to the dashboard
   launching = false; $('bar').hidden = true; $('lead').textContent = 'The dashboard did not start in time. Check Python and the fleet folder, then try again.'; $('foot').hidden = false; timer = setInterval(check, 4000);
@@ -59,7 +61,7 @@ async function check() {
   }
   $('bar').hidden = true; $('foot').hidden = false; rows(r);
   $('title').textContent = r.ready ? 'Setup and checks' : 'Let’s finish setting up';
-  $('lead').textContent = r.ready ? 'Everything required is in place.' : r.claude.loggedIn ? 'A required tool is missing. Fix it below and this screen continues by itself.' : 'Claude comes first: the chat, planner and designer run on your Claude account. This screen continues by itself when each step is done.';
+  $('lead').textContent = r.guidance || (r.ready ? 'Everything required is in place.' : r.claude.loggedIn ? 'A required tool is missing. Fix it below and this screen continues by itself.' : 'Claude comes first: the chat, planner and designer run on your Claude account. This screen continues by itself when each step is done.');
   $('go').textContent = 'Open the dashboard'; $('go').hidden = !r.ready; if (!timer) timer = setInterval(check, 4000);
 }
 // theme and light/dark: the same saved choice the chat uses (chat-boot.js reads it before the first paint)
