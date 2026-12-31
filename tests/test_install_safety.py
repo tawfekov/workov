@@ -6,12 +6,17 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.test_claude_runtime import git_bash
+
 
 KIT = Path(__file__).resolve().parents[1]
 
 
 class InstallSafety(unittest.TestCase):
     def setUp(self):
+        # Windows can resolve bare "bash" to the WSL launcher, even in GitHub's Bash shell.
+        self.bash = git_bash()
+        self.assertIsNotNone(self.bash, "Installer tests require Bash (Git Bash on Windows)")
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
@@ -20,14 +25,16 @@ class InstallSafety(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("WV_", "WORKOV_", "GIT_"))}
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home),
-                        WORKOV_HOME=str(self.home / "Workov"),
+                        WORKOV_HOME=(self.home / "Workov").as_posix(),
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                         GIT_ALLOW_PROTOCOL="file")
         # Do not reload a running OpenCode service on the developer's machine.
         stub = self.home / "opencode"
-        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.write_bytes(b"#!/bin/sh\nexit 0\n")
         stub.chmod(0o755)
-        self.env["PATH"] = str(self.home) + os.pathsep + self.env["PATH"]
+        # Resolve Node with the real HOME before a version manager sees the empty one.
+        node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+        self.env["PATH"] = os.pathsep.join((str(self.home), str(Path(node).parent), self.env["PATH"]))
         self.git("init", "-q", "-b", "main")
         self.app = self.repo / "app.txt"
         self.app.write_text("base")
@@ -41,9 +48,10 @@ class InstallSafety(unittest.TestCase):
             cwd=cwd or self.repo, env=self.env, text=True).strip()
 
     def script(self, name="install", *args, success=True):
-        result = subprocess.run(["bash", name + ".sh", *args, self.repo.as_posix()],
+        result = subprocess.run([self.bash, name + ".sh", *args, self.repo.as_posix()],
                                 cwd=KIT, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
 
     def test_round_trip(self):
         self.app.write_text("staged")
@@ -92,8 +100,9 @@ class InstallSafety(unittest.TestCase):
         self.registry.parent.mkdir()
         for data in (b"[", b"{}", b"[{}]"):
             self.registry.write_bytes(data)
-            self.script("install", "--in-place", success=False)
-            self.script("uninstall", success=False)
+            for result in (self.script("install", "--in-place", success=False),
+                           self.script("uninstall", success=False)):
+                self.assertIn("Workov check failed", result.stderr)
             self.assertEqual(self.registry.read_bytes(), data)
             self.assertFalse((self.repo / ".claude").exists())
 

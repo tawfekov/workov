@@ -106,7 +106,7 @@ class Capacity(unittest.TestCase):
         self.c = Calls()
 
     def test_occupied_or_unknown_slot_never_launches(self):
-        self.helpers.return_value = [(str(self.r), "review", "100")]
+        self.helpers.return_value = [(self.ws.canonical(self.r), "review", "100")]
         self.assertFalse(S.slot_free())
         self.assertTrue(S.act(self.r, "1000", "design", hooks=self.c)[1]["queued"])
         self.assertEqual(S.act(self.r, "1000", "design", hooks=self.c)[0], 409)
@@ -147,7 +147,11 @@ class Capacity(unittest.TestCase):
         self.assertCountEqual(self.c.log, [("review", "100", "model", "provider/model"), ("design", "1000")])
 
     def test_helper_liveness_distinguishes_project_and_ticket(self):
-        self.helpers.return_value = [(str(self.r), "review", "100"), (str(self.r / "other"), "review", "1000")]
+        # _helper_processes resolves symlinks and normalizes Windows path case.
+        self.helpers.return_value = [
+            (self.ws.canonical(self.r), "review", "100"),
+            (self.ws.canonical(self.r / "other"), "review", "1000"),
+        ]
         with mock.patch.object(S, "_GONE", {}), mock.patch.object(S.time, "time", return_value=1000) as clock:
             self.assertFalse(S.job_gone(self.r, "1000", "review", ""))
             self.assertFalse(S.job_gone(self.r, "100", "review", ""))
