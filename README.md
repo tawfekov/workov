@@ -120,6 +120,8 @@ are replaced whole. `dashboard.port` and secrets are never layered.
 ## Update and remove
 
 - **Update the app:** run the new installer over the old one; settings and projects are kept.
+- **Remove the app on Windows:** the uninstaller asks whether to keep your files. Either answer leaves the hub, projects and
+  tickets in place; "No" also removes the app's settings and opens the data folder so you can clean it yourself.
 - **Update a fleet** with `bash install.sh <repository>`. A clean managed clone can fast-forward. Local commits and
   customizations are preserved. Resolve diverged branches in the managed clone before retrying.
 - **Remove an in-place fleet** with `bash uninstall.sh <repository>` after stopping it. This archives tickets and
