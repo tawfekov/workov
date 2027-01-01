@@ -6684,7 +6684,7 @@ def _wv_telemetry_shared(window, _baseline):
 
 def wv_telemetry_for_page(window="all"):
     """The telemetry of the pages, rebuilt in the background. A baseline that was just reset is a new key, so it shows at once."""
-    if getattr(_WV_CTX, "root", None) or not WV_FLEETS_FILE.exists():
+    if getattr(_WV_CTX, "root", None):
         return get_telemetry_data(window)
     return _wv_telemetry_shared(window, str(telemetry_mod.read_baseline(REPO_ROOT)))
 
