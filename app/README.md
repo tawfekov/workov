@@ -48,6 +48,22 @@ native chat, keyring and speech modules. Packages go under
 `$CARGO_TARGET_DIR/release/bundle/` if set. The bare release executable needs its
 adjacent `runtime/` directory. Distribute the complete package.
 
+## Automatic releases
+
+Each pull request merged into `main` queues a release. The checks workflow confirms the merge
+commit with GitHub, builds on all three platforms and publishes only after all checks pass.
+Pull request builds keep the installers as workflow artifacts for seven days. Direct pushes,
+unmerged pull requests and reruns of already released commits do not publish a release.
+
+The first release is `v0.1.2`. Each subsequent merge increments the patch number from the
+highest stable `vMAJOR.MINOR.PATCH` tag. To start a new minor or major version, raise the
+version in the npm and Cargo manifests and lockfiles together. CI uses that version as
+a minimum and updates only its build checkout. It never pushes version commits to `main`.
+
+The [release page](https://github.com/tawfekov/workov/releases) includes generated notes, an
+unsigned Debian amd64 package, an unsigned Windows x64 NSIS installer and `SHA256SUMS`.
+macOS builds and runs tests without publishing a DMG.
+
 ## Test a local Debian build without installing
 
 Run from the repository root after `npm run dist` on Linux. The package check uses

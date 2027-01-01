@@ -12,8 +12,12 @@ merge request.
 
 ## Install
 
-Workov uses Tauri for its desktop app. On Debian or Ubuntu, open a terminal in the folder
-containing the downloaded package and install the matching build. For an amd64 machine, run
+Download the [latest Workov release](https://github.com/tawfekov/workov/releases/latest).
+Choose the `.deb` for Debian or Ubuntu on amd64, or run the `-setup.exe` installer on Windows x64.
+Both installers are unsigned. Each release includes a `SHA256SUMS` file.
+
+On Debian or Ubuntu, open a terminal in the download folder and use the exact filename you downloaded.
+For example, to install version 0.1.2, run
 
 ```sh
 sudo apt install ./Workov_0.1.2_amd64.deb
