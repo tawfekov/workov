@@ -136,6 +136,7 @@ bash "$WF_DIR/.claude/scripts/install.sh" "$TARGET"
 
 # 3. models and landing (OpenCode Go by default; edit specs/worker-fleet.config.json afterwards to change)
 if [ "$DO_SETUP" = 1 ]; then
+  # Isolated Python ignores PYTHONUTF8. Setup prints Unicode to a pipe even on Windows.
   ( cd "$TARGET" && node -e '
     const fs = require("fs"); const f = "specs/worker-fleet.config.json";
     const readJSON = file => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
@@ -153,7 +154,7 @@ if [ "$DO_SETUP" = 1 ]; then
     c.models.router.claude = { model: "sonnet", effort: "medium" };
     c.models.reviewer.delegateCli = "none"; c.models.worker.delegateCli = "none";
     fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' \
-    && HOME="$BUILD" USERPROFILE="$BUILD" "$PY3" -I .claude/scripts/apply-setup.py --preset custom --harness opencode --landing pr --max-workers 4 \
+    && HOME="$BUILD" USERPROFILE="$BUILD" "$PY3" -I -X utf8 .claude/scripts/apply-setup.py --preset custom --harness opencode --landing pr --max-workers 4 \
          --main-port 4200 --dashboard on --tunnel local --budget-usd 3 | tail -5 )
 fi
 
