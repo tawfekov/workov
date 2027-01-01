@@ -39,6 +39,9 @@ class Ended(unittest.TestCase):
     def test_a_worker_that_still_reports_stays(self):
         self.assertEqual(self.left(worker("003-login", age=60), worker("009-new", age=60)), ["003-login", "009-new"])
 
+    def test_a_worker_in_a_long_command_stays(self):
+        self.assertEqual(self.left(worker("003-login", hookAgeSec=60), worker("003-old", hookAgeSec=OLD)), ["003-login"])
+
     def test_writers_unreadable_ids_and_a_missing_board_change_nothing(self):
         self.assertEqual(self.left(worker("003", role="writer"), worker("notes")), ["003", "notes"])
         self.assertEqual(self.left(worker("003"), board=[]), ["003"])

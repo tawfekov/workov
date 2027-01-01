@@ -6548,7 +6548,8 @@ def wv_drop_ended(workers, board):
     missing = "done" if all(s in TICKET_STATUSES for s in status.values()) else ""
 
     def ended(w):
-        if w.get("role") == "writer" or w.get("heartbeatAgeSec", 0) <= WV_ENDED_AFTER or not status:
+        ages = [a for a in (w.get("heartbeatAgeSec", 0), w.get("hookAgeSec")) if a is not None]  # a long command only shows in the hook
+        if w.get("role") == "writer" or min(ages) <= WV_ENDED_AFTER or not status:
             return False
         m = re.match(r"(?:[A-Za-z]+-)?([0-9]{3,})(?:-|$)", str(w.get("ticket", "")).strip())
         return bool(m) and status.get(m.group(1), missing) == "done"
